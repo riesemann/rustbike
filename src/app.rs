@@ -61,6 +61,7 @@ impl RustbikeApp {
         route: Route,
         profile: ElevationProfile,
         climbs: ClimbList,
+        difficulty: f64,
     ) -> Self {
         let min_zoom = config.tiles.min_zoom;
         let max_zoom = config.tiles.max_zoom;
@@ -75,7 +76,7 @@ impl RustbikeApp {
         let mut engine = RideEngine::new(
             profile.clone(),
             &config.ride,
-            config.difficulty.scale,
+            difficulty,
             config.record.record_gps,
         );
         // Ride from the start: with no trainer the fallback speed moves the

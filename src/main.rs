@@ -91,11 +91,11 @@ fn run() -> Result<()> {
     }
 
     // No mode flag: open the window on the route.
-    run_gui(config, route, profile)
+    run_gui(config, route, profile, difficulty)
 }
 
 /// Open the eframe window on a loaded route.
-fn run_gui(config: Config, route: Route, profile: ElevationProfile) -> Result<()> {
+fn run_gui(config: Config, route: Route, profile: ElevationProfile, difficulty: f64) -> Result<()> {
     let climbs = ClimbList::from_profile(&profile, &config.profile);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -109,7 +109,7 @@ fn run_gui(config: Config, route: Route, profile: ElevationProfile) -> Result<()
         options,
         Box::new(move |cc| {
             Ok(Box::new(rustbike::app::RustbikeApp::new(
-                cc, config, route, profile, climbs,
+                cc, config, route, profile, climbs, difficulty,
             )))
         }),
     )
