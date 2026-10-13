@@ -12,6 +12,7 @@ pub mod cps;
 pub mod ftms;
 pub mod hrs;
 pub mod probe;
+pub mod session;
 pub mod shift;
 pub mod uuids;
 pub mod zwift;
@@ -1182,6 +1183,77 @@ fn short_uuid(uuid: &Uuid) -> String {
         .and_then(|short| short.strip_prefix("0000"))
         .map(|hex| format!("0x{}", hex.to_uppercase()));
     short.unwrap_or(text)
+}
+
+/// Turn the config's `[ble]` section into a worker config.
+pub fn ble_config(config: &crate::config::Config) -> BleConfig {
+    BleConfig {
+        name_match: config.trainer.name_match.clone(),
+        adapter_match: config.ble.adapter_match.clone(),
+        scan_timeout: Duration::from_secs(config.ble.scan_timeout_secs),
+        connect_timeout: Duration::from_secs(config.ble.connect_timeout_secs),
+        data_timeout: Duration::from_secs(config.ble.data_timeout_secs),
+        reconnect_peers: config.ble.reconnect_peers,
+    }
+}
+
+/// The first device whose name contains `name_match` (case-insensitive), else
+/// the first that advertises FTMS when no match is configured.
+pub fn pick_trainer(devices: &[DeviceInfo], name_match: &str) -> Option<DeviceInfo> {
+    let needle = name_match.trim().to_lowercase();
+    if !needle.is_empty()
+        && let Some(found) = devices
+            .iter()
+            .find(|device| device.name.to_lowercase().contains(&needle))
+    {
+        return Some(found.clone());
+    }
+    devices
+        .iter()
+        .find(|device| device.advertises_ftms)
+        .cloned()
+}
+
+/// The first device that advertises the Heart Rate service, honouring an
+/// optional name match.
+pub fn pick_strap(devices: &[DeviceInfo], name_match: &str) -> Option<DeviceInfo> {
+    let needle = name_match.trim().to_lowercase();
+    devices
+        .iter()
+        .find(|device| {
+            device.advertises_hrs
+                && (needle.is_empty() || device.name.to_lowercase().contains(&needle))
+        })
+        .cloned()
+}
+
+/// Every Zwift controller in the scan (each Click shell is its own device).
+pub fn pick_controllers(devices: &[DeviceInfo], trainer_id: &str) -> Vec<DeviceInfo> {
+    devices
+        .iter()
+        .filter(|device| device.id != trainer_id && device.zwift_controller().is_some())
+        .cloned()
+        .collect()
+}
+
+/// A readable name for a Zwift controller.
+pub fn controller_label(device: &DeviceInfo) -> String {
+    device
+        .zwift_controller()
+        .map(|kind| kind.label().to_string())
+        .unwrap_or_else(|| device.name.clone())
+}
+
+/// The shifting view of a Zwift controller.
+pub fn shift_controller(device: &DeviceInfo) -> shift::Controller {
+    let kind = device.zwift_controller();
+    shift::Controller {
+        id: device.id.clone(),
+        label: kind
+            .map(|kind| kind.label().to_string())
+            .unwrap_or_else(|| device.name.clone()),
+        side: kind.and_then(|kind| kind.shell_side()),
+    }
 }
 
 #[cfg(test)]

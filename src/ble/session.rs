@@ -1,0 +1,364 @@
+//! A live BLE session for the GUI.
+//!
+//! The worker runs on its own tokio runtime; the UI thread never blocks on it.
+//! `poll()` drains whatever arrived since the last frame and drives the FTMS
+//! handshake and the virtual shifting, so the app only has to read the events.
+//!
+//! This is the same sequence the headless probe runs (see [`crate::ble::probe`]):
+//! Request Control → Start/Resume → the slope from `0x11`, plus the `RideOn`
+//! handshake and the start gear on the shifting channel. Without the gear the
+//! trainer stays in whatever it last held — on a Zwift Cog that can be the
+//! hardest one, and every slope is then fought without gears.
+
+use anyhow::{Context, Result};
+
+use crate::ble::ftms::{self, StopAction};
+use crate::ble::hrs::Contact;
+use crate::ble::shift::Shifter;
+use crate::ble::{
+    Ble, Command, DeviceInfo, Event, Role, SessionInfo, Target, ble_config, controller_label,
+    pick_controllers, pick_strap, pick_trainer, shift_controller, uuids,
+};
+use crate::config::Config;
+use crate::ride::Inputs;
+
+/// What the session reports to the UI, drained once per frame.
+#[derive(Debug, Clone)]
+pub enum SessionEvent {
+    Adapter(String),
+    Device(DeviceInfo),
+    ScanFinished {
+        count: usize,
+    },
+    Connected(Box<SessionInfo>),
+    Peer {
+        role: Role,
+        name: String,
+        battery: Option<u8>,
+    },
+    PeerLost {
+        role: Role,
+        name: String,
+        reason: String,
+    },
+    /// The trainer's telemetry, ready to feed the ride engine.
+    Telemetry(Inputs),
+    /// A shift happened.
+    Shift {
+        gear: usize,
+        harder: bool,
+        from: Option<String>,
+    },
+    Note(String),
+    Error(String),
+    Disconnected {
+        reason: String,
+        packets: u64,
+    },
+}
+
+/// Where the FTMS handshake currently is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Scanning,
+    Handshaking,
+    Ready,
+}
+
+pub struct Session {
+    /// Owns the worker's runtime; dropping the session stops the worker.
+    _runtime: tokio::runtime::Runtime,
+    ble: Ble,
+    shifter: Shifter,
+    devices: Vec<DeviceInfo>,
+    trainer_match: String,
+    hr_match: String,
+    connect_hr: bool,
+    send_on_connect: bool,
+    phase: Phase,
+    /// The grade last sent, so a repeated value is not re-sent.
+    last_grade: Option<f64>,
+    last_hr: Option<u16>,
+    /// The most recent telemetry, for the next engine tick.
+    inputs: Inputs,
+    pub trainer_name: Option<String>,
+    pub peers: Vec<String>,
+    pub packets: u64,
+}
+
+impl Session {
+    /// Start the worker and begin scanning.
+    pub fn start(config: &Config) -> Result<Self> {
+        let runtime = tokio::runtime::Runtime::new().context("building the tokio runtime")?;
+        // `Ble::spawn` uses `tokio::spawn`, so it has to run inside the runtime.
+        let ble = runtime.block_on(async { Ble::spawn(ble_config(config)) });
+        Ok(Self {
+            _runtime: runtime,
+            ble,
+            shifter: Shifter::new(config.shifting.default_gear),
+            devices: Vec::new(),
+            trainer_match: config.trainer.name_match.clone(),
+            hr_match: config.heartrate.name_match.clone(),
+            connect_hr: true,
+            send_on_connect: config.shifting.send_on_connect,
+            phase: Phase::Scanning,
+            last_grade: None,
+            last_hr: None,
+            inputs: Inputs::default(),
+            trainer_name: None,
+            peers: Vec::new(),
+            packets: 0,
+        })
+    }
+
+    /// The gear currently selected.
+    pub fn gear(&self) -> usize {
+        self.shifter.gear()
+    }
+
+    pub fn gear_ratio(&self) -> f64 {
+        self.shifter.ratio()
+    }
+
+    /// Whether the handshake finished and the slope may be sent.
+    pub fn is_ready(&self) -> bool {
+        self.phase == Phase::Ready
+    }
+
+    pub fn is_scanning(&self) -> bool {
+        self.phase == Phase::Scanning
+    }
+
+    /// The latest telemetry, without draining.
+    pub fn inputs(&self) -> Inputs {
+        self.inputs
+    }
+
+    pub fn heart_rate(&self) -> Option<u16> {
+        self.last_hr
+    }
+
+    /// One gear up/down (the keyboard path; the pucks go through `poll`).
+    pub fn step_gear(&mut self, direction: i32) -> Option<SessionEvent> {
+        let shift = self.shifter.step(direction)?;
+        self.send_shift(&shift);
+        Some(SessionEvent::Shift {
+            gear: shift.gear,
+            harder: shift.direction == "harder",
+            from: None,
+        })
+    }
+
+    /// Send a slope to the trainer (FTMS `0x11`), if it changed.
+    pub fn set_grade(&mut self, grade_pct: f64) {
+        if !self.is_ready() {
+            return;
+        }
+        if let Some(previous) = self.last_grade
+            && (previous - grade_pct).abs() < 0.05
+        {
+            return;
+        }
+        self.last_grade = Some(grade_pct);
+        self.ble.send_now(Command::Write {
+            uuid: uuids::FTMS_CONTROL_POINT,
+            value: ftms::set_simulation_parameters(grade_pct, 0.0, 0.004, 0.51),
+        });
+    }
+
+    /// Stop the trainer and end the session.
+    pub fn stop(&mut self) {
+        self.ble.send_now(Command::Write {
+            uuid: uuids::FTMS_CONTROL_POINT,
+            value: ftms::stop_pause(StopAction::Stop),
+        });
+        self.ble.send_now(Command::Disconnect);
+    }
+
+    /// Drain everything the worker produced and drive the handshake.
+    pub fn poll(&mut self) -> Vec<SessionEvent> {
+        let mut out = Vec::new();
+        while let Some(event) = self.ble.poll() {
+            self.handle(event, &mut out);
+        }
+        out
+    }
+
+    fn handle(&mut self, event: Event, out: &mut Vec<SessionEvent>) {
+        match event {
+            Event::Adapter { name, state } => {
+                out.push(SessionEvent::Adapter(format!("{name} ({state})")));
+            }
+            Event::Device(info) => {
+                if !self.devices.iter().any(|device| device.id == info.id) {
+                    out.push(SessionEvent::Device(info.clone()));
+                    self.devices.push(info);
+                }
+            }
+            Event::ScanFinished { count } => {
+                out.push(SessionEvent::ScanFinished { count });
+                if self.phase == Phase::Scanning {
+                    self.connect_group(out);
+                }
+            }
+            Event::Connecting(id) => out.push(SessionEvent::Note(format!("connecting to {id}"))),
+            Event::Connected(info) => {
+                self.trainer_name = Some(info.name.clone());
+                // Request Control, then open the shifting channel and set the
+                // start gear. Both are mandatory: without Request Control the
+                // setting commands are refused, and without the gear the trainer
+                // keeps whatever it last held.
+                self.ble.send_now(Command::Write {
+                    uuid: uuids::FTMS_CONTROL_POINT,
+                    value: ftms::request_control(),
+                });
+                if self.send_on_connect {
+                    for frame in self.shifter.handshake() {
+                        self.ble.send_now(Command::Write {
+                            uuid: uuids::VS_WRITE,
+                            value: frame,
+                        });
+                    }
+                    out.push(SessionEvent::Note(format!(
+                        "virtual shifting: RideOn + gear {}/24",
+                        self.shifter.gear()
+                    )));
+                }
+                out.push(SessionEvent::Connected(info));
+            }
+            Event::Peer {
+                role,
+                name,
+                battery_percent,
+                ..
+            } => {
+                let label = format!("{} {name}", role.as_str());
+                if !self.peers.contains(&label) {
+                    self.peers.push(label);
+                }
+                out.push(SessionEvent::Peer {
+                    role,
+                    name,
+                    battery: battery_percent,
+                });
+            }
+            Event::PeerLost {
+                id,
+                role,
+                name,
+                reason,
+            } => {
+                if role == Role::Controller {
+                    // A dead shell must leave the ownership rule, or the other
+                    // shell's relay stays silent.
+                    self.shifter.peer_lost(&id);
+                }
+                out.push(SessionEvent::PeerLost { role, name, reason });
+            }
+            Event::Raw { uuid, value } => {
+                if uuid == uuids::FTMS_CONTROL_POINT
+                    && let Some(response) = ftms::parse_control_point_response(&value)
+                {
+                    out.push(SessionEvent::Note(format!(
+                        "control point 0x{:02X} → {}",
+                        response.request,
+                        response.result_name()
+                    )));
+                    match (response.request, response.succeeded()) {
+                        (ftms::OP_REQUEST_CONTROL, true) => {
+                            self.ble.send_now(Command::Write {
+                                uuid: uuids::FTMS_CONTROL_POINT,
+                                value: ftms::start_resume(),
+                            });
+                        }
+                        (ftms::OP_START_RESUME, true) => {
+                            self.phase = Phase::Ready;
+                        }
+                        (_, false) => out.push(SessionEvent::Error(format!(
+                            "control point 0x{:02X}: {}",
+                            response.request,
+                            response.result_name()
+                        ))),
+                        _ => {}
+                    }
+                }
+            }
+            Event::Controller { id, message } => {
+                if let Some(shift) =
+                    self.shifter
+                        .on_controller(&id, message, std::time::Instant::now())
+                {
+                    self.send_shift(&shift);
+                    out.push(SessionEvent::Shift {
+                        gear: shift.gear,
+                        harder: shift.direction == "harder",
+                        from: shift.label.clone(),
+                    });
+                }
+            }
+            Event::Bike(data) => {
+                self.inputs = Inputs {
+                    speed_kmh: data.speed_kmh.unwrap_or(0.0),
+                    power_w: data.power_w,
+                    cadence_rpm: data.cadence_rpm,
+                    heart_rate_bpm: self.last_hr,
+                };
+                out.push(SessionEvent::Telemetry(self.inputs));
+            }
+            Event::HeartRate(hr) => {
+                if hr.contact == Contact::NotDetected {
+                    out.push(SessionEvent::Note(
+                        "heart rate: the strap reports no contact".into(),
+                    ));
+                }
+                self.last_hr = Some(hr.bpm);
+                self.inputs.heart_rate_bpm = Some(hr.bpm);
+            }
+            Event::Power(_) => {}
+            Event::Note(message) => out.push(SessionEvent::Note(message)),
+            Event::Error(message) => out.push(SessionEvent::Error(message)),
+            Event::Disconnected { reason, packets } => {
+                self.packets = packets;
+                self.phase = Phase::Scanning;
+                out.push(SessionEvent::Disconnected { reason, packets });
+            }
+        }
+    }
+
+    fn connect_group(&mut self, out: &mut Vec<SessionEvent>) {
+        let Some(trainer) = pick_trainer(&self.devices, &self.trainer_match) else {
+            out.push(SessionEvent::Error(
+                "no trainer found (awake and advertising FTMS?)".into(),
+            ));
+            return;
+        };
+        let mut targets = vec![Target::new(trainer.id.clone(), Role::Trainer)];
+        out.push(SessionEvent::Note(format!("trainer: {}", trainer.name)));
+        if self.connect_hr
+            && let Some(strap) = pick_strap(&self.devices, &self.hr_match)
+        {
+            out.push(SessionEvent::Note(format!("strap: {}", strap.name)));
+            targets.push(Target::new(strap.id.clone(), Role::Strap));
+        }
+        let controllers = pick_controllers(&self.devices, &trainer.id);
+        for controller in &controllers {
+            out.push(SessionEvent::Note(format!(
+                "puck: {} [{}]",
+                controller.name,
+                controller_label(controller)
+            )));
+            targets.push(Target::new(controller.id.clone(), Role::Controller));
+        }
+        self.shifter
+            .set_controllers(controllers.iter().map(shift_controller).collect());
+        self.phase = Phase::Handshaking;
+        self.ble.send_now(Command::ConnectGroup { targets });
+    }
+
+    fn send_shift(&mut self, shift: &crate::ble::shift::Shift) {
+        self.ble.send_now(Command::Write {
+            uuid: uuids::VS_WRITE,
+            value: shift.frame.clone(),
+        });
+    }
+}

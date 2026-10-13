@@ -34,6 +34,19 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
+## Running
+
+```sh
+cargo run -- /path/to/route.gpx          # the ride view (map, profile, telemetry)
+cargo run -- --probe --grade 3 --gear 8  # headless: connect the trainer, ride, shift
+cargo run -- --simulate route.gpx        # headless: write a TCX without hardware
+cargo run -- --check route.gpx           # headless: route summary only
+```
+
+In the window: `space` pause/resume, `f` fit the route, `n` toggle the
+navigation view (course up, tilted), `r` retry failed tiles. A drag pans and
+leaves the navigation view; the wheel zooms.
+
 ## Headless check (no hardware, no window)
 
 ```sh

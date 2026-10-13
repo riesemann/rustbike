@@ -17,8 +17,11 @@ use tokio::time::Instant;
 
 use crate::ble::ftms::{self, ControlPointResponse, StopAction};
 use crate::ble::hrs;
-use crate::ble::shift::{Controller as ShiftController, MAX_GEAR, Shifter};
-use crate::ble::{Ble, BleConfig, Command, DeviceInfo, Event, Role, Target, uuids};
+use crate::ble::shift::{MAX_GEAR, Shifter};
+use crate::ble::{
+    Ble, Command, DeviceInfo, Event, Role, Target, ble_config, controller_label, pick_controllers,
+    pick_strap, pick_trainer, shift_controller, uuids,
+};
 use crate::config::Config;
 use crate::ride::{InputFrame, Inputs};
 
@@ -427,69 +430,4 @@ fn hex(bytes: &[u8]) -> String {
         .map(|b| format!("{b:02X}"))
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// The first device whose name contains `name_match` (case-insensitive), else
-/// the first that advertises FTMS when no match is configured.
-fn pick_trainer(devices: &[DeviceInfo], name_match: &str) -> Option<DeviceInfo> {
-    let needle = name_match.trim().to_lowercase();
-    if !needle.is_empty()
-        && let Some(found) = devices
-            .iter()
-            .find(|d| d.name.to_lowercase().contains(&needle))
-    {
-        return Some(found.clone());
-    }
-    devices.iter().find(|d| d.advertises_ftms).cloned()
-}
-
-/// The first device that advertises the Heart Rate service, honouring an
-/// optional name match.
-fn pick_strap(devices: &[DeviceInfo], name_match: &str) -> Option<DeviceInfo> {
-    let needle = name_match.trim().to_lowercase();
-    devices
-        .iter()
-        .find(|d| {
-            d.advertises_hrs && (needle.is_empty() || d.name.to_lowercase().contains(&needle))
-        })
-        .cloned()
-}
-
-/// Every Zwift controller in the scan (each Click shell is its own device).
-fn pick_controllers(devices: &[DeviceInfo], trainer_id: &str) -> Vec<DeviceInfo> {
-    devices
-        .iter()
-        .filter(|d| d.id != trainer_id && d.zwift_controller().is_some())
-        .cloned()
-        .collect()
-}
-
-fn controller_label(device: &DeviceInfo) -> String {
-    device
-        .zwift_controller()
-        .map(|kind| kind.label().to_string())
-        .unwrap_or_else(|| device.name.clone())
-}
-
-fn shift_controller(device: &DeviceInfo) -> ShiftController {
-    let kind = device.zwift_controller();
-    ShiftController {
-        id: device.id.clone(),
-        label: kind
-            .map(|kind| kind.label().to_string())
-            .unwrap_or_else(|| device.name.clone()),
-        side: kind.and_then(|kind| kind.shell_side()),
-    }
-}
-
-/// Turn the config's `[ble]` section into a worker config (also used by the app).
-pub fn ble_config(config: &Config) -> BleConfig {
-    BleConfig {
-        name_match: config.trainer.name_match.clone(),
-        adapter_match: config.ble.adapter_match.clone(),
-        scan_timeout: Duration::from_secs(config.ble.scan_timeout_secs),
-        connect_timeout: Duration::from_secs(config.ble.connect_timeout_secs),
-        data_timeout: Duration::from_secs(config.ble.data_timeout_secs),
-        reconnect_peers: config.ble.reconnect_peers,
-    }
 }

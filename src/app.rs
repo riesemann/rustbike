@@ -1,17 +1,19 @@
 //! The eframe application: map, elevation profile and telemetry, driven by the
-//! ride engine.
+//! ride engine and fed live from the trainer.
 //!
-//! The view is the ported prototype; what is new is that the position comes from
-//! [`crate::ride::RideEngine`] instead of the demo's file replay. For this step
-//! the engine is fed a **synthetic** constant speed, so the whole view can be
-//! looked at without a trainer; the live BLE feed replaces that next.
+//! The BLE side lives in [`crate::ble::session`]; the app only drains it once per
+//! frame and hands the telemetry to the engine, whose slope goes back to the
+//! trainer. If no trainer can be reached the ride falls back to a synthetic
+//! constant speed, so the view is still usable — the status line says which.
 //!
 //! egui 0.36 hands the app a root `Ui` (its entry point is `App::ui`, not the
 //! older `update(ctx, frame)`) and panels are `egui::Panel::top/bottom(..)`.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use crate::ble::session::{Session, SessionEvent};
 use crate::config::Config;
 use crate::ride::{Inputs, RideEngine, RideState};
 use crate::route::Route;
@@ -25,8 +27,11 @@ use crate::ui::tiles::TileStore;
 const FALLBACK_CENTER: crate::geo::LatLon = crate::geo::LatLon::new(48.1374, 11.5755);
 const FALLBACK_ZOOM: u8 = 12;
 
-/// Speed of the synthetic drive while the trainer is not wired in yet.
+/// Speed of the fallback drive when no trainer is connected.
 const SYNTHETIC_SPEED_KMH: f64 = 25.0;
+
+/// How many log lines the status area keeps.
+const LOG_LINES: usize = 6;
 
 pub struct RustbikeApp {
     config: Config,
@@ -37,14 +42,16 @@ pub struct RustbikeApp {
     tiles: TileStore,
     engine: RideEngine,
 
+    /// The live trainer session; `None` when BLE could not be started at all.
+    session: Option<Session>,
+    log: VecDeque<String>,
+
     nav_enabled: bool,
     nav_zoom: u8,
     /// Fit the route into the viewport on the next frame (there is no viewport
     /// size yet when the app is constructed).
     fit_pending: bool,
     last_frame: Option<Instant>,
-    /// The synthetic drive runs until the live trainer feeds the engine.
-    synthetic: bool,
 }
 
 impl RustbikeApp {
@@ -65,13 +72,32 @@ impl RustbikeApp {
         let tiles = TileStore::new(config.tiles.clone(), cache_dir);
         let nav_zoom = config.nav.zoom.clamp(min_zoom, max_zoom);
         let map = MapState::new(FALLBACK_CENTER, FALLBACK_ZOOM, min_zoom, max_zoom);
-        let engine = RideEngine::new(
+        let mut engine = RideEngine::new(
             profile.clone(),
             &config.ride,
             config.difficulty.scale,
             config.record.record_gps,
         );
+        // Ride from the start: with no trainer the fallback speed moves the
+        // marker, with one it stands still until the rider pedals.
+        engine.start();
         let nav_enabled = config.nav.enabled;
+
+        let mut log = VecDeque::new();
+        let session = match Session::start(&config) {
+            Ok(session) => {
+                log.push_back(format!(
+                    "scanning for \"{}\" ({} s) …",
+                    config.trainer.name_match, config.ble.scan_timeout_secs
+                ));
+                Some(session)
+            }
+            Err(err) => {
+                log.push_back(format!("Bluetooth unavailable: {err:#}"));
+                None
+            }
+        };
+
         Self {
             config,
             route,
@@ -80,20 +106,85 @@ impl RustbikeApp {
             map,
             tiles,
             engine,
+            session,
+            log,
             nav_enabled,
             nav_zoom,
             fit_pending: true,
             last_frame: None,
-            synthetic: true,
         }
+    }
+
+    /// Whether the ride is driven by the trainer rather than the fallback.
+    fn live(&self) -> bool {
+        self.session.is_some()
     }
 
     fn reading_at_position(&self) -> Option<ProfileReading> {
         self.profile.at_distance(self.engine.position_m())
     }
 
-    /// Centre, rotation, zoom and tilt for the navigation view, set before the
-    /// map is drawn so the frame has no lag.
+    fn note(&mut self, text: String) {
+        // Also to stdout: with the window up, the terminal is the only place the
+        // BLE conversation can be read (and piped into a log file).
+        println!("{text}");
+        self.log.push_back(text);
+        while self.log.len() > LOG_LINES {
+            self.log.pop_front();
+        }
+    }
+
+    /// Drain the BLE session and update what the UI shows.
+    fn poll_session(&mut self) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let mut notes = Vec::new();
+        for event in session.poll() {
+            match event {
+                SessionEvent::Adapter(text) => notes.push(format!("adapter {text}")),
+                SessionEvent::Device(_) | SessionEvent::ScanFinished { .. } => {}
+                SessionEvent::Connected(info) => {
+                    notes.push(format!(
+                        "connected: {} (fw {})",
+                        info.name,
+                        info.firmware_revision.as_deref().unwrap_or("?")
+                    ));
+                    if let Some(weight) = info.weight_kg {
+                        notes.push(format!("trainer knows a rider weight of {weight:.0} kg"));
+                    }
+                }
+                SessionEvent::Peer {
+                    role,
+                    name,
+                    battery,
+                } => notes.push(format!(
+                    "{} {name}{}",
+                    role.as_str(),
+                    battery.map(|b| format!(" ({b} %)")).unwrap_or_default()
+                )),
+                SessionEvent::PeerLost { role, name, reason } => {
+                    notes.push(format!("{} {name}: {reason}", role.as_str()));
+                }
+                SessionEvent::Telemetry(_) => {}
+                SessionEvent::Shift { gear, harder, from } => notes.push(format!(
+                    "gear {gear}/24 ({}){}",
+                    if harder { "harder" } else { "easier" },
+                    from.map(|f| format!("  ← {f}")).unwrap_or_default()
+                )),
+                SessionEvent::Note(text) => notes.push(text),
+                SessionEvent::Error(text) => notes.push(format!("error: {text}")),
+                SessionEvent::Disconnected { reason, packets } => {
+                    notes.push(format!("disconnected: {reason} ({packets} packets)"));
+                }
+            }
+        }
+        for text in notes {
+            self.note(text);
+        }
+    }
+
+    /// Centre, rotation, zoom and tilt for the navigation view.
     fn apply_nav(&mut self, reading: &ProfileReading) {
         if !self.nav_enabled {
             return;
@@ -125,80 +216,139 @@ impl RustbikeApp {
         self.last_frame = Some(now);
 
         if self.engine.state() == RideState::Running {
-            let inputs = Inputs {
-                speed_kmh: if self.synthetic {
-                    SYNTHETIC_SPEED_KMH
-                } else {
-                    0.0
+            // Live: whatever the trainer reports — 0 while nobody pedals, so the
+            // marker stops when the rider stops. Fallback: a constant speed.
+            let inputs = match self.session.as_ref() {
+                Some(session) => session.inputs(),
+                None => Inputs {
+                    speed_kmh: SYNTHETIC_SPEED_KMH,
+                    power_w: Some(180),
+                    cadence_rpm: Some(85.0),
+                    heart_rate_bpm: None,
                 },
-                power_w: if self.synthetic { Some(180) } else { None },
-                cadence_rpm: if self.synthetic { Some(85.0) } else { None },
-                heart_rate_bpm: None,
             };
-            self.engine.tick(dt, inputs);
+            let tick = self.engine.tick(dt, inputs);
+            if let Some(grade) = tick.grade
+                && let Some(session) = self.session.as_mut()
+            {
+                session.set_grade(grade);
+            }
         }
-        // Without this egui only repaints on input — the ride would stand still
-        // as long as nobody moves the mouse.
-        if self.engine.state() != RideState::Idle {
-            ctx.request_repaint();
+        // egui only repaints on input by default. The ride needs frames to move,
+        // and — just as important — the BLE session is only polled inside `ui()`,
+        // so without a repaint the scan would never be read and the trainer never
+        // connected.
+        if self.engine.state() == RideState::Running {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        } else if self.session.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
 
     fn telemetry_bar(&self, ui: &mut egui::Ui) {
         let units = crate::units::Units::from_name(&self.config.ui.units);
+        let scale = self.config.ui.text_scale.clamp(0.6, 4.0);
+        let inputs = self
+            .session
+            .as_ref()
+            .map(|session| session.inputs())
+            .unwrap_or(Inputs {
+                speed_kmh: SYNTHETIC_SPEED_KMH,
+                power_w: Some(180),
+                cadence_rpm: Some(85.0),
+                heart_rate_bpm: None,
+            });
         let reading = self.reading_at_position();
-        ui.horizontal(|ui| {
-            metric(ui, "Time", &format_duration(self.engine.elapsed_s()));
+
+        ui.horizontal_wrapped(|ui| {
+            metric(ui, "Time", &format_duration(self.engine.elapsed_s()), scale);
             metric(
                 ui,
                 "Distance",
                 &units.format_distance(self.engine.position_m()),
+                scale,
             );
-            metric(ui, "Speed", &units.format_speed(SYNTHETIC_SPEED_KMH));
-            metric(ui, "Power", "180 W");
-            metric(ui, "Cadence", "85 rpm");
+            metric(ui, "Speed", &units.format_speed(inputs.speed_kmh), scale);
+            metric(
+                ui,
+                "Power",
+                &inputs
+                    .power_w
+                    .map(|p| format!("{p} W"))
+                    .unwrap_or_else(|| "- W".into()),
+                scale,
+            );
+            metric(
+                ui,
+                "Cadence",
+                &inputs
+                    .cadence_rpm
+                    .map(|c| format!("{c:.0} rpm"))
+                    .unwrap_or_else(|| "- rpm".into()),
+                scale,
+            );
+            metric(
+                ui,
+                "HR",
+                &inputs
+                    .heart_rate_bpm
+                    .map(|h| format!("{h} bpm"))
+                    .unwrap_or_else(|| "- bpm".into()),
+                scale,
+            );
             metric(
                 ui,
                 "Grade",
                 &format!("{:+.1} %", self.engine.grade_sent_pct()),
+                scale,
             );
             if let Some(reading) = reading {
                 metric(
                     ui,
                     "Elevation",
                     &units.format_elevation(reading.elevation_m),
+                    scale,
                 );
             }
         });
-        ui.horizontal(|ui| {
-            let state = match self.engine.state() {
-                RideState::Idle => "idle",
-                RideState::Running => "riding",
-                RideState::Paused => "paused",
-                RideState::Finished => "finished",
-            };
-            ui.label(
-                egui::RichText::new(format!(
-                    "{state} · {} climb(s) · {} tiles loaded",
-                    self.climbs.climbs.len(),
-                    self.tiles.loaded(),
-                ))
-                .weak(),
-            );
-            if self.synthetic {
-                ui.label(
-                    egui::RichText::new("· simulated drive (trainer not wired in yet)")
-                        .weak()
-                        .italics(),
-                );
-            }
-            if self.nav_enabled {
-                ui.label(egui::RichText::new("· nav view").weak());
-            }
-        });
+
+        // Status line, then the last few log lines.
+        let state = match self.engine.state() {
+            RideState::Idle => "idle",
+            RideState::Running => "riding",
+            RideState::Paused => "paused",
+            RideState::Finished => "finished",
+        };
+        let gear = self
+            .session
+            .as_ref()
+            .map(|session| format!("gear {}/24", session.gear()))
+            .unwrap_or_else(|| "no trainer".into());
+        let mut status = format!(
+            "{state} · {gear} · {} climb(s) · {} tiles",
+            self.climbs.climbs.len(),
+            self.tiles.loaded()
+        );
+        if !self.live() {
+            status.push_str(" · no Bluetooth: simulated drive");
+        } else if self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.is_scanning())
+        {
+            status.push_str(" · scanning");
+        }
+        if self.nav_enabled {
+            status.push_str(" · nav view");
+        }
+        ui.label(egui::RichText::new(status).size(14.0 * scale));
+        for line in &self.log {
+            ui.label(egui::RichText::new(line).size(12.0 * scale).weak());
+        }
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
+        let mut shift: Option<i32> = None;
         ctx.input(|input| {
             if input.key_pressed(egui::Key::Space) {
                 match self.engine.state() {
@@ -217,7 +367,22 @@ impl RustbikeApp {
             if input.key_pressed(egui::Key::R) {
                 self.tiles.retry_failed();
             }
+            if input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals) {
+                shift = Some(1);
+            }
+            if input.key_pressed(egui::Key::Minus) {
+                shift = Some(-1);
+            }
         });
+        if let Some(direction) = shift
+            && let Some(session) = self.session.as_mut()
+            && let Some(SessionEvent::Shift { gear, harder, .. }) = session.step_gear(direction)
+        {
+            self.note(format!(
+                "gear {gear}/24 ({})  ← keyboard",
+                if harder { "harder" } else { "easier" }
+            ));
+        }
     }
 }
 
@@ -225,6 +390,7 @@ impl eframe::App for RustbikeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
+        self.poll_session();
         self.advance(&ctx);
         self.handle_keys(&ctx);
 
@@ -286,6 +452,15 @@ impl eframe::App for RustbikeApp {
     }
 }
 
+impl Drop for RustbikeApp {
+    fn drop(&mut self) {
+        // Stop the trainer and end the session on the way out.
+        if let Some(session) = self.session.as_mut() {
+            session.stop();
+        }
+    }
+}
+
 /// The default tile cache lives under the user's cache directory.
 fn default_tile_cache() -> PathBuf {
     directories::ProjectDirs::from("", "", "rustbike")
@@ -293,12 +468,12 @@ fn default_tile_cache() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("tiles"))
 }
 
-fn metric(ui: &mut egui::Ui, label: &str, value: &str) {
+fn metric(ui: &mut egui::Ui, label: &str, value: &str, scale: f32) {
     ui.vertical(|ui| {
-        ui.label(egui::RichText::new(label).weak().small());
-        ui.label(egui::RichText::new(value).strong());
+        ui.label(egui::RichText::new(label).weak().size(12.0 * scale));
+        ui.label(egui::RichText::new(value).strong().size(24.0 * scale));
     });
-    ui.add_space(12.0);
+    ui.add_space(14.0);
 }
 
 fn format_duration(seconds: f64) -> String {

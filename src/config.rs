@@ -99,6 +99,7 @@ impl Config {
              units = \"{}\"   # metric | imperial (storage stays SI)\n\
              follow_map = {}\n\
              emojis = {}\n\
+             text_scale = {}   # multiplier for the telemetry/status text\n\
              \n\
              [paths]\n\
              data_dir = \"{}\"\n\
@@ -171,6 +172,7 @@ impl Config {
             d.ui.units,
             d.ui.follow_map,
             d.ui.emojis,
+            d.ui.text_scale,
             d.paths.data_dir,
             d.strava.client_id,
             d.profile.smoothing_m,
@@ -381,6 +383,9 @@ pub struct Ui {
     pub units: String,
     pub follow_map: bool,
     pub emojis: bool,
+    /// Multiplier for the telemetry and status text (the numbers have to be
+    /// readable from the bike, not from a desk).
+    pub text_scale: f32,
 }
 
 impl Default for Ui {
@@ -391,6 +396,7 @@ impl Default for Ui {
             units: "metric".into(),
             follow_map: true,
             emojis: false,
+            text_scale: 1.6,
         }
     }
 }
