@@ -110,7 +110,7 @@ impl RustbikeApp {
         let session = match Session::start(&config) {
             Ok(session) => {
                 log.push_back(format!(
-                    "scanning for \"{}\" ({} s) …",
+                    "scanning for \"{}\" ({} s) ...",
                     config.trainer.name_match, config.ble.scan_timeout_secs
                 ));
                 Some(session)
@@ -221,7 +221,7 @@ impl RustbikeApp {
                 SessionEvent::Shift { gear, harder, from } => notes.push(format!(
                     "gear {gear}/24 ({}){}",
                     if harder { "harder" } else { "easier" },
-                    from.map(|f| format!("  ← {f}")).unwrap_or_default()
+                    from.map(|f| format!("  <- {f}")).unwrap_or_default()
                 )),
                 SessionEvent::Note(text) => notes.push(text),
                 SessionEvent::Error(text) => notes.push(format!("error: {text}")),
@@ -442,16 +442,23 @@ impl RustbikeApp {
 
     /// The start-up steps: pending ones listed, finished ones ticked and faded
     /// out, and the banner once the ride is ready to go.
+    ///
+    /// The markers are **painted**, not typed: egui's default font set has no
+    /// `✓` (U+2713), so a glyph would come out as a box.
     fn checklist_ui(&self, ui: &mut egui::Ui, scale: f32) {
         let now = Instant::now();
         for step in &self.checklist {
+            let marker = 17.0 * scale;
             match step.done {
                 None => {
-                    ui.label(
-                        egui::RichText::new(format!("•  {}", step.label))
-                            .size(17.0 * scale)
-                            .color(egui::Color32::from_gray(185)),
-                    );
+                    ui.horizontal(|ui| {
+                        pending_marker(ui, marker, egui::Color32::from_gray(150));
+                        ui.label(
+                            egui::RichText::new(step.label)
+                                .size(17.0 * scale)
+                                .color(egui::Color32::from_gray(185)),
+                        );
+                    });
                 }
                 Some(at) => {
                     let age = now.duration_since(at).as_secs_f32();
@@ -459,11 +466,15 @@ impl RustbikeApp {
                         continue;
                     }
                     let alpha = (1.0 - age / STEP_FADE_S).clamp(0.0, 1.0);
-                    ui.label(
-                        egui::RichText::new(format!("✓  {}", step.label))
-                            .size(17.0 * scale)
-                            .color(egui::Color32::from_rgb(90, 210, 110).gamma_multiply(alpha)),
-                    );
+                    let green = egui::Color32::from_rgb(90, 210, 110).gamma_multiply(alpha);
+                    ui.horizontal(|ui| {
+                        tick_marker(ui, marker, green);
+                        ui.label(
+                            egui::RichText::new(step.label)
+                                .size(17.0 * scale)
+                                .color(green),
+                        );
+                    });
                 }
             }
         }
@@ -476,7 +487,7 @@ impl RustbikeApp {
                     (1.0 - (age - 6.0) / (READY_FADE_S - 6.0)).clamp(0.0, 1.0)
                 };
                 ui.label(
-                    egui::RichText::new("READY — GO!")
+                    egui::RichText::new("READY - GO!")
                         .size(46.0 * scale)
                         .strong()
                         .color(egui::Color32::from_rgb(120, 230, 140).gamma_multiply(alpha)),
@@ -529,7 +540,7 @@ impl RustbikeApp {
             && let Some(SessionEvent::Shift { gear, harder, .. }) = session.step_gear(direction)
         {
             self.note(format!(
-                "gear {gear}/24 ({})  ← keyboard",
+                "gear {gear}/24 ({})  <- keyboard",
                 if harder { "harder" } else { "easier" }
             ));
         }
@@ -624,6 +635,29 @@ fn metric(ui: &mut egui::Ui, label: &str, value: &str, scale: f32) {
         ui.label(egui::RichText::new(value).strong().size(26.0 * scale));
     });
     ui.add_space(16.0);
+}
+
+/// A tick drawn with two strokes — see [`RustbikeApp::checklist_ui`] for why it
+/// is not a font glyph.
+fn tick_marker(ui: &mut egui::Ui, size: f32, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter();
+    let a = egui::pos2(rect.min.x + size * 0.10, rect.min.y + size * 0.52);
+    let b = egui::pos2(rect.min.x + size * 0.38, rect.min.y + size * 0.80);
+    let c = egui::pos2(rect.min.x + size * 0.90, rect.min.y + size * 0.16);
+    let stroke = egui::Stroke::new((size * 0.16).max(1.5), color);
+    painter.line_segment([a, b], stroke);
+    painter.line_segment([b, c], stroke);
+}
+
+/// The marker for a step that is still pending: a small hollow ring.
+fn pending_marker(ui: &mut egui::Ui, size: f32, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    ui.painter().circle_stroke(
+        rect.center(),
+        size * 0.26,
+        egui::Stroke::new((size * 0.10).max(1.0), color),
+    );
 }
 
 /// The gear, deliberately the biggest number on screen: on a Zwift Cog it is the

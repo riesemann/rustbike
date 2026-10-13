@@ -379,7 +379,7 @@ impl Session {
         }
         if controllers.is_empty() {
             out.push(SessionEvent::Note(
-                "no shifter pucks in the scan — tap both Click paddles, then press S to rescan"
+                "no shifter pucks in the scan - tap both Click paddles, then press S to rescan"
                     .into(),
             ));
         }
