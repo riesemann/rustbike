@@ -16,8 +16,9 @@ futures = "0.3.34"
 gpx = "0.10.0"
 roxmltree = "0.21.1"
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.145"
 thiserror = "2.0.21"
-time = { version = "0.3", features = ["parsing"] }
+time = { version = "0.3", features = ["parsing", "formatting"] }
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time"] }
 toml = "0.9"
 uuid = "1.27.0"

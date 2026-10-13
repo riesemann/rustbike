@@ -11,6 +11,8 @@ use anyhow::{Context, Result};
 use rustbike::ble::probe::ProbeOptions;
 use rustbike::cli::Args;
 use rustbike::config::Config;
+use rustbike::record;
+use rustbike::ride::InputFrame;
 use rustbike::route::Route;
 use rustbike::route::bins::DistanceBins;
 use rustbike::route::climb::ClimbList;
@@ -45,7 +47,7 @@ fn run() -> Result<()> {
         None => Config::load(&Config::default_path())?,
     };
 
-    let Some(file) = args.file else {
+    let Some(file) = args.file.clone() else {
         if args.probe {
             let opts = ProbeOptions {
                 grade_pct: args.grade.unwrap_or(0.0),
@@ -54,6 +56,7 @@ fn run() -> Result<()> {
                 trainer_match: args.trainer.clone(),
                 hr_match: args.hr.clone(),
                 raw: args.raw,
+                record: args.record.clone(),
             };
             let runtime = tokio::runtime::Runtime::new().context("building the tokio runtime")?;
             return runtime.block_on(rustbike::ble::probe::run(&config, opts));
@@ -71,11 +74,95 @@ fn run() -> Result<()> {
 
     let route = load::load(&file).with_context(|| format!("loading {}", file.display()))?;
     let profile = ElevationProfile::from_route(&route, &config.profile);
+    let difficulty = args.difficulty.unwrap_or(config.difficulty.scale);
+
+    if args.replay.is_some() || args.simulate {
+        return run_recording(&config, &args, &route, profile, difficulty, units);
+    }
+
     let climbs = ClimbList::from_profile(&profile, &config.profile);
     let bins = DistanceBins::new(profile.total_distance_m, config.profile.bin_size_m);
 
     print_summary(&file, &route, &profile, &climbs, &bins, units);
     Ok(())
+}
+
+/// Record a ride headless — either from a recorded JSONL or from a synthetic
+/// constant-speed ride — and write the TCX plus sidecar.
+fn run_recording(
+    config: &Config,
+    args: &Args,
+    route: &Route,
+    profile: ElevationProfile,
+    difficulty: f64,
+    units: Units,
+) -> Result<()> {
+    let frames = match &args.replay {
+        Some(path) => read_frames(path)?,
+        None => record::simulate_frames(&profile, args.speed.unwrap_or(25.0)),
+    };
+    if frames.is_empty() {
+        anyhow::bail!("no input frames to replay");
+    }
+    let out_dir = args
+        .out
+        .clone()
+        .unwrap_or_else(|| config.data_dir().join("rides"));
+    let finished = record::replay(
+        profile,
+        &config.ride,
+        difficulty,
+        config.record.record_gps,
+        config.profile.bin_size_m,
+        route.name.clone(),
+        now_unix(),
+        &frames,
+        &out_dir,
+    )?;
+
+    println!("recorded ride ({} input frames)", frames.len());
+    println!("  tcx:     {}", finished.tcx.display());
+    println!("  sidecar: {}", finished.sidecar.display());
+    println!("  journal: {}", finished.journal.display());
+    println!(
+        "  {} · moving {} · route_id {}",
+        units.format_distance(finished.meta.distance_m),
+        format_duration(finished.meta.duration_s),
+        finished.meta.route_id,
+    );
+    Ok(())
+}
+
+/// Read a JSONL of input frames (one `InputFrame` per line).
+fn read_frames(path: &std::path::Path) -> Result<Vec<InputFrame>> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("cannot read frames {}", path.display()))?;
+    let mut frames = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        frames.push(
+            serde_json::from_str(line)
+                .with_context(|| format!("line {} of {}", index + 1, path.display()))?,
+        );
+    }
+    Ok(frames)
+}
+
+fn now_unix() -> f64 {
+    time::OffsetDateTime::now_utc().unix_timestamp() as f64
+}
+
+fn format_duration(seconds: f64) -> String {
+    let total = seconds.round() as u64;
+    let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
 }
 
 fn print_summary(

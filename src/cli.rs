@@ -27,6 +27,18 @@ pub struct Args {
     pub no_hr: bool,
     /// `--raw`: print every raw notification.
     pub raw: bool,
+    /// `--replay <FILE>`: replay a JSONL of input frames on the route.
+    pub replay: Option<PathBuf>,
+    /// `--simulate`: synthesise a ride on the route (no hardware).
+    pub simulate: bool,
+    /// `--speed <KMH>`: speed for `--simulate`.
+    pub speed: Option<f64>,
+    /// `--difficulty <F>`: override the difficulty scale.
+    pub difficulty: Option<f64>,
+    /// `--out <DIR>`: output directory for a recorded ride.
+    pub out: Option<PathBuf>,
+    /// `--record <FILE>`: write the probe's input frames as JSONL.
+    pub record: Option<PathBuf>,
     /// `--config <path>`.
     pub config: Option<PathBuf>,
     /// `--units metric|imperial`.
@@ -46,6 +58,7 @@ impl Args {
                 "--probe" => out.probe = true,
                 "--no-hr" => out.no_hr = true,
                 "--raw" => out.raw = true,
+                "--simulate" => out.simulate = true,
                 "-h" | "--help" => out.help = true,
                 "-V" | "--version" => out.version = true,
                 "--grade" => {
@@ -73,6 +86,40 @@ impl Args {
                 }
                 "--hr" => {
                     out.hr = Some(it.next().ok_or_else(|| anyhow!("{arg} needs a name"))?);
+                }
+                "--replay" => {
+                    out.replay = Some(PathBuf::from(
+                        it.next().ok_or_else(|| anyhow!("{arg} needs a path"))?,
+                    ));
+                }
+                "--record" => {
+                    out.record = Some(PathBuf::from(
+                        it.next().ok_or_else(|| anyhow!("{arg} needs a path"))?,
+                    ));
+                }
+                "--out" => {
+                    out.out = Some(PathBuf::from(
+                        it.next().ok_or_else(|| anyhow!("{arg} needs a path"))?,
+                    ));
+                }
+                "--speed" => {
+                    let value = it
+                        .next()
+                        .ok_or_else(|| anyhow!("{arg} needs a speed in km/h"))?;
+                    out.speed = Some(
+                        value
+                            .parse()
+                            .map_err(|_| anyhow!("--speed expects a number, got {value:?}"))?,
+                    );
+                }
+                "--difficulty" => {
+                    let value = it
+                        .next()
+                        .ok_or_else(|| anyhow!("{arg} needs a scale (1.0 = original)"))?;
+                    out.difficulty =
+                        Some(value.parse().map_err(|_| {
+                            anyhow!("--difficulty expects a number, got {value:?}")
+                        })?);
                 }
                 "-c" | "--config" => {
                     let value = it
@@ -124,6 +171,12 @@ pub fn help() -> String {
          \x20   --hr <NAME>          override the heart-rate name match\n\
          \x20   --no-hr              do not connect a heart-rate strap\n\
          \x20   --raw                print every raw notification as hex\n\
+         \x20   --record <FILE>      write the probe's input frames as JSONL\n\
+         \x20   --replay <FILE>      replay a JSONL of input frames on FILE (the route)\n\
+         \x20   --simulate           synthesise a ride on FILE (no hardware)\n\
+         \x20   --speed <KMH>        speed for --simulate (default 25)\n\
+         \x20   --difficulty <F>     override the difficulty scale (1.0 = original)\n\
+         \x20   --out <DIR>          output directory for a recorded ride\n\
          \x20   -c, --config <PATH>  configuration file (default: ~/.config/rustbike/config.toml)\n\
          \x20   -u, --units <SYS>    metric | imperial (display only; storage stays SI)\n\
          \x20   -h, --help           print this help\n\

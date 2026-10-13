@@ -5,14 +5,18 @@
 //! Parameters` (`0x11`) and prints the trainer's responses and telemetry. This is
 //! how the grade path is checked on the real device before the GUI exists.
 
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::PathBuf;
 use std::time::Duration;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use tokio::time::Instant;
 
 use crate::ble::ftms::{self, ControlPointResponse, StopAction};
 use crate::ble::{Ble, BleConfig, Command, DeviceInfo, Event, Role, Target, uuids};
 use crate::config::Config;
+use crate::ride::{InputFrame, Inputs};
 
 /// What the probe should do.
 #[derive(Debug, Clone)]
@@ -29,6 +33,8 @@ pub struct ProbeOptions {
     pub hr_match: Option<String>,
     /// Print every raw notification as hex.
     pub raw: bool,
+    /// Write the trainer's frames as JSONL, for an offline replay later.
+    pub record: Option<PathBuf>,
 }
 
 impl Default for ProbeOptions {
@@ -40,6 +46,7 @@ impl Default for ProbeOptions {
             trainer_match: None,
             hr_match: None,
             raw: false,
+            record: None,
         }
     }
 }
@@ -83,6 +90,18 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
 
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    let mut journal: Option<BufWriter<File>> = match &opts.record {
+        Some(path) => {
+            println!("recording input frames to {}", path.display());
+            Some(BufWriter::new(File::create(path).with_context(|| {
+                format!("cannot create {}", path.display())
+            })?))
+        }
+        None => None,
+    };
+    // The recording starts when the grade is accepted, so `t` is the ride time.
+    let mut record_start: Option<Instant> = None;
 
     loop {
         tokio::select! {
@@ -145,7 +164,24 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
                             on_control_point(&ble, response, opts.grade_pct, &mut sent_grade, &mut ride_deadline, opts.seconds).await;
                         }
                     }
-                    Event::Bike(data) => last_bike = Some(*data),
+                    Event::Bike(data) => {
+                        last_bike = Some(*data);
+                        if let (Some(writer), Some(start)) = (journal.as_mut(), record_start) {
+                            let frame = InputFrame {
+                                t: start.elapsed().as_secs_f64(),
+                                inputs: Inputs {
+                                    speed_kmh: data.speed_kmh.unwrap_or(0.0),
+                                    power_w: data.power_w,
+                                    cadence_rpm: data.cadence_rpm,
+                                    heart_rate_bpm: last_hr,
+                                },
+                            };
+                            serde_json::to_writer(&mut *writer, &frame)
+                                .context("serialising an input frame")?;
+                            writer.write_all(b"\n")?;
+                            writer.flush()?;
+                        }
+                    }
                     Event::HeartRate(hr) => last_hr = Some(hr.bpm),
                     Event::Power(_) | Event::Controller { .. } | Event::Note(_) => {}
                     Event::PeerLost { role, name, reason, .. } => {
@@ -160,6 +196,9 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
             }
             _ = tick.tick() => {
                 if sent_grade {
+                    if record_start.is_none() {
+                        record_start = Some(Instant::now());
+                    }
                     if let Some(data) = last_bike {
                         print_telemetry(&data, last_hr);
                     }
