@@ -3,6 +3,7 @@
 //! The core lives in this library so the logic is testable without a window or
 //! a trainer; the binary in `main.rs` is a thin shell around it.
 
+pub mod ble;
 pub mod cli;
 pub mod config;
 pub mod geo;

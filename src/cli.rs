@@ -13,6 +13,20 @@ pub struct Args {
     pub file: Option<PathBuf>,
     /// `--check`: headless summary, no window.
     pub check: bool,
+    /// `--probe`: run the headless BLE probe.
+    pub probe: bool,
+    /// `--grade <pct>`: slope the probe sends.
+    pub grade: Option<f64>,
+    /// `--seconds <n>`: probe streaming duration.
+    pub seconds: Option<u64>,
+    /// `--trainer <name>`: override the trainer name match.
+    pub trainer: Option<String>,
+    /// `--hr <name>`: override the heart-rate name match.
+    pub hr: Option<String>,
+    /// `--no-hr`: do not connect a strap.
+    pub no_hr: bool,
+    /// `--raw`: print every raw notification.
+    pub raw: bool,
     /// `--config <path>`.
     pub config: Option<PathBuf>,
     /// `--units metric|imperial`.
@@ -29,8 +43,37 @@ impl Args {
         while let Some(arg) = it.next() {
             match arg.as_str() {
                 "--check" => out.check = true,
+                "--probe" => out.probe = true,
+                "--no-hr" => out.no_hr = true,
+                "--raw" => out.raw = true,
                 "-h" | "--help" => out.help = true,
                 "-V" | "--version" => out.version = true,
+                "--grade" => {
+                    let value = it
+                        .next()
+                        .ok_or_else(|| anyhow!("{arg} needs a percentage"))?;
+                    out.grade = Some(
+                        value
+                            .parse()
+                            .map_err(|_| anyhow!("--grade expects a number, got {value:?}"))?,
+                    );
+                }
+                "--seconds" => {
+                    let value = it
+                        .next()
+                        .ok_or_else(|| anyhow!("{arg} needs a number of seconds"))?;
+                    out.seconds = Some(
+                        value
+                            .parse()
+                            .map_err(|_| anyhow!("--seconds expects a number, got {value:?}"))?,
+                    );
+                }
+                "--trainer" => {
+                    out.trainer = Some(it.next().ok_or_else(|| anyhow!("{arg} needs a name"))?);
+                }
+                "--hr" => {
+                    out.hr = Some(it.next().ok_or_else(|| anyhow!("{arg} needs a name"))?);
+                }
                 "-c" | "--config" => {
                     let value = it
                         .next()
@@ -74,6 +117,13 @@ pub fn help() -> String {
          \n\
          OPTIONS:\n\
          \x20   --check              load the route and print a headless summary\n\
+         \x20   --probe              scan and connect the trainer, send a slope, print telemetry\n\
+         \x20   --grade <PCT>        slope the probe sends in percent (default 0)\n\
+         \x20   --seconds <N>        how long the probe streams after the slope (default 20)\n\
+         \x20   --trainer <NAME>     override the trainer name match\n\
+         \x20   --hr <NAME>          override the heart-rate name match\n\
+         \x20   --no-hr              do not connect a heart-rate strap\n\
+         \x20   --raw                print every raw notification as hex\n\
          \x20   -c, --config <PATH>  configuration file (default: ~/.config/rustbike/config.toml)\n\
          \x20   -u, --units <SYS>    metric | imperial (display only; storage stays SI)\n\
          \x20   -h, --help           print this help\n\
@@ -121,5 +171,32 @@ mod tests {
     fn help_and_version_flags() {
         assert!(parse(&["--help"]).unwrap().help);
         assert!(parse(&["-V"]).unwrap().version);
+    }
+
+    #[test]
+    fn parses_probe_options() {
+        let a = parse(&[
+            "--probe",
+            "--grade",
+            "4.5",
+            "--seconds",
+            "30",
+            "--trainer",
+            "KICKR",
+            "--no-hr",
+            "--raw",
+        ])
+        .unwrap();
+        assert!(a.probe);
+        assert_eq!(a.grade, Some(4.5));
+        assert_eq!(a.seconds, Some(30));
+        assert_eq!(a.trainer.as_deref(), Some("KICKR"));
+        assert!(a.no_hr);
+        assert!(a.raw);
+    }
+
+    #[test]
+    fn rejects_a_non_numeric_grade() {
+        assert!(parse(&["--probe", "--grade", "steep"]).is_err());
     }
 }

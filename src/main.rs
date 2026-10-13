@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 
+use rustbike::ble::probe::ProbeOptions;
 use rustbike::cli::Args;
 use rustbike::config::Config;
 use rustbike::route::Route;
@@ -45,6 +46,18 @@ fn run() -> Result<()> {
     };
 
     let Some(file) = args.file else {
+        if args.probe {
+            let opts = ProbeOptions {
+                grade_pct: args.grade.unwrap_or(0.0),
+                seconds: args.seconds.unwrap_or(20),
+                connect_hr: !args.no_hr,
+                trainer_match: args.trainer.clone(),
+                hr_match: args.hr.clone(),
+                raw: args.raw,
+            };
+            let runtime = tokio::runtime::Runtime::new().context("building the tokio runtime")?;
+            return runtime.block_on(rustbike::ble::probe::run(&config, opts));
+        }
         // No route and no window yet: show the help.
         print!("{}", rustbike::cli::help());
         return Ok(());

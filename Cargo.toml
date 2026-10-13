@@ -10,13 +10,17 @@ categories = ["command-line-utilities"]
 
 [dependencies]
 anyhow = "1.0.104"
+btleplug = "0.13.4"
 directories = "6.0.0"
+futures = "0.3.34"
 gpx = "0.10.0"
 roxmltree = "0.21.1"
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 time = { version = "0.3", features = ["parsing"] }
+tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time"] }
 toml = "0.9"
+uuid = "1.27.0"
 
 [profile.release]
 # The binary that goes on the bike: thin LTO and stripped symbols keep it small

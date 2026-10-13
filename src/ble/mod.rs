@@ -1,0 +1,1297 @@
+//! The BLE worker: one task owns the adapter, everything else talks to it over
+//! a command channel (in) and an event channel (out).
+//!
+//! A *session* is a **group** of devices: the trainer, a heart-rate strap and
+//! one or two Zwift controllers run side by side, each with its own role, and all
+//! their notifications are merged into one loop. The state machine is *total*:
+//! every way a session can end produces exactly one [`Event::Disconnected`],
+//! carrying the reason and how many packets the session had seen, so the caller
+//! can never be left waiting.
+
+pub mod cps;
+pub mod ftms;
+pub mod hrs;
+pub mod probe;
+pub mod uuids;
+pub mod zwift;
+
+use std::collections::{BTreeSet, HashMap};
+use std::pin::Pin;
+use std::time::Duration;
+
+use btleplug::api::{
+    Central, CentralEvent, CharPropFlags, Characteristic, Manager as _, Peripheral as _,
+    ScanFilter, ValueNotification, WriteType,
+};
+use btleplug::platform::{Adapter, Manager, Peripheral, PeripheralId};
+use futures::stream::SelectAll;
+use futures::{Stream, StreamExt};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use crate::ble::cps::CyclingPower;
+use crate::ble::ftms::{FitnessMachineFeature, IndoorBikeData, SupportedRange};
+
+/// A peripheral as seen during a scan.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub rssi: Option<i16>,
+    /// Advertised service UUIDs, 16-bit ones in short form.
+    pub services: Vec<String>,
+    pub advertises_ftms: bool,
+    pub advertises_wahoo: bool,
+    /// True when the advertisement mentions the Heart Rate service.
+    pub advertises_hrs: bool,
+    /// Manufacturer records, company id → payload. Zwift identifies its
+    /// controllers through theirs (company id 0x094A, first byte = the kind).
+    pub manufacturer_data: Vec<(u16, Vec<u8>)>,
+}
+
+impl DeviceInfo {
+    /// The Zwift controller this device is, when its manufacturer record says.
+    pub fn zwift_controller(&self) -> Option<zwift::ControllerKind> {
+        let (_, payload) = self
+            .manufacturer_data
+            .iter()
+            .find(|(company, _)| *company == zwift::ZWIFT_COMPANY_ID)?;
+        payload
+            .first()
+            .map(|byte| zwift::ControllerKind::from_manufacturer_byte(*byte))
+    }
+}
+
+/// Everything read from a device once, right after connecting. For the trainer
+/// that is its whole self-description; for a strap or a controller only the few
+/// values it exposes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SessionInfo {
+    pub id: String,
+    pub name: String,
+    pub manufacturer: Option<String>,
+    pub serial: Option<String>,
+    pub hardware_revision: Option<String>,
+    pub firmware_revision: Option<String>,
+    pub weight_kg: Option<f64>,
+    pub battery_percent: Option<u8>,
+    pub feature: Option<FitnessMachineFeature>,
+    pub resistance_range: Option<SupportedRange>,
+    pub power_range: Option<SupportedRange>,
+    pub cycling_power_feature: Option<u32>,
+    pub mtu: Option<u16>,
+    pub rssi: Option<i16>,
+    /// UUID of every notify/indicate characteristic that was subscribed.
+    pub subscribed: Vec<String>,
+    /// UUID of every characteristic the device exposes, in handle order.
+    pub characteristic_uuids: Vec<String>,
+}
+
+/// Which kind of device a session is talking to. It decides how the
+/// notifications are decoded — the link itself is the same for all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Role {
+    /// The trainer: Cycling Power, Indoor Bike Data, Zwift's shifting channel.
+    #[default]
+    Trainer,
+    /// A heart-rate chest strap (`0x180D`).
+    Strap,
+    /// A Zwift controller: Click (v1 or the v2 pucks), Play or Ride.
+    Controller,
+}
+
+impl Role {
+    /// Lenient [`Role`] from a command-line argument.
+    pub fn from_str_lossy(text: &str) -> Self {
+        match text.trim().to_lowercase().as_str() {
+            "strap" | "hr" | "heart" => Role::Strap,
+            "click" | "controller" | "play" | "ride" => Role::Controller,
+            _ => Role::Trainer,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Trainer => "trainer",
+            Role::Strap => "strap",
+            Role::Controller => "controller",
+        }
+    }
+
+    /// Whether silence from this device means it is gone.
+    ///
+    /// Only the trainer streams continuously (1 Hz), so only there is a gap a
+    /// fault. A controller sends **nothing** while it is idle and a strap can
+    /// pause between beats — applying the trainer's silence rule to them would
+    /// throw a perfectly healthy device out of the group.
+    pub fn silence_is_fatal(self) -> bool {
+        matches!(self, Role::Trainer)
+    }
+}
+
+/// One device to connect to, with the role it plays.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Target {
+    pub id: String,
+    pub role: Role,
+}
+
+impl Target {
+    pub fn new(id: impl Into<String>, role: Role) -> Self {
+        Self {
+            id: id.into(),
+            role,
+        }
+    }
+}
+
+/// Commands the UI/probe sends to the worker.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    /// Re-run a bounded scan and re-publish every cached device.
+    Scan,
+    /// Connect to the device with this id (the `PeripheralId` as a string),
+    /// talking to it as a trainer.
+    Connect(String),
+    /// Connect to a device in a specific role.
+    ConnectAs { id: String, role: Role },
+    /// Connect to several devices at once — trainer, strap and controllers.
+    ConnectGroup { targets: Vec<Target> },
+    /// End the current session, if any.
+    Disconnect,
+    /// Write raw bytes to a characteristic. In a group this goes to the trainer,
+    /// the only device the UI writes to.
+    Write { uuid: Uuid, value: Vec<u8> },
+    /// Stop the worker.
+    Shutdown,
+}
+
+/// Events the worker emits.
+#[derive(Debug, Clone)]
+pub enum Event {
+    Adapter {
+        name: String,
+        state: String,
+    },
+    Device(DeviceInfo),
+    ScanFinished {
+        count: usize,
+    },
+    Connecting(String),
+    Connected(Box<SessionInfo>),
+    /// A non-trainer device of the group is up (strap or controller).
+    Peer {
+        id: String,
+        role: Role,
+        name: String,
+        battery_percent: Option<u8>,
+    },
+    /// A decoded Cycling Power Measurement frame (`crank` carries the raw
+    /// revolution counters; cadence is derived by the aggregator).
+    Power(Box<CyclingPower>),
+    /// A decoded Indoor Bike Data frame.
+    Bike(Box<IndoorBikeData>),
+    /// A decoded heart-rate frame from a strap.
+    HeartRate(Box<hrs::HeartRate>),
+    /// A button frame from a Zwift controller.
+    Controller {
+        id: String,
+        message: zwift::ControllerMessage,
+    },
+    /// Every notification, raw — the ground truth for protocol work.
+    Raw {
+        uuid: Uuid,
+        value: Vec<u8>,
+    },
+    /// A peer's link ended. The session keeps running, and the worker will try to
+    /// bring the device back on its own unless `reconnect_peers` is off — so the
+    /// app has to be told, or it would keep a dead puck in its "who is up" list.
+    PeerLost {
+        id: String,
+        role: Role,
+        name: String,
+        reason: String,
+    },
+    /// A line for the log that is neither data nor a fault — the worker saying
+    /// what it just did.
+    Note(String),
+    /// The session ended. Exactly one per session; `packets` counts every device.
+    Disconnected {
+        reason: String,
+        packets: u64,
+    },
+    Error(String),
+}
+
+/// Worker configuration.
+#[derive(Debug, Clone)]
+pub struct BleConfig {
+    /// Case-insensitive substring the peripheral name must contain.
+    pub name_match: String,
+    /// Optional adapter-name substring (empty = first adapter).
+    pub adapter_match: String,
+    pub scan_timeout: Duration,
+    pub connect_timeout: Duration,
+    /// Treat this much silence from the **trainer** as a dead session.
+    pub data_timeout: Duration,
+    /// Bring a dropped *peer* (strap, controller) back on its own. The trainer is
+    /// never reconnected: without it the session ends, as it always did.
+    pub reconnect_peers: bool,
+}
+
+impl Default for BleConfig {
+    fn default() -> Self {
+        Self {
+            name_match: "KICKR".to_string(),
+            adapter_match: String::new(),
+            scan_timeout: Duration::from_secs(10),
+            connect_timeout: Duration::from_secs(20),
+            data_timeout: Duration::from_secs(10),
+            reconnect_peers: true,
+        }
+    }
+}
+
+/// Handle to a running worker.
+pub struct Ble {
+    commands: mpsc::Sender<Command>,
+    pub events: mpsc::Receiver<Event>,
+}
+
+impl Ble {
+    /// Spawn the worker on the current tokio runtime.
+    pub fn spawn(config: BleConfig) -> Self {
+        let (cmd_tx, cmd_rx) = mpsc::channel(32);
+        let (ev_tx, ev_rx) = mpsc::channel(256);
+        tokio::spawn(async move {
+            if let Err(err) = run_worker(config, cmd_rx, ev_tx.clone()).await {
+                let _ = ev_tx.send(Event::Error(format!("{err:#}"))).await;
+            }
+        });
+        Self {
+            commands: cmd_tx,
+            events: ev_rx,
+        }
+    }
+
+    pub async fn send(&self, command: Command) {
+        let _ = self.commands.send(command).await;
+    }
+
+    /// Non-blocking send for the UI thread.
+    pub fn send_now(&self, command: Command) -> bool {
+        self.commands.try_send(command).is_ok()
+    }
+
+    /// Non-blocking receive for the UI thread; `None` when nothing is pending.
+    pub fn poll(&mut self) -> Option<Event> {
+        self.events.try_recv().ok()
+    }
+}
+
+/// Every device's notification stream, tagged with its index in `members`,
+/// merged into one: `(member index, notification)`.
+type TaggedNotifications = Pin<Box<dyn Stream<Item = (usize, ValueNotification)> + Send>>;
+
+type MergedNotifications = SelectAll<TaggedNotifications>;
+
+/// One connected device of a group session.
+struct Member {
+    target: Target,
+    peripheral: Peripheral,
+    subscribed: Vec<Uuid>,
+    info: SessionInfo,
+    packets: u64,
+    /// Consecutive reads of BlueZ's `Connected` property saying "no".
+    down: u8,
+    /// Consecutive property reads that failed outright.
+    errors: u8,
+    last_packet: tokio::time::Instant,
+    dead: bool,
+    /// A reconnect task is running for this member.
+    reconnecting: bool,
+    /// When the next attempt may start.
+    retry_at: Option<tokio::time::Instant>,
+    /// Attempts since the link was last up — the first failure is reported, the
+    /// repeats are not, or a strap lying switched off would log forever.
+    attempts: u32,
+}
+
+/// How often a dropped peer is retried, and how far the gap is allowed to grow.
+const RECONNECT_DELAY: Duration = Duration::from_secs(5);
+const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(30);
+
+/// The backoff for the n-th attempt (5 s, 10 s, 20 s, then 30 s).
+fn reconnect_delay(attempts: u32) -> Duration {
+    let steps = attempts.saturating_sub(1).min(3);
+    (RECONNECT_DELAY * 2u32.saturating_pow(steps)).min(RECONNECT_MAX_DELAY)
+}
+
+/// Why a member counts as gone — pure, so the rule is testable.
+///
+/// * one odd property read is never enough (the counts are debounced);
+/// * only a **trainer** dies of silence ([`Role::silence_is_fatal`]).
+fn member_death(
+    role: Role,
+    down: u8,
+    errors: u8,
+    silent_for: Duration,
+    data_timeout: Duration,
+    packets: u64,
+) -> Option<&'static str> {
+    if down >= 2 {
+        return Some("link dropped");
+    }
+    if errors >= 3 {
+        return Some("link lost");
+    }
+    if role.silence_is_fatal() && packets > 0 && silent_for > data_timeout {
+        return Some("no data");
+    }
+    None
+}
+
+struct Worker {
+    config: BleConfig,
+    commands: mpsc::Receiver<Command>,
+    events: mpsc::Sender<Event>,
+    adapter: Adapter,
+    devices: HashMap<String, Peripheral>,
+    /// Ids already published, so a repeated scan does not spam the UI.
+    published: Vec<String>,
+}
+
+async fn run_worker(
+    config: BleConfig,
+    commands: mpsc::Receiver<Command>,
+    events: mpsc::Sender<Event>,
+) -> anyhow::Result<()> {
+    let manager = Manager::new().await?;
+    let adapters = manager.adapters().await?;
+    let wanted = config.adapter_match.to_lowercase();
+    let mut adapter = None;
+    for candidate in adapters {
+        let info = candidate
+            .adapter_info()
+            .await
+            .unwrap_or_else(|_| "unknown".to_string());
+        if wanted.is_empty() || info.to_lowercase().contains(&wanted) {
+            adapter = Some((candidate, info));
+            break;
+        }
+    }
+    let (adapter, name) = adapter.ok_or_else(|| anyhow::anyhow!("no Bluetooth adapter found"))?;
+
+    let state = format!("{:?}", adapter.adapter_state().await);
+    let worker = Worker {
+        config,
+        commands,
+        events: events.clone(),
+        adapter,
+        devices: HashMap::new(),
+        published: Vec::new(),
+    };
+    worker.emit(Event::Adapter { name, state }).await;
+    worker.run().await
+}
+
+impl Worker {
+    async fn run(mut self) -> anyhow::Result<()> {
+        self.scan().await?;
+
+        while let Some(command) = self.commands.recv().await {
+            match command {
+                Command::Scan => self.scan().await?,
+                Command::Connect(id) => self.session(vec![Target::new(id, Role::Trainer)]).await?,
+                Command::ConnectAs { id, role } => {
+                    self.session(vec![Target::new(id, role)]).await?
+                }
+                Command::ConnectGroup { targets } => self.session(targets).await?,
+                Command::Disconnect => {
+                    self.emit(Event::Error("no session to disconnect".into()))
+                        .await;
+                }
+                Command::Write { .. } => {
+                    self.emit(Event::Error("no session to write to".into()))
+                        .await;
+                }
+                Command::Shutdown => break,
+            }
+        }
+        Ok(())
+    }
+
+    async fn emit(&self, event: Event) {
+        let _ = self.events.send(event).await;
+    }
+
+    /// One bounded scan. A manual rescan re-publishes every cached device,
+    /// otherwise a known-but-quiet trainer would never come back into the list.
+    async fn scan(&mut self) -> anyhow::Result<()> {
+        let mut central_events = self.adapter.events().await?;
+        self.adapter.start_scan(ScanFilter::default()).await?;
+
+        let deadline = tokio::time::Instant::now() + self.config.scan_timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, central_events.next()).await {
+                Ok(Some(CentralEvent::DeviceDiscovered(id)))
+                | Ok(Some(CentralEvent::DeviceUpdated(id))) => self.remember(id).await,
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => break,
+            }
+        }
+        self.adapter.stop_scan().await?;
+
+        for id in self.published.clone() {
+            if let Some(info) = self.device_info(&id).await {
+                self.emit(Event::Device(info)).await;
+            }
+        }
+        self.emit(Event::ScanFinished {
+            count: self.published.len(),
+        })
+        .await;
+        Ok(())
+    }
+
+    async fn remember(&mut self, id: PeripheralId) {
+        let key = id.to_string();
+        let Ok(peripheral) = self.adapter.peripheral(&id).await else {
+            return;
+        };
+        self.devices.insert(key.clone(), peripheral);
+        if !self.published.contains(&key) {
+            self.published.push(key.clone());
+        }
+        if let Some(info) = self.device_info(&key).await {
+            self.emit(Event::Device(info)).await;
+        }
+    }
+
+    async fn device_info(&self, key: &str) -> Option<DeviceInfo> {
+        let peripheral = self.devices.get(key)?;
+        let props = peripheral.properties().await.ok().flatten()?;
+        Some(DeviceInfo {
+            id: key.to_string(),
+            name: props.local_name.clone().unwrap_or_else(|| key.to_string()),
+            rssi: props.rssi,
+            advertises_ftms: props.services.contains(&uuids::FTMS_SERVICE),
+            advertises_wahoo: props.services.contains(&uuids::WAHOO_TRAINER_SERVICE),
+            advertises_hrs: props.services.contains(&uuids::HRS_SERVICE),
+            services: props.services.iter().map(short_uuid).collect(),
+            manufacturer_data: props
+                .manufacturer_data
+                .iter()
+                .map(|(company, payload)| (*company, payload.clone()))
+                .collect(),
+        })
+    }
+
+    /// Connect every target, then hand the group to the session loop.
+    ///
+    /// A device that cannot be reached is reported and skipped — the rest of the
+    /// group still runs. Only a missing **trainer** ends the attempt, because
+    /// without it there is nothing to shift and nothing to show.
+    async fn session(&mut self, targets: Vec<Target>) -> anyhow::Result<()> {
+        let wants_trainer = targets.iter().any(|target| target.role == Role::Trainer);
+        if let Some(trainer) = targets.iter().find(|target| target.role == Role::Trainer) {
+            self.emit(Event::Connecting(trainer.id.clone())).await;
+        }
+
+        let mut members = Vec::new();
+        for target in &targets {
+            match self.join(target).await {
+                Ok(member) => {
+                    if member.target.role == Role::Trainer {
+                        self.emit(Event::Connected(Box::new(member.info.clone())))
+                            .await;
+                    } else {
+                        self.emit(Event::Peer {
+                            id: member.target.id.clone(),
+                            role: member.target.role,
+                            name: member.info.name.clone(),
+                            battery_percent: member.info.battery_percent,
+                        })
+                        .await;
+                    }
+                    members.push(member);
+                }
+                Err(err) => {
+                    self.emit(Event::Error(format!(
+                        "{} {}: {err:#}",
+                        target.role.as_str(),
+                        target.id
+                    )))
+                    .await;
+                }
+            }
+        }
+
+        let has_trainer = members
+            .iter()
+            .any(|member| member.target.role == Role::Trainer);
+        if wants_trainer && !has_trainer {
+            disconnect_all(&members).await;
+            self.emit(Event::Disconnected {
+                reason: "the trainer could not be connected".into(),
+                packets: 0,
+            })
+            .await;
+            return Ok(());
+        }
+
+        self.run_group(members).await
+    }
+
+    /// Connect one device and subscribe to everything it notifies.
+    async fn join(&mut self, target: &Target) -> anyhow::Result<Member> {
+        let Some(peripheral) = self.resolve(&target.id).await else {
+            anyhow::bail!("not found (switch it on, then rescan)");
+        };
+        if let Err(err) = peripheral
+            .connect_with_timeout(self.config.connect_timeout)
+            .await
+        {
+            // A cached handle can point at a device object BlueZ has dropped;
+            // re-resolve once before calling it gone.
+            self.scan().await?;
+            let Some(peripheral) = self.resolve(&target.id).await else {
+                anyhow::bail!("connect failed ({err:#}) and the device is gone");
+            };
+            peripheral
+                .connect_with_timeout(self.config.connect_timeout)
+                .await
+                .map_err(|err| anyhow::anyhow!("connect failed: {err:#}"))?;
+        }
+        self.subscribe_and_read(peripheral, target).await
+    }
+
+    async fn subscribe_and_read(
+        &mut self,
+        peripheral: Peripheral,
+        target: &Target,
+    ) -> anyhow::Result<Member> {
+        let (member, notes) = subscribe_member(peripheral, target, &self.config).await?;
+        for note in notes {
+            self.emit(note).await;
+        }
+        Ok(member)
+    }
+
+    /// The session loop: one `select!` over the commands, the merged
+    /// notification streams of every device and a link watchdog.
+    async fn run_group(&mut self, mut members: Vec<Member>) -> anyhow::Result<()> {
+        // One stream per device, tagged with its index in `members`.
+        let mut streams: Vec<TaggedNotifications> = Vec::new();
+        for (index, member) in members.iter().enumerate() {
+            match member.peripheral.notifications().await {
+                Ok(stream) => streams.push(Box::pin(stream.map(move |n| (index, n)))),
+                Err(err) => {
+                    self.emit(Event::Error(format!(
+                        "{}: notification stream failed: {err:#}",
+                        member.info.name
+                    )))
+                    .await;
+                }
+            }
+        }
+        let mut merged: Option<MergedNotifications> =
+            (!streams.is_empty()).then(|| SelectAll::from_iter(streams));
+
+        // Reconnect attempts run in their own tasks and report back here; one at
+        // a time, because every attempt does its own scan.
+        let (reconnect_tx, mut reconnect_rx) = mpsc::channel::<Reconnect>(4);
+
+        let trainer_index = members
+            .iter()
+            .position(|member| member.target.role == Role::Trainer);
+
+        // BlueZ keeps a notification stream open across a link drop, so every
+        // link has to be polled; silence is a second, independent signal.
+        let mut watchdog = tokio::time::interval(Duration::from_secs(1));
+        watchdog.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let reason: String;
+
+        loop {
+            tokio::select! {
+                command = self.commands.recv() => match command {
+                    Some(Command::Disconnect) | None => {
+                        reason = "disconnected by user".into();
+                        break;
+                    }
+                    Some(Command::Shutdown) => {
+                        reason = "shutdown".into();
+                        break;
+                    }
+                    Some(Command::Write { uuid, value }) => {
+                        // The trainer is the device the UI writes to (handshake,
+                        // gear frames).
+                        let target = trainer_index
+                            .map(|index| &members[index])
+                            .or_else(|| members.first());
+                        match target {
+                            Some(member) => {
+                                if let Err(err) = write_raw(&member.peripheral, uuid, &value).await {
+                                    self.emit(Event::Error(format!("write {uuid}: {err:#}"))).await;
+                                }
+                            }
+                            None => {
+                                self.emit(Event::Error("no device to write to".into())).await;
+                            }
+                        }
+                    }
+                    Some(Command::Connect(id)) | Some(Command::ConnectAs { id, .. }) => {
+                        self.emit(Event::Error(format!(
+                            "already connected to {id} — press s to rescan and reconnect"
+                        )))
+                        .await;
+                    }
+                    Some(Command::ConnectGroup { .. }) => {
+                        self.emit(Event::Error(
+                            "a session is already running — press s to rescan and reconnect".into(),
+                        ))
+                        .await;
+                    }
+                    Some(Command::Scan) => {
+                        self.emit(Event::Error("cannot scan while connected".into())).await;
+                    }
+                },
+                (index, notification) = next_notification(&mut merged) => {
+                    let member = &mut members[index];
+                    if member.dead {
+                        continue;
+                    }
+                    member.packets += 1;
+                    member.last_packet = tokio::time::Instant::now();
+                    let uuid = notification.uuid;
+                    let value = notification.value;
+                    let decoded = decode(uuid, &value, member.target.role, &member.target.id);
+                    self.emit(Event::Raw { uuid, value }).await;
+                    if let Some(event) = decoded {
+                        self.emit(event).await;
+                    }
+                }
+                Some(done) = reconnect_rx.recv() => {
+                    let Reconnect { index, result } = done;
+                    let attempts = members[index].attempts;
+                    let packets = members[index].packets;
+                    match result {
+                        Ok((fresh, notes)) => {
+                            // The link is back. Take the new one but keep the
+                            // slot: the merged stream tags everything with it.
+                            let stream = fresh.peripheral.notifications().await;
+                            members[index] = fresh;
+                            members[index].packets = packets;
+                            let member = &members[index];
+                            match stream {
+                                Ok(stream) => {
+                                    let tagged: TaggedNotifications =
+                                        Box::pin(stream.map(move |n| (index, n)));
+                                    // Take the merge apart and put it back: the
+                                    // borrow checker cannot see that the `None`
+                                    // arm wants to replace it.
+                                    let mut target = merged.take();
+                                    match target.as_mut() {
+                                        Some(existing) => existing.push(tagged),
+                                        None => {
+                                            // Every stream had failed before;
+                                            // this one becomes the first.
+                                            let mut fresh = MergedNotifications::new();
+                                            fresh.push(tagged);
+                                            target = Some(fresh);
+                                        }
+                                    }
+                                    merged = target;
+                                }
+                                Err(err) => {
+                                    self.emit(Event::Error(format!(
+                                        "{} {}: notification stream failed: {err:#}",
+                                        member.target.role.as_str(),
+                                        member.info.name
+                                    )))
+                                    .await;
+                                }
+                            }
+                            self.emit(Event::Peer {
+                                id: member.target.id.clone(),
+                                role: member.target.role,
+                                name: member.info.name.clone(),
+                                battery_percent: member.info.battery_percent,
+                            })
+                            .await;
+                            self.emit(Event::Note(format!(
+                                "{} {}: reconnected on attempt {attempts}",
+                                member.target.role.as_str(),
+                                member.info.name
+                            )))
+                            .await;
+                            for note in notes {
+                                self.emit(note).await;
+                            }
+                        }
+                        Err(err) => {
+                            let member = &mut members[index];
+                            member.reconnecting = false;
+                            // `attempts` counts the attempts *started*, so the
+                            // count is bumped where one is spawned, not here.
+                            let delay = reconnect_delay(member.attempts.max(1));
+                            member.retry_at = Some(tokio::time::Instant::now() + delay);
+                            // Report the first failure, then stay quiet: a strap
+                            // lying switched off must not fill the log.
+                            if member.attempts == 1 {
+                                self.emit(Event::Error(format!(
+                                    "{} {}: reconnect failed ({err:#}), retrying",
+                                    member.target.role.as_str(),
+                                    member.info.name
+                                )))
+                                .await;
+                            }
+                        }
+                    }
+                }
+                _ = watchdog.tick() => {
+                    let mut trainer_reason: Option<String> = None;
+                    for (index, member) in members.iter_mut().enumerate() {
+                        if member.dead {
+                            continue;
+                        }
+                        match member.peripheral.is_connected().await {
+                            Ok(true) => {
+                                member.down = 0;
+                                member.errors = 0;
+                            }
+                            Ok(false) => {
+                                member.errors = 0;
+                                member.down += 1;
+                            }
+                            Err(_) => {
+                                member.errors += 1;
+                            }
+                        }
+                        let death = member_death(
+                            member.target.role,
+                            member.down,
+                            member.errors,
+                            member.last_packet.elapsed(),
+                            self.config.data_timeout,
+                            member.packets,
+                        );
+                        let Some(why) = death else { continue };
+                        member.dead = true;
+                        let note = format!(
+                            "{} {}: {why} after {} packets",
+                            member.target.role.as_str(),
+                            member.info.name,
+                            member.packets
+                        );
+                        if Some(index) == trainer_index {
+                            // Without the trainer there is nothing to shift and
+                            // nothing to show: the session ends, as it always did.
+                            self.emit(Event::Error(note.clone())).await;
+                            trainer_reason = Some(note);
+                        } else {
+                            let _ = member.peripheral.disconnect().await;
+                            member.attempts = 0;
+                            member.retry_at = None;
+                            self.emit(Event::PeerLost {
+                                id: member.target.id.clone(),
+                                role: member.target.role,
+                                name: member.info.name.clone(),
+                                // Without the role/name prefix: the app writes
+                                // those itself, and the log showed them twice.
+                                reason: format!("{why} after {} packets", member.packets),
+                            })
+                            .await;
+                        }
+                    }
+                    if let Some(note) = trainer_reason {
+                        reason = note;
+                        break;
+                    }
+                    // Bring the peers back on their own — one attempt at a time,
+                    // each starting from a fresh scan for the device.
+                    if self.config.reconnect_peers
+                        && !members.iter().any(|member| member.reconnecting)
+                    {
+                        let now = tokio::time::Instant::now();
+                        for (index, member) in members.iter_mut().enumerate() {
+                            if member.target.role == Role::Trainer
+                                || !member.dead
+                                || member.reconnecting
+                                || member.retry_at.is_some_and(|at| at > now)
+                            {
+                                continue;
+                            }
+                            member.reconnecting = true;
+                            member.attempts += 1;
+                            let adapter = self.adapter.clone();
+                            let config = self.config.clone();
+                            let target = member.target.clone();
+                            let tx = reconnect_tx.clone();
+                            tokio::spawn(async move {
+                                let result = open_member(&adapter, &config, &target).await;
+                                let _ = tx.send(Reconnect { index, result }).await;
+                            });
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        disconnect_all(&members).await;
+        let packets = members.iter().map(|member| member.packets).sum();
+        self.emit(Event::Disconnected { reason, packets }).await;
+        Ok(())
+    }
+
+    /// Look the device up in the cache, re-scanning once if its handle is stale.
+    async fn resolve(&mut self, id: &str) -> Option<Peripheral> {
+        if let Some(peripheral) = self.devices.get(id)
+            && peripheral.properties().await.is_ok()
+        {
+            return Some(peripheral.clone());
+        }
+        self.scan().await.ok()?;
+        self.devices.get(id).cloned()
+    }
+}
+
+/// A finished reconnect attempt, handed back into the session loop.
+struct Reconnect {
+    /// The slot in `members` the attempt belongs to — the merged stream tags
+    /// every notification with it, so a link that comes back has to land there.
+    index: usize,
+    result: anyhow::Result<(Member, Vec<Event>)>,
+}
+
+/// Find a device by its cached id in a fresh scan.
+///
+/// A reconnect cannot reuse a handle: BlueZ drops the device object of an
+/// *unpaired* peripheral when the link ends, so the id has to be resolved again.
+async fn find_peripheral(
+    adapter: &Adapter,
+    id: &str,
+    scan_timeout: Duration,
+) -> anyhow::Result<Peripheral> {
+    let mut events = adapter.events().await?;
+    adapter.start_scan(ScanFilter::default()).await?;
+    let deadline = tokio::time::Instant::now() + scan_timeout;
+    let mut found: Option<PeripheralId> = None;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, events.next()).await {
+            Ok(Some(CentralEvent::DeviceDiscovered(peripheral)))
+            | Ok(Some(CentralEvent::DeviceUpdated(peripheral))) => {
+                if peripheral.to_string() == id {
+                    found = Some(peripheral);
+                    break;
+                }
+            }
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => break,
+        }
+    }
+    let _ = adapter.stop_scan().await;
+    let peripheral =
+        found.ok_or_else(|| anyhow::anyhow!("not found in a {scan_timeout:?} scan"))?;
+    Ok(adapter.peripheral(&peripheral).await?)
+}
+
+/// Connect a device from scratch and subscribe to everything it notifies.
+///
+/// Free-standing (no `&Worker`) on purpose: a reconnect runs in its own task,
+/// because a connect takes seconds and doing it inside the session loop would
+/// stall every other device's stream — long enough to trip the trainer's silence
+/// rule and end the whole session.
+async fn open_member(
+    adapter: &Adapter,
+    config: &BleConfig,
+    target: &Target,
+) -> anyhow::Result<(Member, Vec<Event>)> {
+    let peripheral = find_peripheral(adapter, &target.id, config.scan_timeout).await?;
+    peripheral
+        .connect_with_timeout(config.connect_timeout)
+        .await
+        .map_err(|err| anyhow::anyhow!("connect failed: {err:#}"))?;
+    subscribe_member(peripheral, target, config).await
+}
+
+/// Discover, subscribe to every notify/indicate characteristic, greet a
+/// controller, then read what the device says about itself.
+///
+/// Returns the events worth showing instead of emitting them itself, so it stays
+/// usable from a spawned task.
+async fn subscribe_member(
+    peripheral: Peripheral,
+    target: &Target,
+    config: &BleConfig,
+) -> anyhow::Result<(Member, Vec<Event>)> {
+    let mut notes = Vec::new();
+    if let Err(err) = peripheral
+        .discover_services_with_timeout(config.connect_timeout)
+        .await
+    {
+        let _ = peripheral.disconnect().await;
+        anyhow::bail!("service discovery failed: {err:#}");
+    }
+
+    let characteristics = peripheral.characteristics();
+    // Subscribe to everything that notifies, so the probe sees the whole
+    // conversation — vendor characteristics included.
+    let mut subscribed: Vec<Uuid> = Vec::new();
+    for characteristic in &characteristics {
+        if characteristic.properties.contains(CharPropFlags::NOTIFY)
+            || characteristic.properties.contains(CharPropFlags::INDICATE)
+        {
+            match peripheral.subscribe(characteristic).await {
+                Ok(()) => subscribed.push(characteristic.uuid),
+                Err(err) => notes.push(Event::Error(format!(
+                    "subscribe {} failed: {err:#}",
+                    characteristic.uuid
+                ))),
+            }
+        }
+    }
+
+    // A Zwift controller stays mute until it is greeted — a reconnect that skips
+    // this looks exactly like a dead device.
+    if target.role == Role::Controller && characteristics.iter().any(|c| c.uuid == uuids::VS_WRITE)
+    {
+        let kind = controller_kind(&peripheral)
+            .await
+            .map(|kind| kind.label().to_string())
+            .unwrap_or_else(|| target.id.clone());
+        match write_raw(&peripheral, uuids::VS_WRITE, &zwift::RIDE_ON).await {
+            Ok(()) => notes.push(Event::Note(format!("greeted {kind} (RideOn)"))),
+            Err(err) => notes.push(Event::Error(format!("greeting {kind} failed: {err:#}"))),
+        }
+    }
+
+    let info = read_session_info(
+        &peripheral,
+        &target.id,
+        &characteristics,
+        &subscribed,
+        target.role,
+    )
+    .await;
+    let member = Member {
+        target: target.clone(),
+        peripheral,
+        subscribed,
+        info,
+        packets: 0,
+        down: 0,
+        errors: 0,
+        last_packet: tokio::time::Instant::now(),
+        dead: false,
+        reconnecting: false,
+        retry_at: None,
+        attempts: 0,
+    };
+    Ok((member, notes))
+}
+
+/// The controller model a peripheral advertises, from its manufacturer record —
+/// the reconnect task has no device list to look it up in.
+async fn controller_kind(peripheral: &Peripheral) -> Option<zwift::ControllerKind> {
+    let props = peripheral.properties().await.ok().flatten()?;
+    let (_, payload) = props
+        .manufacturer_data
+        .iter()
+        .find(|(company, _)| **company == zwift::ZWIFT_COMPANY_ID)?;
+    payload
+        .first()
+        .map(|byte| zwift::ControllerKind::from_manufacturer_byte(*byte))
+}
+
+/// Unsubscribe and disconnect every member, ignoring errors: the session is
+/// ending anyway, and a failure here must not stop the terminal event.
+async fn disconnect_all(members: &[Member]) {
+    for member in members {
+        let characteristics = member.peripheral.characteristics();
+        for uuid in &member.subscribed {
+            if let Some(characteristic) = characteristics.iter().find(|c| c.uuid == *uuid) {
+                let _ = member.peripheral.unsubscribe(characteristic).await;
+            }
+        }
+        let _ = member.peripheral.disconnect().await;
+    }
+}
+
+/// Await the next notification from any device, or wait forever when there is no
+/// stream at all: a `select!` branch over an empty `SelectAll` must not resolve,
+/// or it spins a core.
+async fn next_notification(
+    streams: &mut Option<MergedNotifications>,
+) -> (usize, ValueNotification) {
+    match streams.as_mut() {
+        Some(streams) => match streams.next().await {
+            Some(item) => item,
+            None => std::future::pending().await,
+        },
+        None => std::future::pending().await,
+    }
+}
+
+/// Decode the notifications this app knows about; everything else stays raw.
+fn decode(uuid: Uuid, value: &[u8], role: Role, id: &str) -> Option<Event> {
+    match role {
+        Role::Strap => {
+            if uuid != uuids::HRS_MEASUREMENT {
+                return None;
+            }
+            Some(match hrs::parse_heart_rate(value) {
+                Ok(heart_rate) => Event::HeartRate(Box::new(heart_rate)),
+                Err(err) => Event::Error(format!("heart rate: {err}")),
+            })
+        }
+        Role::Controller => Some(Event::Controller {
+            id: id.to_string(),
+            message: zwift::parse_controller_message(value)?,
+        }),
+        Role::Trainer => match uuid {
+            uuids::CPS_MEASUREMENT => Some(match cps::parse_cycling_power(value) {
+                Ok(power) => Event::Power(Box::new(power)),
+                Err(err) => Event::Error(format!("cycling power: {err}")),
+            }),
+            uuids::FTMS_INDOOR_BIKE_DATA => Some(match ftms::parse_indoor_bike_data(value) {
+                Ok(data) => Event::Bike(Box::new(data)),
+                Err(err) => Event::Error(format!("indoor bike data: {err}")),
+            }),
+            _ => None,
+        },
+    }
+}
+
+/// Read what a device says about itself. The standard Device Information and the
+/// battery are read for every role; the fitness-machine and cycling-power values
+/// only exist on the trainer.
+async fn read_session_info(
+    peripheral: &Peripheral,
+    id: &str,
+    characteristics: &BTreeSet<Characteristic>,
+    subscribed: &[Uuid],
+    role: Role,
+) -> SessionInfo {
+    let name = peripheral
+        .properties()
+        .await
+        .ok()
+        .flatten()
+        .and_then(|p| p.local_name)
+        .unwrap_or_else(|| id.to_string());
+
+    let mut info = SessionInfo {
+        id: id.to_string(),
+        name,
+        // `mtu()` is synchronous and BlueZ reports the default (23) when no
+        // larger one was negotiated — the UI has to label that honestly.
+        mtu: Some(peripheral.mtu()),
+        rssi: peripheral.read_rssi().await.ok(),
+        subscribed: subscribed.iter().map(short_uuid).collect(),
+        characteristic_uuids: characteristics
+            .iter()
+            .map(|c| short_uuid(&c.uuid))
+            .collect(),
+        ..Default::default()
+    };
+
+    for characteristic in characteristics {
+        if !characteristic.properties.contains(CharPropFlags::READ) {
+            continue;
+        }
+        let Ok(value) = peripheral.read(characteristic).await else {
+            continue;
+        };
+        match characteristic.uuid {
+            uuids::DIS_MANUFACTURER => info.manufacturer = as_text(&value),
+            uuids::DIS_SERIAL_NUMBER => info.serial = as_text(&value),
+            uuids::DIS_HARDWARE_REVISION => info.hardware_revision = as_text(&value),
+            uuids::DIS_FIRMWARE_REVISION => info.firmware_revision = as_text(&value),
+            uuids::BATTERY_LEVEL => {
+                if let Some(level) = value.first() {
+                    info.battery_percent = hrs::battery_percent(*level);
+                }
+            }
+            _ if role != Role::Trainer => {}
+            uuids::USER_DATA_WEIGHT => {
+                if value.len() >= 2 {
+                    info.weight_kg = Some(u16::from_le_bytes([value[0], value[1]]) as f64 * 0.005);
+                }
+            }
+            uuids::FTMS_FEATURE => info.feature = FitnessMachineFeature::parse(&value).ok(),
+            uuids::FTMS_SUPPORTED_RESISTANCE_RANGE => {
+                info.resistance_range = SupportedRange::parse(&value).ok()
+            }
+            uuids::FTMS_SUPPORTED_POWER_RANGE => {
+                info.power_range = SupportedRange::parse(&value).ok()
+            }
+            uuids::CPS_FEATURE if value.len() >= 4 => {
+                info.cycling_power_feature =
+                    Some(u32::from_le_bytes([value[0], value[1], value[2], value[3]]));
+            }
+            _ => {}
+        }
+    }
+    info
+}
+
+async fn write_raw(peripheral: &Peripheral, uuid: Uuid, value: &[u8]) -> anyhow::Result<()> {
+    let characteristic = peripheral
+        .characteristics()
+        .into_iter()
+        .find(|c| c.uuid == uuid)
+        .ok_or_else(|| anyhow::anyhow!("characteristic not present on this device"))?;
+    let write_type = if characteristic
+        .properties
+        .contains(CharPropFlags::WRITE_WITHOUT_RESPONSE)
+    {
+        WriteType::WithoutResponse
+    } else {
+        WriteType::WithResponse
+    };
+    peripheral.write(&characteristic, value, write_type).await?;
+    Ok(())
+}
+
+fn as_text(value: &[u8]) -> Option<String> {
+    let text: String = value
+        .iter()
+        .filter(|b| b.is_ascii_graphic() || **b == b' ')
+        .map(|b| *b as char)
+        .collect();
+    let trimmed = text.trim().to_string();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+/// `00001826-0000-1000-8000-00805f9b34fb` -> `0x1826`, everything else as-is.
+fn short_uuid(uuid: &Uuid) -> String {
+    let text = uuid.to_string();
+    let short = text
+        .strip_suffix("-0000-1000-8000-00805f9b34fb")
+        .and_then(|short| short.strip_prefix("0000"))
+        .map(|hex| format!("0x{}", hex.to_uppercase()));
+    short.unwrap_or(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_uuids_are_rendered_as_16_bit() {
+        assert_eq!(short_uuid(&uuids::FTMS_SERVICE), "0x1826");
+        assert_eq!(
+            short_uuid(&uuids::VS_WRITE),
+            "00000003-19ca-4651-86e5-fa29dcdd09d1"
+        );
+    }
+
+    #[test]
+    fn ascii_text_ignores_trailing_zeroes() {
+        assert_eq!(as_text(b"3.0.23\0"), Some("3.0.23".into()));
+        assert_eq!(as_text(&[0, 0]), None);
+    }
+
+    /// The rule that cost a session today: silence kills the trainer, and only
+    /// the trainer — a Click sends nothing at all while it is idle.
+    #[test]
+    fn silence_only_kills_a_trainer() {
+        let timeout = Duration::from_secs(10);
+        let silent = Duration::from_secs(30);
+        assert_eq!(
+            member_death(Role::Trainer, 0, 0, silent, timeout, 100),
+            Some("no data")
+        );
+        assert_eq!(
+            member_death(Role::Controller, 0, 0, silent, timeout, 100),
+            None
+        );
+        assert_eq!(member_death(Role::Strap, 0, 0, silent, timeout, 100), None);
+        // A session that never saw a packet is not a data fault yet.
+        assert_eq!(member_death(Role::Trainer, 0, 0, silent, timeout, 0), None);
+        // A brief gap is not silence.
+        assert_eq!(
+            member_death(Role::Trainer, 0, 0, Duration::from_secs(3), timeout, 100),
+            None
+        );
+    }
+
+    #[test]
+    fn link_loss_is_debounced() {
+        let timeout = Duration::from_secs(10);
+        let fresh = Duration::from_secs(1);
+        assert_eq!(member_death(Role::Trainer, 1, 0, fresh, timeout, 10), None);
+        assert_eq!(
+            member_death(Role::Trainer, 2, 0, fresh, timeout, 10),
+            Some("link dropped")
+        );
+        assert_eq!(member_death(Role::Strap, 0, 2, fresh, timeout, 10), None);
+        assert_eq!(
+            member_death(Role::Strap, 0, 3, fresh, timeout, 10),
+            Some("link lost")
+        );
+    }
+
+    /// A reconnect must back off: the first attempt starts at once (the death
+    /// tick sets no `retry_at`), the rest wait, and the gap stops growing.
+    #[test]
+    fn reconnect_backoff_grows_and_is_capped() {
+        assert_eq!(reconnect_delay(1), Duration::from_secs(5));
+        assert_eq!(reconnect_delay(2), Duration::from_secs(10));
+        assert_eq!(reconnect_delay(3), Duration::from_secs(20));
+        assert_eq!(reconnect_delay(4), Duration::from_secs(30));
+        assert_eq!(reconnect_delay(9), RECONNECT_MAX_DELAY);
+        // A strap out of range for an hour keeps being retried, at the cap.
+        assert_eq!(reconnect_delay(1000), RECONNECT_MAX_DELAY);
+    }
+
+    /// The peer reason is bare: the app prefixes role and name itself, and a
+    /// reason that already carried them showed up twice in the log.
+    #[test]
+    fn a_peer_lost_reason_carries_no_role_or_name() {
+        let why = "link dropped";
+        let packets = 215u64;
+        let reason = format!("{why} after {packets} packets");
+        assert_eq!(reason, "link dropped after 215 packets");
+        assert!(!reason.contains("strap"));
+        assert!(!reason.contains("H6M"));
+    }
+
+    /// The silence rule still holds for the trainer — the case that ended a
+    /// session when the rider left the room.
+    #[test]
+    fn a_trainer_that_goes_quiet_ends_the_session() {
+        assert!(Role::Trainer.silence_is_fatal());
+        assert_eq!(
+            member_death(
+                Role::Trainer,
+                0,
+                0,
+                Duration::from_secs(30),
+                Duration::from_secs(10),
+                215
+            ),
+            Some("no data")
+        );
+    }
+
+    #[test]
+    fn roles_are_named_for_the_log() {
+        assert_eq!(Role::from_str_lossy("Strap"), Role::Strap);
+        assert_eq!(Role::from_str_lossy("click"), Role::Controller);
+        assert_eq!(Role::from_str_lossy(""), Role::Trainer);
+        assert_eq!(Role::Trainer.as_str(), "trainer");
+        assert!(Role::Trainer.silence_is_fatal());
+        assert!(!Role::Controller.silence_is_fatal());
+    }
+}

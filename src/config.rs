@@ -19,6 +19,7 @@ pub struct Config {
     pub difficulty: Difficulty,
     pub trainer: Trainer,
     pub heartrate: HeartRate,
+    pub ble: Ble,
     pub record: Record,
     pub ui: Ui,
     pub paths: Paths,
@@ -129,7 +130,14 @@ impl Config {
              user_agent = \"{}\"\n\
              timeout_secs = {}\n\
              min_zoom = {}\n\
-             max_zoom = {}\n",
+             max_zoom = {}\n\
+             \n\
+             [ble]\n\
+             adapter_match = \"{}\"   # empty = first adapter\n\
+             scan_timeout_secs = {}\n\
+             connect_timeout_secs = {}\n\
+             data_timeout_secs = {}   # silence from the trainer that means a dead link\n\
+             reconnect_peers = {}   # bring a dropped strap/controller back on its own\n",
             d.rider.weight_kg,
             d.rider.bike_weight_kg,
             d.rider.height_cm,
@@ -171,6 +179,11 @@ impl Config {
             d.tiles.timeout_secs,
             d.tiles.min_zoom,
             d.tiles.max_zoom,
+            d.ble.adapter_match,
+            d.ble.scan_timeout_secs,
+            d.ble.connect_timeout_secs,
+            d.ble.data_timeout_secs,
+            d.ble.reconnect_peers,
         )
     }
 }
@@ -278,6 +291,28 @@ impl Default for Sim {
 #[serde(default)]
 pub struct HeartRate {
     pub name_match: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ble {
+    pub adapter_match: String,
+    pub scan_timeout_secs: u64,
+    pub connect_timeout_secs: u64,
+    pub data_timeout_secs: u64,
+    pub reconnect_peers: bool,
+}
+
+impl Default for Ble {
+    fn default() -> Self {
+        Self {
+            adapter_match: String::new(),
+            scan_timeout_secs: 10,
+            connect_timeout_secs: 20,
+            data_timeout_secs: 10,
+            reconnect_peers: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

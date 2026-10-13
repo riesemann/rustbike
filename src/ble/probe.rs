@@ -1,0 +1,329 @@
+//! Headless BLE probe — the M0 merge, verifiable without a window.
+//!
+//! Scans, connects the trainer (and optionally a heart-rate strap), runs the
+//! FTMS Control Point handshake, sends a slope with `Set Indoor Bike Simulation
+//! Parameters` (`0x11`) and prints the trainer's responses and telemetry. This is
+//! how the grade path is checked on the real device before the GUI exists.
+
+use std::time::Duration;
+
+use anyhow::{Result, bail};
+use tokio::time::Instant;
+
+use crate::ble::ftms::{self, ControlPointResponse, StopAction};
+use crate::ble::{Ble, BleConfig, Command, DeviceInfo, Event, Role, Target, uuids};
+use crate::config::Config;
+
+/// What the probe should do.
+#[derive(Debug, Clone)]
+pub struct ProbeOptions {
+    /// Slope to send, in percent (negative = downhill).
+    pub grade_pct: f64,
+    /// How long to stream after the slope was accepted.
+    pub seconds: u64,
+    /// Also connect a heart-rate strap.
+    pub connect_hr: bool,
+    /// Override the trainer name match (config default otherwise).
+    pub trainer_match: Option<String>,
+    /// Override the heart-rate name match.
+    pub hr_match: Option<String>,
+    /// Print every raw notification as hex.
+    pub raw: bool,
+}
+
+impl Default for ProbeOptions {
+    fn default() -> Self {
+        Self {
+            grade_pct: 0.0,
+            seconds: 20,
+            connect_hr: true,
+            trainer_match: None,
+            hr_match: None,
+            raw: false,
+        }
+    }
+}
+
+/// Where the handshake currently is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Scanning,
+    Handshaking,
+}
+
+pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
+    let trainer_match = opts
+        .trainer_match
+        .clone()
+        .unwrap_or_else(|| config.trainer.name_match.clone());
+    let hr_match = opts
+        .hr_match
+        .clone()
+        .unwrap_or_else(|| config.heartrate.name_match.clone());
+
+    let ble_config = ble_config(config);
+
+    println!(
+        "scanning for \"{}\" ({} s) …",
+        if trainer_match.is_empty() {
+            "any FTMS trainer"
+        } else {
+            &trainer_match
+        },
+        config.ble.scan_timeout_secs
+    );
+
+    let mut ble = Ble::spawn(ble_config);
+    let mut devices: Vec<DeviceInfo> = Vec::new();
+    let mut phase = Phase::Scanning;
+    let mut ride_deadline: Option<Instant> = None;
+    let mut sent_grade = false;
+    let mut last_bike: Option<ftms::IndoorBikeData> = None;
+    let mut last_hr: Option<u16> = None;
+
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            event = ble.events.recv() => {
+                let Some(event) = event else { break };
+                match event {
+                    Event::Adapter { name, state } => println!("adapter: {name} ({state})"),
+                    Event::Device(info) => {
+                        if !devices.iter().any(|d| d.id == info.id) {
+                            print_device(&info);
+                            devices.push(info);
+                        }
+                    }
+                    Event::ScanFinished { count } => {
+                        println!("scan finished: {count} device(s)");
+                        if phase == Phase::Scanning {
+                            match pick_trainer(&devices, &trainer_match) {
+                                Some(trainer) => {
+                                    let mut targets = vec![Target::new(trainer.id.clone(), Role::Trainer)];
+                                    println!("trainer: {} ({})", trainer.name, trainer.id);
+                                    if opts.connect_hr
+                                        && let Some(strap) = pick_strap(&devices, &hr_match)
+                                    {
+                                        println!("strap:   {} ({})", strap.name, strap.id);
+                                        targets.push(Target::new(strap.id.clone(), Role::Strap));
+                                    }
+                                    phase = Phase::Handshaking;
+                                    ble.send(Command::ConnectGroup { targets }).await;
+                                }
+                                None => {
+                                    bail!("no trainer found (is it awake and advertising FTMS?)");
+                                }
+                            }
+                        }
+                    }
+                    Event::Connecting(id) => println!("connecting to {id} …"),
+                    Event::Connected(info) => {
+                        print_session(info.as_ref());
+                        println!("→ Request Control");
+                        ble.send(Command::Write {
+                            uuid: uuids::FTMS_CONTROL_POINT,
+                            value: ftms::request_control(),
+                        })
+                        .await;
+                    }
+                    Event::Peer { name, role, battery_percent, .. } => {
+                        println!(
+                            "peer: {} {name}{}",
+                            role.as_str(),
+                            battery_percent.map(|b| format!(" ({b}% battery)")).unwrap_or_default()
+                        );
+                    }
+                    Event::Raw { uuid, value } => {
+                        if opts.raw {
+                            println!("raw {uuid}: {}", hex(&value));
+                        }
+                        if uuid == uuids::FTMS_CONTROL_POINT
+                            && let Some(response) = ftms::parse_control_point_response(&value)
+                        {
+                            on_control_point(&ble, response, opts.grade_pct, &mut sent_grade, &mut ride_deadline, opts.seconds).await;
+                        }
+                    }
+                    Event::Bike(data) => last_bike = Some(*data),
+                    Event::HeartRate(hr) => last_hr = Some(hr.bpm),
+                    Event::Power(_) | Event::Controller { .. } | Event::Note(_) => {}
+                    Event::PeerLost { role, name, reason, .. } => {
+                        println!("peer lost: {} {name}: {reason}", role.as_str());
+                    }
+                    Event::Error(err) => println!("error: {err}"),
+                    Event::Disconnected { reason, packets } => {
+                        println!("disconnected: {reason} ({packets} packets)");
+                        break;
+                    }
+                }
+            }
+            _ = tick.tick() => {
+                if sent_grade {
+                    if let Some(data) = last_bike {
+                        print_telemetry(&data, last_hr);
+                    }
+                    if let Some(deadline) = ride_deadline
+                        && Instant::now() >= deadline
+                    {
+                        // Clear it first: the session ends a tick later, and the
+                        // stop must not be sent (or logged) three times.
+                        ride_deadline = None;
+                        println!("→ Stop/Pause + disconnect");
+                        ble.send(Command::Write {
+                            uuid: uuids::FTMS_CONTROL_POINT,
+                            value: ftms::stop_pause(StopAction::Stop),
+                        })
+                        .await;
+                        ble.send(Command::Disconnect).await;
+                    }
+                }
+            }
+        }
+    }
+
+    if !sent_grade {
+        println!("note: the grade was never sent — the handshake did not complete");
+    }
+    Ok(())
+}
+
+/// React to a Control Point response: advance the handshake, then send the slope.
+async fn on_control_point(
+    ble: &Ble,
+    response: ControlPointResponse,
+    grade_pct: f64,
+    sent_grade: &mut bool,
+    ride_deadline: &mut Option<Instant>,
+    seconds: u64,
+) {
+    println!(
+        "control point: request 0x{:02X} → {}",
+        response.request,
+        response.result_name()
+    );
+    if !response.succeeded() {
+        return;
+    }
+    match response.request {
+        ftms::OP_REQUEST_CONTROL => {
+            println!("→ Start/Resume");
+            ble.send(Command::Write {
+                uuid: uuids::FTMS_CONTROL_POINT,
+                value: ftms::start_resume(),
+            })
+            .await;
+        }
+        ftms::OP_START_RESUME => {
+            println!("→ Set Indoor Bike Simulation Parameters: grade {grade_pct:+.2} %");
+            ble.send(Command::Write {
+                uuid: uuids::FTMS_CONTROL_POINT,
+                value: ftms::set_simulation_parameters(grade_pct, 0.0, 0.004, 0.51),
+            })
+            .await;
+        }
+        ftms::OP_SET_SIMULATION_PARAMETERS => {
+            *sent_grade = true;
+            *ride_deadline = Some(Instant::now() + Duration::from_secs(seconds));
+            println!("grade accepted — streaming for {seconds} s");
+        }
+        _ => {}
+    }
+}
+
+fn print_device(info: &DeviceInfo) {
+    let mut marks = Vec::new();
+    if info.advertises_ftms {
+        marks.push("ftms");
+    }
+    if info.advertises_hrs {
+        marks.push("hrs");
+    }
+    if info.advertises_wahoo {
+        marks.push("wahoo");
+    }
+    println!(
+        "  {:28} {:>6} {}",
+        info.name,
+        info.rssi.map(|r| format!("{r} dBm")).unwrap_or_default(),
+        marks.join(",")
+    );
+}
+
+fn print_session(info: &crate::ble::SessionInfo) {
+    println!(
+        "connected: {} [{}] fw {}",
+        info.name,
+        info.serial.as_deref().unwrap_or("?"),
+        info.firmware_revision.as_deref().unwrap_or("?")
+    );
+    if let Some(feature) = info.feature {
+        println!(
+            "  target-setting: {}",
+            feature.target_setting_features().join(", ")
+        );
+    }
+    if let Some(mtu) = info.mtu {
+        println!("  mtu {mtu}");
+    }
+}
+
+fn print_telemetry(data: &ftms::IndoorBikeData, hr: Option<u16>) {
+    println!(
+        "  speed {:>5} km/h · cadence {:>4} rpm · power {:>4} W · hr {}",
+        opt(data.speed_kmh, |v| format!("{v:.1}")),
+        opt(data.cadence_rpm, |v| format!("{v:.0}")),
+        opt(data.power_w, |v| v.to_string()),
+        hr.map(|b| b.to_string()).unwrap_or_else(|| "-".into()),
+    );
+}
+
+fn opt<T: Copy>(value: Option<T>, f: impl Fn(T) -> String) -> String {
+    value.map(f).unwrap_or_else(|| "-".into())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The first device whose name contains `name_match` (case-insensitive), else
+/// the first that advertises FTMS when no match is configured.
+fn pick_trainer(devices: &[DeviceInfo], name_match: &str) -> Option<DeviceInfo> {
+    let needle = name_match.trim().to_lowercase();
+    if !needle.is_empty()
+        && let Some(found) = devices
+            .iter()
+            .find(|d| d.name.to_lowercase().contains(&needle))
+    {
+        return Some(found.clone());
+    }
+    devices.iter().find(|d| d.advertises_ftms).cloned()
+}
+
+/// The first device that advertises the Heart Rate service, honouring an
+/// optional name match.
+fn pick_strap(devices: &[DeviceInfo], name_match: &str) -> Option<DeviceInfo> {
+    let needle = name_match.trim().to_lowercase();
+    devices
+        .iter()
+        .find(|d| {
+            d.advertises_hrs && (needle.is_empty() || d.name.to_lowercase().contains(&needle))
+        })
+        .cloned()
+}
+
+/// Turn the config's `[ble]` section into a worker config (also used by the app).
+pub fn ble_config(config: &Config) -> BleConfig {
+    BleConfig {
+        name_match: config.trainer.name_match.clone(),
+        adapter_match: config.ble.adapter_match.clone(),
+        scan_timeout: Duration::from_secs(config.ble.scan_timeout_secs),
+        connect_timeout: Duration::from_secs(config.ble.connect_timeout_secs),
+        data_timeout: Duration::from_secs(config.ble.data_timeout_secs),
+        reconnect_peers: config.ble.reconnect_peers,
+    }
+}
