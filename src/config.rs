@@ -100,6 +100,7 @@ impl Config {
              follow_map = {}\n\
              emojis = {}\n\
              text_scale = {}   # multiplier for the telemetry/status text\n\
+             side_panel_width = {}  # width of the right-hand \"what is ahead\" column\n\
              \n\
              [paths]\n\
              data_dir = \"{}\"\n\
@@ -173,6 +174,7 @@ impl Config {
             d.ui.follow_map,
             d.ui.emojis,
             d.ui.text_scale,
+            d.ui.side_panel_width,
             d.paths.data_dir,
             d.strava.client_id,
             d.profile.smoothing_m,
@@ -386,6 +388,8 @@ pub struct Ui {
     /// Multiplier for the telemetry and status text (the numbers have to be
     /// readable from the bike, not from a desk).
     pub text_scale: f32,
+    /// Width of the right-hand column (the "what is ahead" panel).
+    pub side_panel_width: f32,
 }
 
 impl Default for Ui {
@@ -397,6 +401,7 @@ impl Default for Ui {
             follow_map: true,
             emojis: false,
             text_scale: 1.6,
+            side_panel_width: 340.0,
         }
     }
 }

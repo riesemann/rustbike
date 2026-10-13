@@ -63,6 +63,9 @@ pub struct RustbikeApp {
     /// The live trainer session; `None` when BLE could not be started at all.
     session: Option<Session>,
     log: VecDeque<String>,
+    /// The last failure, kept visible in red — the informational log is hidden
+    /// once the ride is running, but a fault must never be.
+    last_error: Option<String>,
     /// Start-up steps, ticked off as they happen and faded out afterwards.
     checklist: Vec<Step>,
     /// When the ride became ready (the slope was accepted).
@@ -131,6 +134,7 @@ impl RustbikeApp {
             engine,
             session,
             log,
+            last_error: None,
             checklist: vec![
                 Step {
                     label: "Trainer connected",
@@ -224,7 +228,10 @@ impl RustbikeApp {
                     from.map(|f| format!("  <- {f}")).unwrap_or_default()
                 )),
                 SessionEvent::Note(text) => notes.push(text),
-                SessionEvent::Error(text) => notes.push(format!("error: {text}")),
+                SessionEvent::Error(text) => {
+                    self.last_error = Some(text.clone());
+                    notes.push(format!("error: {text}"));
+                }
                 SessionEvent::Disconnected { reason, packets } => {
                     notes.push(format!("disconnected: {reason} ({packets} packets)"));
                 }
@@ -343,66 +350,55 @@ impl RustbikeApp {
                 cadence_rpm: Some(85.0),
                 heart_rate_bpm: None,
             });
-        let reading = self.reading_at_position();
-
-        ui.horizontal_wrapped(|ui| {
-            gear_metric(
-                ui,
+        // A grid, so the values spread across the whole width instead of
+        // huddling on the left (the canvas mock-up has them as tiles).
+        let metrics: Vec<(&str, String, bool)> = vec![
+            (
+                "Gear",
                 self.session
                     .as_ref()
-                    .map(|session| (session.gear(), session.gear_ratio())),
-                scale,
-            );
-            metric(ui, "Time", &format_duration(self.engine.elapsed_s()), scale);
-            metric(
-                ui,
+                    .map(|session| format!("{}/24", session.gear()))
+                    .unwrap_or_else(|| "-".into()),
+                true,
+            ),
+            ("Time", format_duration(self.engine.elapsed_s()), false),
+            (
                 "Distance",
-                &units.format_distance(self.engine.position_m()),
-                scale,
-            );
-            metric(ui, "Speed", &units.format_speed(inputs.speed_kmh), scale);
-            metric(
-                ui,
+                units.format_distance(self.engine.position_m()),
+                false,
+            ),
+            ("Speed", units.format_speed(inputs.speed_kmh), false),
+            (
                 "Power",
-                &inputs
+                inputs
                     .power_w
                     .map(|p| format!("{p} W"))
                     .unwrap_or_else(|| "- W".into()),
-                scale,
-            );
-            metric(
-                ui,
+                false,
+            ),
+            (
                 "Cadence",
-                &inputs
+                inputs
                     .cadence_rpm
                     .map(|c| format!("{c:.0} rpm"))
                     .unwrap_or_else(|| "- rpm".into()),
-                scale,
-            );
-            metric(
-                ui,
+                false,
+            ),
+            (
                 "HR",
-                &inputs
+                inputs
                     .heart_rate_bpm
                     .map(|h| format!("{h} bpm"))
                     .unwrap_or_else(|| "- bpm".into()),
-                scale,
-            );
-            metric(
-                ui,
+                false,
+            ),
+            (
                 "Grade",
-                &format!("{:+.1} %", self.engine.grade_sent_pct()),
-                scale,
-            );
-            if let Some(reading) = reading {
-                metric(
-                    ui,
-                    "Elevation",
-                    &units.format_elevation(reading.elevation_m),
-                    scale,
-                );
-            }
-        });
+                format!("{:+.1} %", self.engine.grade_sent_pct()),
+                false,
+            ),
+        ];
+        metrics_row(ui, scale, &metrics);
 
         // Status line, then the last few log lines.
         let state = match self.engine.state() {
@@ -435,9 +431,74 @@ impl RustbikeApp {
         }
         ui.label(egui::RichText::new(status).size(15.0 * scale));
         self.checklist_ui(ui, scale);
-        for line in &self.log {
-            ui.label(egui::RichText::new(line).size(12.0 * scale).weak());
+        // A fault stays visible for good; the running commentary is only there
+        // until the ride is under way.
+        if let Some(error) = &self.last_error {
+            ui.label(
+                egui::RichText::new(error)
+                    .size(14.0 * scale)
+                    .color(egui::Color32::from_rgb(235, 110, 100)),
+            );
         }
+        if self.ready_at.is_none() {
+            for line in &self.log {
+                ui.label(egui::RichText::new(line).size(12.0 * scale).weak());
+            }
+        }
+    }
+
+    /// The right-hand column: what is ahead on the route. The best-time
+    /// comparison joins it once rides are archived.
+    fn side_panel(&self, ui: &mut egui::Ui) {
+        let scale = self.config.ui.text_scale.clamp(0.6, 4.0);
+        let units = crate::units::Units::from_name(&self.config.ui.units);
+        ui.label(egui::RichText::new("AHEAD").weak().size(13.0 * scale));
+        ui.add_space(6.0);
+        match self
+            .climbs
+            .progress(&self.profile, self.engine.position_m())
+        {
+            Some(progress) => {
+                let climb = progress.climb;
+                ui.label(egui::RichText::new("Climb").weak().size(14.0 * scale));
+                ui.label(
+                    egui::RichText::new(units.format_distance(progress.remaining_m))
+                        .strong()
+                        .size(36.0 * scale)
+                        .color(egui::Color32::from_rgb(235, 140, 70)),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} to go - {:.1} % average",
+                        units.format_elevation(progress.remaining_gain_m),
+                        climb.avg_gradient_pct
+                    ))
+                    .size(15.0 * scale),
+                );
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "summit at {} (start {})",
+                        units.format_distance(climb.summit_m),
+                        units.format_distance(climb.start_m)
+                    ))
+                    .weak()
+                    .size(13.0 * scale),
+                );
+            }
+            None => {
+                ui.label(egui::RichText::new("no climb ahead").size(18.0 * scale));
+            }
+        }
+        ui.add_space(20.0);
+        ui.separator();
+        ui.label(egui::RichText::new("BEST TIME").weak().size(13.0 * scale));
+        ui.label(
+            egui::RichText::new("no ride recorded on this route yet")
+                .weak()
+                .italics()
+                .size(14.0 * scale),
+        );
     }
 
     /// The start-up steps: pending ones listed, finished ones ticked and faded
@@ -557,6 +618,13 @@ impl eframe::App for RustbikeApp {
 
         egui::Panel::top("telemetry").show(ui, |ui| self.telemetry_bar(ui));
 
+        // The side column is added before the profile panel, so the profile
+        // spans the width left of it — as in the canvas mock-up.
+        egui::Panel::right("ahead")
+            .resizable(true)
+            .default_size(self.config.ui.side_panel_width.clamp(200.0, 600.0))
+            .show(ui, |ui| self.side_panel(ui));
+
         let panel_height = self.config.map.panel_height.clamp(60.0, 600.0);
         egui::Panel::bottom("profile")
             .resizable(true)
@@ -629,12 +697,28 @@ fn default_tile_cache() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("tiles"))
 }
 
-fn metric(ui: &mut egui::Ui, label: &str, value: &str, scale: f32) {
-    ui.vertical(|ui| {
-        ui.label(egui::RichText::new(label).weak().size(13.0 * scale));
-        ui.label(egui::RichText::new(value).strong().size(26.0 * scale));
+/// One row of metrics, spread evenly across the full width — the tiles of the
+/// canvas mock-up. `true` in the third slot marks the one value that has to
+/// catch the eye from the saddle (the gear).
+fn metrics_row(ui: &mut egui::Ui, scale: f32, items: &[(&str, String, bool)]) {
+    let columns = items.len().max(1);
+    ui.columns(columns, |columns| {
+        for (column, (label, value, emphasise)) in columns.iter_mut().zip(items) {
+            column.vertical_centered(|ui| {
+                ui.label(egui::RichText::new(*label).weak().size(13.0 * scale));
+                if *emphasise {
+                    ui.label(
+                        egui::RichText::new(value)
+                            .strong()
+                            .size(38.0 * scale)
+                            .color(egui::Color32::from_rgb(255, 205, 80)),
+                    );
+                } else {
+                    ui.label(egui::RichText::new(value).strong().size(26.0 * scale));
+                }
+            });
+        }
     });
-    ui.add_space(16.0);
 }
 
 /// A tick drawn with two strokes — see [`RustbikeApp::checklist_ui`] for why it
@@ -658,40 +742,6 @@ fn pending_marker(ui: &mut egui::Ui, size: f32, color: egui::Color32) {
         size * 0.26,
         egui::Stroke::new((size * 0.10).max(1.0), color),
     );
-}
-
-/// The gear, deliberately the biggest number on screen: on a Zwift Cog it is the
-/// only thing that decides how hard the ride is.
-fn gear_metric(ui: &mut egui::Ui, gear: Option<(usize, f64)>, scale: f32) {
-    ui.vertical(|ui| {
-        ui.label(egui::RichText::new("Gear").weak().size(13.0 * scale));
-        match gear {
-            Some((gear, ratio)) => {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{gear}/24"))
-                            .strong()
-                            .size(42.0 * scale)
-                            .color(egui::Color32::from_rgb(255, 205, 80)),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!("ratio {ratio:.2}"))
-                            .size(15.0 * scale)
-                            .weak(),
-                    );
-                });
-            }
-            None => {
-                ui.label(
-                    egui::RichText::new("–")
-                        .strong()
-                        .size(42.0 * scale)
-                        .color(egui::Color32::from_gray(140)),
-                );
-            }
-        }
-    });
-    ui.add_space(20.0);
 }
 
 fn format_duration(seconds: f64) -> String {
