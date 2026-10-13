@@ -7,6 +7,7 @@
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
+use eframe::egui;
 
 use rustbike::ble::probe::ProbeOptions;
 use rustbike::cli::Args;
@@ -82,11 +83,37 @@ fn run() -> Result<()> {
         return run_recording(&config, &args, &route, profile, difficulty, units);
     }
 
-    let climbs = ClimbList::from_profile(&profile, &config.profile);
-    let bins = DistanceBins::new(profile.total_distance_m, config.profile.bin_size_m);
+    if args.check {
+        let climbs = ClimbList::from_profile(&profile, &config.profile);
+        let bins = DistanceBins::new(profile.total_distance_m, config.profile.bin_size_m);
+        print_summary(&file, &route, &profile, &climbs, &bins, units);
+        return Ok(());
+    }
 
-    print_summary(&file, &route, &profile, &climbs, &bins, units);
-    Ok(())
+    // No mode flag: open the window on the route.
+    run_gui(config, route, profile)
+}
+
+/// Open the eframe window on a loaded route.
+fn run_gui(config: Config, route: Route, profile: ElevationProfile) -> Result<()> {
+    let climbs = ClimbList::from_profile(&profile, &config.profile);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([640.0, 420.0])
+            .with_title("rustbike"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "rustbike",
+        options,
+        Box::new(move |cc| {
+            Ok(Box::new(rustbike::app::RustbikeApp::new(
+                cc, config, route, profile, climbs,
+            )))
+        }),
+    )
+    .map_err(|err| anyhow::anyhow!("failed to start the window: {err}"))
 }
 
 /// Record a ride headless — either from a recorded JSONL or from a synthetic

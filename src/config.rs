@@ -28,6 +28,7 @@ pub struct Config {
     pub profile: Profile,
     pub ride: Ride,
     pub map: Map,
+    pub nav: Nav,
     pub tiles: Tiles,
 }
 
@@ -142,7 +143,14 @@ impl Config {
              \n\
              [shifting]\n\
              default_gear = {}   # 1..=24; the trainer has no physical gears\n\
-             send_on_connect = {}   # RideOn handshake + start gear on connect\n",
+             send_on_connect = {}   # RideOn handshake + start gear on connect\n\
+             \n\
+             [nav]\n\
+             enabled = {}   # start in the navigation view (map turns with the course)\n\
+             zoom = {}\n\
+             heading_window_m = {}\n\
+             tilt = {}   # 0 = flat top-down; larger leans the view to the horizon\n\
+             anchor = {}   # height of the position in the view (fraction from top)\n",
             d.rider.weight_kg,
             d.rider.bike_weight_kg,
             d.rider.height_cm,
@@ -191,6 +199,11 @@ impl Config {
             d.ble.reconnect_peers,
             d.shifting.default_gear,
             d.shifting.send_on_connect,
+            d.nav.enabled,
+            d.nav.zoom,
+            d.nav.heading_window_m,
+            d.nav.tilt,
+            d.nav.anchor,
         )
     }
 }
@@ -314,7 +327,10 @@ pub struct Shifting {
 impl Default for Shifting {
     fn default() -> Self {
         Self {
-            default_gear: 12,
+            // Gear 8 of 24 (ratio 1.68) is a deliberately easy start: the ride
+            // begins before a gear can be felt out, and starting in a hard gear
+            // is what makes the first minute hurt.
+            default_gear: 8,
             send_on_connect: true,
         }
     }
@@ -334,7 +350,10 @@ impl Default for Ble {
     fn default() -> Self {
         Self {
             adapter_match: String::new(),
-            scan_timeout_secs: 10,
+            // Short on purpose: while scanning, the trainer is *not* connected
+            // and still holds whatever gear it last had. A long scan is a long
+            // time spent pedalling in the wrong gear.
+            scan_timeout_secs: 4,
             connect_timeout_secs: 20,
             data_timeout_secs: 10,
             reconnect_peers: true,
@@ -455,18 +474,68 @@ impl Default for Ride {
     }
 }
 
+/// Visual configuration of the map, the route overlay and the profile panel.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Map {
+    /// Overlay colour as `[r, g, b]`.
+    pub route_color: [u8; 3],
+    pub route_width: f32,
+    /// Draw a white casing under the overlay line (far easier to read on busy
+    /// tiles than a thin single line).
+    pub route_casing: bool,
+    /// Show the attribution line. Must stay `true` when using OSM data.
+    pub attribution: bool,
+    /// What that line says — it has to name the source actually in use.
     pub attribution_text: String,
-    pub zoom_scroll_notches: f64,
+    pub fit_route_on_start: bool,
+    /// Wheel notches needed for one zoom step (higher = calmer).
+    pub zoom_scroll_notches: f32,
+    /// Height of the elevation-profile panel in points.
+    pub panel_height: f32,
 }
 
 impl Default for Map {
     fn default() -> Self {
         Self {
-            attribution_text: "© OpenStreetMap contributors".into(),
+            route_color: [230, 60, 60],
+            route_width: 4.0,
+            route_casing: true,
+            attribution: true,
+            attribution_text:
+                "© OpenStreetMap contributors, SRTM | map style © OpenTopoMap (CC-BY-SA)".into(),
+            fit_route_on_start: true,
             zoom_scroll_notches: 1.0,
+            panel_height: 170.0,
+        }
+    }
+}
+
+/// Navigation view: the map turned so the direction of travel points up.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Nav {
+    /// Start with the navigation view armed.
+    pub enabled: bool,
+    /// Zoom of the navigation view — noticeably closer than fit-to-route.
+    pub zoom: u8,
+    /// Distance over which the direction of travel is measured.
+    pub heading_window_m: f64,
+    /// Perspective: how far the view is tipped towards the horizon (a *smaller*
+    /// number is flatter; `0` is the top-down map).
+    pub tilt: f32,
+    /// Where the position sits vertically (fraction from the top), tilted only.
+    pub anchor: f32,
+}
+
+impl Default for Nav {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            zoom: 17,
+            heading_window_m: 30.0,
+            tilt: 0.5,
+            anchor: 0.75,
         }
     }
 }
@@ -479,16 +548,23 @@ pub struct Tiles {
     pub timeout_secs: u64,
     pub min_zoom: u8,
     pub max_zoom: u8,
+    /// Disk cache for fetched tiles (raw bytes). `None` uses the default under
+    /// the cache directory.
+    pub cache_dir: Option<PathBuf>,
 }
 
 impl Default for Tiles {
     fn default() -> Self {
         Self {
             url_template: "https://a.tile.opentopomap.org/{z}/{x}/{y}.png".into(),
-            user_agent: "rustbike/0.1.0 (+https://github.com/riesemann)".into(),
+            user_agent: format!(
+                "rustbike/{} (+https://github.com/riesemann)",
+                env!("CARGO_PKG_VERSION")
+            ),
             timeout_secs: 15,
             min_zoom: 2,
             max_zoom: 17,
+            cache_dir: None,
         }
     }
 }

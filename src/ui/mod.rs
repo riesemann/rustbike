@@ -1,0 +1,9 @@
+//! The GUI: map, tile store and the elevation-profile strip.
+//!
+//! Everything here is egui only; the ride logic lives in [`crate::ride`] and the
+//! data in [`crate::route`]. Ported from the `rustbike_egui_map` prototype, which
+//! proved the projection, the tile path and the tilted navigation view.
+
+pub mod map;
+pub mod profile;
+pub mod tiles;
