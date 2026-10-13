@@ -34,11 +34,35 @@ const SYNTHETIC_SPEED_KMH: f64 = 25.0;
 /// How much one keypress changes the map magnification.
 const MAP_SCALE_STEP: f32 = 1.15;
 
-/// How far ahead the shifting hint reads the route.
-const SHIFT_LOOKAHEAD_M: f64 = 150.0;
+/// How far ahead the shifting hint reads the route, and how far back "now" is
+/// averaged.
+///
+/// A rider sees a *stretch*, not a point, and rides over a wave instead of
+/// shifting for it. Reading the road as the average over these spans is what
+/// makes the hint say "this is a climb" rather than "this metre is 3 % steeper
+/// than the last one".
+const SHIFT_LOOKAHEAD_NEAR_M: f64 = 100.0;
+const SHIFT_LOOKAHEAD_FAR_M: f64 = 300.0;
+const SHIFT_LOOKBACK_M: f64 = 75.0;
 
-/// Gradient change worth reacting to; below this the road counts as steady.
-const SHIFT_DEADBAND_PCT: f64 = 0.4;
+/// Gradient change worth reacting to; below this the road counts as steady and
+/// the rider just rides over it.
+const SHIFT_DEADBAND_PCT: f64 = 1.0;
+
+/// How long a verdict holds before the hint may change its mind, and the change
+/// that overrides the hold.
+///
+/// This is the difference between a display that is useful and one that is not:
+/// three verdicts in three seconds is not information, it is noise. A cyclist
+/// commits to a gear and rides through the small stuff — so the hint does too,
+/// unless the road changes enough to be worth interrupting for.
+const SHIFT_HOLD_S: f64 = 8.0;
+const SHIFT_ESCAPE_PCT: f64 = 2.5;
+
+/// Time constant of the running average over the measured change, in seconds.
+/// The spatial averaging above does most of the work; this keeps a single odd
+/// frame from moving the verdict.
+const SHIFT_DELTA_TAU_S: f64 = 4.0;
 
 /// What one gear step is worth in gradient, so the hint can say how far to move.
 /// The Cog's steps change the ratio by about a tenth, which on the road is worth
@@ -65,8 +89,8 @@ const SHIFT_EXCERPT_MIN_SPAN_M: f64 = 10.0;
 /// so the vertical gain is enormous: without this the curve is mostly GPS noise,
 /// read as a mountain range. The big profile panel can afford the raw samples;
 /// here the shape is what has to read.
-const SHIFT_EXCERPT_STEP_M: f64 = 8.0;
-const SHIFT_EXCERPT_SMOOTH_M: f64 = 25.0;
+const SHIFT_EXCERPT_STEP_M: f64 = 10.0;
+const SHIFT_EXCERPT_SMOOTH_M: f64 = 50.0;
 
 /// One vertex of the shifting hint's profile excerpt.
 #[derive(Clone, Copy, Debug)]
@@ -105,21 +129,97 @@ impl ShiftHint {
     fn delta_pct(&self) -> f64 {
         self.ahead_pct - self.now_pct
     }
+}
 
-    fn trend(&self) -> ShiftTrend {
-        if self.delta_pct() >= SHIFT_DEADBAND_PCT {
-            ShiftTrend::Steepens
-        } else if self.delta_pct() <= -SHIFT_DEADBAND_PCT {
-            ShiftTrend::Eases
-        } else {
-            ShiftTrend::Steady
+/// The verdict a measured change asks for.
+fn trend_of(delta_pct: f64) -> ShiftTrend {
+    if delta_pct >= SHIFT_DEADBAND_PCT {
+        ShiftTrend::Steepens
+    } else if delta_pct <= -SHIFT_DEADBAND_PCT {
+        ShiftTrend::Eases
+    } else {
+        ShiftTrend::Steady
+    }
+}
+
+/// How many gear steps a change is worth.
+fn gears_of(delta_pct: f64) -> i32 {
+    (delta_pct.abs() / SHIFT_PCT_PER_GEAR).round() as i32
+}
+
+/// The verdict to show: what the road asks for, unless the one already up is
+/// still holding and the change is not urgent enough to cut that short.
+///
+/// A cyclist commits to a gear and rides *over* a small wave instead of shifting
+/// for each one, so the display has to be at least as calm as the rider.
+/// `since_s` is how long the current verdict has been standing.
+fn held_trend(current: ShiftTrend, wanted: ShiftTrend, delta_pct: f64, since_s: f64) -> ShiftTrend {
+    if wanted == current {
+        return current;
+    }
+    let holding = since_s < SHIFT_HOLD_S;
+    let urgent = delta_pct.abs() >= SHIFT_ESCAPE_PCT;
+    if holding && !urgent { current } else { wanted }
+}
+
+/// The hint's memory: the running average of the measured change, and the verdict
+/// currently standing.
+///
+/// Kept out of the window so the calm it promises can be measured against a real
+/// route in a test, instead of only asserted in prose. The clock is the ride's own
+/// elapsed seconds, so a hold is measured in riding time.
+#[derive(Clone, Copy, Debug)]
+struct ShiftMemory {
+    delta_ema: f64,
+    trend: ShiftTrend,
+    since_s: f64,
+}
+
+impl ShiftMemory {
+    /// Start from a reading already taken, so the first verdict is immediate
+    /// rather than creeping in over the time constant.
+    fn new(delta_pct: f64) -> Self {
+        Self {
+            delta_ema: delta_pct,
+            trend: ShiftTrend::Steady,
+            // Settled: the opening verdict does not have to serve a hold.
+            since_s: -SHIFT_HOLD_S,
         }
     }
 
-    /// How many gear steps the change is worth.
-    fn gears(&self) -> i32 {
-        (self.delta_pct().abs() / SHIFT_PCT_PER_GEAR).round() as i32
+    /// Fold one reading in. `dt` is the step, `now_s` the ride's elapsed seconds.
+    fn update(&mut self, delta_pct: f64, dt: f64, now_s: f64) {
+        let alpha = 1.0 - (-dt / SHIFT_DELTA_TAU_S).exp();
+        self.delta_ema += alpha * (delta_pct - self.delta_ema);
+
+        let wanted = trend_of(self.delta_ema);
+        let verdict = held_trend(self.trend, wanted, self.delta_ema, now_s - self.since_s);
+        if verdict != self.trend {
+            self.trend = verdict;
+            self.since_s = now_s;
+        }
     }
+}
+
+/// Mean gradient of the profile between two travelled distances.
+///
+/// Never averages across a track break: the two sides are different rides, and
+/// joining them would invent a gradient that is not on the road.
+fn mean_gradient_between(profile: &ElevationProfile, from_m: f64, to_m: f64) -> Option<f64> {
+    let samples = &profile.samples;
+    let low = samples.partition_point(|sample| sample.distance_m < from_m);
+    let high = samples.partition_point(|sample| sample.distance_m <= to_m);
+    let segment = samples.get(low)?.segment;
+    let mut sum = 0.0;
+    let mut counted = 0.0;
+    for sample in &samples[low..high] {
+        if sample.segment != segment {
+            continue;
+        }
+        sum += sample.gradient_pct;
+        counted += 1.0;
+    }
+    (counted > 0.0).then(|| sum / counted)
 }
 
 /// Average height and gradient of `samples` within ±`half_window_m` of
@@ -193,6 +293,8 @@ pub struct RustbikeApp {
     /// `Some(speed)` when `--no-ble` asked for a synthetic drive, so the window
     /// can be tested without hardware.
     sim_speed_kmh: Option<f64>,
+    /// The shifting hint's committed verdict and the running average behind it.
+    shift: ShiftMemory,
     /// The last failure, kept visible in red — the informational log is hidden
     /// once the ride is running, but a fault must never be.
     last_error: Option<String>,
@@ -300,7 +402,13 @@ impl RustbikeApp {
             fit_pending: true,
             last_frame: None,
             sim_speed_kmh,
+            shift: ShiftMemory::new(0.0),
         };
+        // Seed the running average from the road under the wheels, or the hint
+        // would spend its first half-minute creeping towards the truth.
+        if let Some(hint) = app.shift_hint() {
+            app.shift = ShiftMemory::new(hint.delta_pct());
+        }
         if let Some(speed) = sim_speed_kmh {
             // Through `note`, so it also reaches the terminal: "is it really not
             // touching the radio?" should be answerable from the log.
@@ -482,6 +590,9 @@ impl RustbikeApp {
                 }
             }
         }
+        // The hint's verdict is folded forward with the same clock as the ride,
+        // so its hold is measured in seconds the rider would recognise.
+        self.update_shift_hint(dt);
         // egui only repaints on input by default. The ride needs frames to move,
         // the fade needs frames to fade, and — just as important — the BLE session
         // is only polled inside `ui()`, so without a repaint the scan would never
@@ -664,32 +775,45 @@ impl RustbikeApp {
         );
     }
 
-    /// What the route does over the next [`SHIFT_LOOKAHEAD_M`]: the observation
-    /// that riding outdoors gives for free.
+    /// What the route does over the next [`SHIFT_LOOKAHEAD_FAR_M`]: the
+    /// observation that riding outdoors gives for free.
     ///
-    /// The gradient just ahead is *averaged* rather than sampled at one point, so
-    /// a single bump does not shout and the hint speaks for the stretch the rider
-    /// is about to work through.
+    /// Both sides of the comparison are *averages over a stretch* rather than
+    /// point readings — see the constants above. A point reading on a wavy route
+    /// changes several times a second, which is exactly the twitchiness that
+    /// makes a display useless in the saddle.
     fn shift_hint(&self) -> Option<ShiftHint> {
         let position = self.engine.position_m();
-        let now_pct = self.profile.at_distance(position)?.gradient_pct;
-        const SAMPLES: usize = 6;
-        let mut sum = 0.0;
-        let mut counted = 0.0;
-        for step in 1..=SAMPLES {
-            let distance = position + SHIFT_LOOKAHEAD_M * step as f64 / SAMPLES as f64;
-            if let Some(reading) = self.profile.at_distance(distance) {
-                sum += reading.gradient_pct;
-                counted += 1.0;
-            }
-        }
-        if counted == 0.0 {
-            return None;
-        }
-        Some(ShiftHint {
-            now_pct,
-            ahead_pct: sum / counted,
-        })
+        let total = self.profile.total_distance_m;
+        // "Now" is the stretch just ridden, not the metre under the wheel.
+        let now_pct = mean_gradient_between(
+            &self.profile,
+            (position - SHIFT_LOOKBACK_M).max(0.0),
+            position,
+        )?;
+        // Near the end of the route there is nothing left to look at, so the
+        // hint falls back to the road under the wheels and goes quiet.
+        let near = (position + SHIFT_LOOKAHEAD_NEAR_M).min(total);
+        let far = (position + SHIFT_LOOKAHEAD_FAR_M).min(total);
+        let ahead_pct = if far > near {
+            mean_gradient_between(&self.profile, near, far)?
+        } else {
+            now_pct
+        };
+        Some(ShiftHint { now_pct, ahead_pct })
+    }
+
+    /// Fold the current reading into the hint's memory, and let it decide whether
+    /// the verdict may move.
+    ///
+    /// Time-based rather than per-frame, so the hint behaves the same at 30 and
+    /// at 144 frames per second; the clock is the ride's own elapsed time.
+    fn update_shift_hint(&mut self, dt: f64) {
+        let Some(hint) = self.shift_hint() else {
+            return;
+        };
+        self.shift
+            .update(hint.delta_pct(), dt, self.engine.elapsed_s());
     }
 
     /// The excerpt's own reading of the profile at `distance_m`: height and
@@ -715,7 +839,9 @@ impl RustbikeApp {
         let Some(hint) = self.shift_hint() else {
             return;
         };
-        let trend = hint.trend();
+        // The *held* verdict, not this instant's reading: the point of the whole
+        // exercise is that the call does not follow every bump in the road.
+        let trend = self.shift.trend;
         // The colour is the *difficulty ahead*, not the size of the change: red
         // means "shift now", whichever way the arrow points.
         let colour = grade_colour(hint.ahead_pct);
@@ -744,7 +870,7 @@ impl RustbikeApp {
         let advice = match trend {
             ShiftTrend::Steady => "no change needed".to_string(),
             ShiftTrend::Steepens | ShiftTrend::Eases => {
-                let gears = hint.gears().max(1);
+                let gears = gears_of(self.shift.delta_ema).max(1);
                 format!(
                     "about {gears} {} {}",
                     if gears == 1 { "gear" } else { "gears" },
@@ -759,8 +885,8 @@ impl RustbikeApp {
         ui.label(egui::RichText::new(advice).size(17.0 * scale));
         ui.label(
             egui::RichText::new(format!(
-                "{:+.1} % now, {:+.1} % over the next {:.0} m",
-                hint.now_pct, hint.ahead_pct, SHIFT_LOOKAHEAD_M
+                "{:+.1} % now, {:+.1} % over the next {:.0}-{:.0} m",
+                hint.now_pct, hint.ahead_pct, SHIFT_LOOKAHEAD_NEAR_M, SHIFT_LOOKAHEAD_FAR_M
             ))
             .weak()
             .size(13.0 * scale),
@@ -873,14 +999,20 @@ impl RustbikeApp {
             ],
             egui::Stroke::new(2.0, egui::Color32::WHITE),
         );
-        let look_x = x_of(position + SHIFT_LOOKAHEAD_M);
-        painter.line_segment(
-            [
-                egui::pos2(look_x, rect.min.y + 2.0),
-                egui::pos2(look_x, rect.max.y - 2.0),
-            ],
-            egui::Stroke::new(1.5, egui::Color32::from_gray(150)),
-        );
+        // The stretch the hint compares against: a band rather than a line,
+        // because that is what it averages over.
+        let band_from = x_of(position + SHIFT_LOOKAHEAD_NEAR_M);
+        let band_to = x_of(position + SHIFT_LOOKAHEAD_FAR_M);
+        if band_to > band_from {
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(band_from, rect.min.y + 1.0),
+                    egui::pos2(band_to, rect.max.y - 1.0),
+                ),
+                0.0,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+            );
+        }
 
         // Say how much it is stretched: an exaggeration nobody mentions is a
         // misreading waiting to happen.
@@ -1256,6 +1388,11 @@ mod tests {
         ShiftHint { now_pct, ahead_pct }
     }
 
+    /// The change a hint stands for, as the hint code computes it.
+    fn delta(now_pct: f64, ahead_pct: f64) -> f64 {
+        hint(now_pct, ahead_pct).delta_pct()
+    }
+
     fn sample(distance_m: f64, elevation_m: f64, segment: usize) -> ProfileSample {
         ProfileSample {
             distance_m,
@@ -1316,30 +1453,241 @@ mod tests {
 
     #[test]
     fn a_steepening_road_asks_for_an_easier_gear() {
-        assert_eq!(hint(3.0, 5.5).trend(), ShiftTrend::Steepens);
+        assert_eq!(trend_of(delta(3.0, 5.5)), ShiftTrend::Steepens);
         // 2.5 % of change, at 1.5 % per gear step.
-        assert_eq!(hint(3.0, 5.5).gears(), 2);
-        assert_eq!(hint(3.0, 1.0).trend(), ShiftTrend::Eases);
-        assert_eq!(hint(3.0, 1.0).gears(), 1);
+        assert_eq!(gears_of(delta(3.0, 5.5)), 2);
+        assert_eq!(trend_of(delta(3.0, 1.0)), ShiftTrend::Eases);
+        assert_eq!(gears_of(delta(3.0, 1.0)), 1);
     }
 
     #[test]
-    fn small_waves_get_a_call_too() {
-        // The whole point: a rise too small to see from the saddle still gets a
-        // verdict. At half a percent the count rounds to zero gears, which the
-        // readout floors to "about one gear".
-        let wave = hint(1.0, 1.6);
-        assert_eq!(wave.trend(), ShiftTrend::Steepens);
-        assert_eq!(wave.gears(), 0);
+    fn small_waves_are_ridden_over_rather_than_shifted_for() {
+        // The complaint that led here: the hint used to call every little wave,
+        // several times in a few seconds. Under the dead band it stays quiet -
+        // the rider rides over it.
+        assert_eq!(trend_of(delta(1.0, 1.6)), ShiftTrend::Steady);
+        assert_eq!(trend_of(delta(1.0, 0.4)), ShiftTrend::Steady);
+        // A change worth a gear still gets its call.
+        assert_eq!(trend_of(delta(1.0, 2.5)), ShiftTrend::Steepens);
     }
 
     #[test]
     fn a_steady_road_asks_for_nothing() {
-        assert_eq!(hint(2.0, 2.2).trend(), ShiftTrend::Steady);
-        assert_eq!(hint(2.0, 1.8).trend(), ShiftTrend::Steady);
+        assert_eq!(trend_of(delta(2.0, 2.2)), ShiftTrend::Steady);
+        assert_eq!(trend_of(delta(2.0, 1.8)), ShiftTrend::Steady);
         // Beyond the dead band it counts, in both directions.
-        assert_eq!(hint(2.0, 2.5).trend(), ShiftTrend::Steepens);
-        assert_eq!(hint(2.0, 1.5).trend(), ShiftTrend::Eases);
+        assert_eq!(trend_of(delta(2.0, 3.5)), ShiftTrend::Steepens);
+        assert_eq!(trend_of(delta(2.0, 0.5)), ShiftTrend::Eases);
+    }
+
+    #[test]
+    fn a_verdict_holds_until_it_has_stood_for_a_while() {
+        // The core of the fix: a change of mind too soon is refused.
+        assert_eq!(
+            held_trend(ShiftTrend::Steepens, ShiftTrend::Eases, -1.5, 1.0),
+            ShiftTrend::Steepens,
+            "one second in, the call must stand"
+        );
+        // ... but not forever.
+        assert_eq!(
+            held_trend(
+                ShiftTrend::Steepens,
+                ShiftTrend::Eases,
+                -1.5,
+                SHIFT_HOLD_S + 0.1
+            ),
+            ShiftTrend::Eases
+        );
+        // A big change cuts the hold short: a ramp starting is worth interrupting
+        // for.
+        assert_eq!(
+            held_trend(
+                ShiftTrend::Steepens,
+                ShiftTrend::Eases,
+                -SHIFT_ESCAPE_PCT,
+                0.5
+            ),
+            ShiftTrend::Eases
+        );
+        // And a verdict that still agrees with the road is never disturbed.
+        assert_eq!(
+            held_trend(ShiftTrend::Steady, ShiftTrend::Steady, 0.2, 0.1),
+            ShiftTrend::Steady
+        );
+    }
+
+    #[test]
+    fn the_hint_cannot_change_its_mind_three_times_in_three_seconds() {
+        // Three seconds of a signal that flips across the dead band every frame.
+        // This is the report that started it: 3-5 recommendations in 3 s is not a
+        // hint, it is noise.
+        let dt = 1.0 / 30.0;
+        let mut memory = ShiftMemory::new(0.0);
+        let mut changes = 0;
+        let mut t = 0.0;
+        while t < 3.0 {
+            let delta = if ((t * 30.0) as i32) % 2 == 0 {
+                1.4
+            } else {
+                -1.4
+            };
+            let before = memory.trend;
+            memory.update(delta, dt, t);
+            if memory.trend != before {
+                changes += 1;
+            }
+            t += dt;
+        }
+        assert!(changes <= 1, "the hint changed {changes} times in 3 s");
+    }
+
+    /// Drive a profile at 30 km/h and count how often the shown verdict moves —
+    /// with the hold, and what it would have done without it. Returns
+    /// `(held changes, raw changes, seconds)`.
+    fn verdict_changes(profile: &ElevationProfile) -> (i32, i32, f64) {
+        let dt = 1.0 / 30.0;
+        let speed_mps = 30_000.0 / 3600.0; // 30 km/h
+        let mut position = 0.0;
+        let mut t = 0.0;
+        let mut memory = ShiftMemory::new(0.0);
+        let mut changes = 0;
+        let mut raw_trend = ShiftTrend::Steady;
+        let mut raw_changes = 0;
+        while position < profile.total_distance_m {
+            let now_pct =
+                mean_gradient_between(profile, (position - SHIFT_LOOKBACK_M).max(0.0), position)
+                    .expect("a gradient behind the wheels");
+            let near = (position + SHIFT_LOOKAHEAD_NEAR_M).min(profile.total_distance_m);
+            let far = (position + SHIFT_LOOKAHEAD_FAR_M).min(profile.total_distance_m);
+            let ahead_pct = if far > near {
+                mean_gradient_between(profile, near, far).expect("a gradient ahead")
+            } else {
+                now_pct
+            };
+            let delta = ahead_pct - now_pct;
+            let raw = trend_of(delta);
+            if raw != raw_trend {
+                raw_changes += 1;
+                raw_trend = raw;
+            }
+            let before = memory.trend;
+            memory.update(delta, dt, t);
+            if memory.trend != before {
+                changes += 1;
+            }
+            t += dt;
+            position += speed_mps * dt;
+        }
+        (changes, raw_changes, t)
+    }
+
+    /// How often the verdict moved as the window computed it *before* this change:
+    /// "now" read at a single point, "ahead" the mean over the next 150 m, a 0.4 %
+    /// dead band and no holding at all.
+    ///
+    /// Kept here so the improvement can be counted instead of asserted.
+    fn legacy_verdict_changes(profile: &ElevationProfile) -> i32 {
+        const LEGACY_LOOKAHEAD_M: f64 = 150.0;
+        const LEGACY_DEADBAND_PCT: f64 = 0.4;
+        let dt = 1.0 / 30.0;
+        let speed_mps = 30_000.0 / 3600.0;
+        let mut position = 0.0;
+        let mut trend = ShiftTrend::Steady;
+        let mut changes = 0;
+        while position < profile.total_distance_m {
+            let Some(now) = profile.at_distance(position) else {
+                break;
+            };
+            let mut sum = 0.0;
+            let mut counted = 0.0;
+            for step in 1..=6 {
+                let distance = position + LEGACY_LOOKAHEAD_M * step as f64 / 6.0;
+                if let Some(reading) = profile.at_distance(distance) {
+                    sum += reading.gradient_pct;
+                    counted += 1.0;
+                }
+            }
+            if counted == 0.0 {
+                break;
+            }
+            let delta = sum / counted - now.gradient_pct;
+            let wanted = if delta >= LEGACY_DEADBAND_PCT {
+                ShiftTrend::Steepens
+            } else if delta <= -LEGACY_DEADBAND_PCT {
+                ShiftTrend::Eases
+            } else {
+                ShiftTrend::Steady
+            };
+            if wanted != trend {
+                changes += 1;
+                trend = wanted;
+            }
+            position += speed_mps * dt;
+        }
+        changes
+    }
+
+    #[test]
+    fn the_verdict_keeps_its_promise_on_a_real_route() {
+        // The report came from a real ride, so the check runs on a real route:
+        // drive the alpine fixture and count how often the shown verdict moves.
+        // It may never move more often than the hold allows — that is the whole
+        // promise, and this is where it is measured rather than claimed.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/alps.gpx");
+        let route = crate::route::load::load(&path).expect("loading the fixture");
+        let profile = ElevationProfile::from_route(&route, &crate::config::Profile::default());
+        assert!(
+            profile.total_distance_m > 2000.0,
+            "the fixture is too short to say anything"
+        );
+
+        let (changes, raw_changes, t) = verdict_changes(&profile);
+        let allowed = (t / SHIFT_HOLD_S).floor() as i32 + 1;
+        println!(
+            "clean: {changes} verdict changes in {t:.0} s ({:.0} m); \
+             {raw_changes} without the hold",
+            profile.total_distance_m
+        );
+        assert!(
+            changes <= allowed,
+            "{changes} changes in {t:.0} s of riding (allowed {allowed})"
+        );
+        // ... and not silence either: the road does change under the wheels.
+        assert!(changes >= 1, "the hint said nothing on a whole route");
+
+        // The fixture is synthetic and therefore clean — which is exactly why it
+        // does not reproduce the flapping by itself. A recorded ride is not clean:
+        // a metre of wobble on the height (about what a barometric trace carries)
+        // and the gradient noise that comes with it is the signal the complaint was
+        // about, so the promise has to hold on *that* too.
+        let mut noisy = profile.clone();
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        for sample in &mut noisy.samples {
+            // xorshift: deterministic, so these numbers never move.
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let unit = (seed % 2001) as f64 / 1000.0 - 1.0; // -1.0 ..= 1.0
+            sample.elevation_m += unit;
+            sample.gradient_pct += unit * 1.2;
+        }
+        let (noisy_changes, noisy_raw, noisy_t) = verdict_changes(&noisy);
+        let noisy_allowed = (noisy_t / SHIFT_HOLD_S).floor() as i32 + 1;
+        let legacy = legacy_verdict_changes(&noisy);
+        println!(
+            "noisy: {noisy_changes} verdict changes in {noisy_t:.0} s now, \
+             {legacy} as it was ({noisy_raw} raw)"
+        );
+        assert!(
+            noisy_changes <= noisy_allowed,
+            "{noisy_changes} changes in {noisy_t:.0} s of riding (allowed {noisy_allowed})"
+        );
+        // This is the actual complaint, counted: the old reading followed the
+        // noise, the new one follows the road.
+        assert!(
+            legacy > noisy_changes * 3,
+            "the hint has to be much calmer than it was: {legacy} against {noisy_changes}"
+        );
     }
 
     #[test]
