@@ -34,6 +34,66 @@ const SYNTHETIC_SPEED_KMH: f64 = 25.0;
 /// How much one keypress changes the map magnification.
 const MAP_SCALE_STEP: f32 = 1.15;
 
+/// How far ahead the shifting hint reads the route.
+const SHIFT_LOOKAHEAD_M: f64 = 150.0;
+
+/// Gradient change worth reacting to; below this the road counts as steady.
+const SHIFT_DEADBAND_PCT: f64 = 0.4;
+
+/// What one gear step is worth in gradient, so the hint can say how far to move.
+/// The Cog's steps change the ratio by about a tenth, which on the road is worth
+/// a bit over a percent — a rough guide, not a promise.
+const SHIFT_PCT_PER_GEAR: f64 = 1.5;
+
+/// The hint bar's scale: from a fast descent to a wall.
+const SHIFT_BAR_MIN_PCT: f64 = -8.0;
+const SHIFT_BAR_MAX_PCT: f64 = 16.0;
+
+/// The hint's colour scale.
+const HINT_GOOD: egui::Color32 = egui::Color32::from_rgb(80, 205, 100);
+const HINT_AMBER: egui::Color32 = egui::Color32::from_rgb(240, 205, 70);
+const HINT_BAD: egui::Color32 = egui::Color32::from_rgb(235, 80, 70);
+
+/// Which way the road ahead differs from the road under the wheels.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ShiftTrend {
+    Steepens,
+    Eases,
+    Steady,
+}
+
+/// What the route does over the next [`SHIFT_LOOKAHEAD_M`].
+///
+/// Outdoors the rider simply sees this; the hint is what puts it back on the
+/// screen, so the small waves are shifted for *before* they arrive instead of
+/// being ground out a gear too hard.
+#[derive(Clone, Copy, Debug)]
+struct ShiftHint {
+    now_pct: f64,
+    ahead_pct: f64,
+}
+
+impl ShiftHint {
+    fn delta_pct(&self) -> f64 {
+        self.ahead_pct - self.now_pct
+    }
+
+    fn trend(&self) -> ShiftTrend {
+        if self.delta_pct() >= SHIFT_DEADBAND_PCT {
+            ShiftTrend::Steepens
+        } else if self.delta_pct() <= -SHIFT_DEADBAND_PCT {
+            ShiftTrend::Eases
+        } else {
+            ShiftTrend::Steady
+        }
+    }
+
+    /// How many gear steps the change is worth.
+    fn gears(&self) -> i32 {
+        (self.delta_pct().abs() / SHIFT_PCT_PER_GEAR).round() as i32
+    }
+}
+
 /// How many log lines the status area keeps.
 const LOG_LINES: usize = 6;
 
@@ -458,6 +518,10 @@ impl RustbikeApp {
     fn side_panel(&self, ui: &mut egui::Ui) {
         let scale = self.config.ui.text_scale.clamp(0.6, 4.0);
         let units = crate::units::Units::from_name(&self.config.ui.units);
+        self.shift_hint_ui(ui, scale);
+        ui.add_space(16.0);
+        ui.separator();
+        ui.add_space(10.0);
         ui.label(egui::RichText::new("AHEAD").weak().size(13.0 * scale));
         ui.add_space(6.0);
         match self
@@ -505,6 +569,95 @@ impl RustbikeApp {
                 .italics()
                 .size(14.0 * scale),
         );
+    }
+
+    /// What the route does over the next [`SHIFT_LOOKAHEAD_M`]: the observation
+    /// that riding outdoors gives for free.
+    ///
+    /// The gradient just ahead is *averaged* rather than sampled at one point, so
+    /// a single bump does not shout and the hint speaks for the stretch the rider
+    /// is about to work through.
+    fn shift_hint(&self) -> Option<ShiftHint> {
+        let position = self.engine.position_m();
+        let now_pct = self.profile.at_distance(position)?.gradient_pct;
+        const SAMPLES: usize = 6;
+        let mut sum = 0.0;
+        let mut counted = 0.0;
+        for step in 1..=SAMPLES {
+            let distance = position + SHIFT_LOOKAHEAD_M * step as f64 / SAMPLES as f64;
+            if let Some(reading) = self.profile.at_distance(distance) {
+                sum += reading.gradient_pct;
+                counted += 1.0;
+            }
+        }
+        if counted == 0.0 {
+            return None;
+        }
+        Some(ShiftHint {
+            now_pct,
+            ahead_pct: sum / counted,
+        })
+    }
+
+    /// The shifting hint, big enough to read from the saddle: an arrow for the
+    /// way the road is about to change, a colour for how hard what is coming will
+    /// be (green easy, red it hurts), and how far to move the gear.
+    fn shift_hint_ui(&self, ui: &mut egui::Ui, scale: f32) {
+        let Some(hint) = self.shift_hint() else {
+            return;
+        };
+        let trend = hint.trend();
+        // The colour is the *difficulty ahead*, not the size of the change: red
+        // means "shift now", whichever way the arrow points.
+        let colour = grade_colour(hint.ahead_pct);
+
+        ui.label(egui::RichText::new("SHIFTING").weak().size(13.0 * scale));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            match trend {
+                ShiftTrend::Steepens => arrow_marker(ui, 38.0 * scale, colour, true),
+                ShiftTrend::Eases => arrow_marker(ui, 38.0 * scale, colour, false),
+                ShiftTrend::Steady => steady_marker(ui, 38.0 * scale, colour),
+            }
+            let word = match trend {
+                ShiftTrend::Steepens => "EASIER",
+                ShiftTrend::Eases => "HARDER",
+                ShiftTrend::Steady => "HOLD",
+            };
+            ui.label(
+                egui::RichText::new(word)
+                    .strong()
+                    .size(34.0 * scale)
+                    .color(colour),
+            );
+        });
+
+        let advice = match trend {
+            ShiftTrend::Steady => "no change needed".to_string(),
+            ShiftTrend::Steepens | ShiftTrend::Eases => {
+                let gears = hint.gears().max(1);
+                format!(
+                    "about {gears} {} {}",
+                    if gears == 1 { "gear" } else { "gears" },
+                    if trend == ShiftTrend::Steepens {
+                        "easier"
+                    } else {
+                        "harder"
+                    }
+                )
+            }
+        };
+        ui.label(egui::RichText::new(advice).size(17.0 * scale));
+        ui.label(
+            egui::RichText::new(format!(
+                "{:+.1} % now, {:+.1} % over the next {:.0} m",
+                hint.now_pct, hint.ahead_pct, SHIFT_LOOKAHEAD_M
+            ))
+            .weak()
+            .size(13.0 * scale),
+        );
+        ui.add_space(8.0);
+        shift_scale_bar(ui, scale, &hint);
     }
 
     /// The start-up steps: pending ones listed, finished ones ticked and faded
@@ -589,12 +742,14 @@ impl RustbikeApp {
                 rescan = true;
             }
             // Magnify the whole map, so it stays readable from the saddle — no
-            // zoom, so the tiles (and what the map shows) stay the same.
-            if input.key_pressed(egui::Key::OpenBracket) {
-                scale_by = Some(1.0 / MAP_SCALE_STEP);
-            }
-            if input.key_pressed(egui::Key::CloseBracket) {
+            // zoom, so the tiles (and what the map shows) stay the same. `.` and
+            // `,` are unshifted on a German keyboard; `[`/`]` need AltGr there,
+            // which is why they are only a fallback.
+            if input.key_pressed(egui::Key::Period) || input.key_pressed(egui::Key::CloseBracket) {
                 scale_by = Some(MAP_SCALE_STEP);
+            }
+            if input.key_pressed(egui::Key::Comma) || input.key_pressed(egui::Key::OpenBracket) {
+                scale_by = Some(1.0 / MAP_SCALE_STEP);
             }
             if input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals) {
                 shift = Some(1);
@@ -741,6 +896,129 @@ fn metrics_row(ui: &mut egui::Ui, scale: f32, items: &[(&str, String, bool)]) {
     });
 }
 
+/// An arrow drawn with the painter — the default font set has no glyph for
+/// either arrow, so typing one would come out as a box.
+fn arrow_marker(ui: &mut egui::Ui, size: f32, colour: egui::Color32, up: bool) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size * 0.72, size), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let centre_x = rect.center().x;
+    let (tip_y, head_base_y, tail_y) = if up {
+        (rect.min.y, rect.min.y + size * 0.42, rect.max.y)
+    } else {
+        (rect.max.y, rect.max.y - size * 0.42, rect.min.y)
+    };
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            egui::pos2(centre_x, tip_y),
+            egui::pos2(rect.min.x, head_base_y),
+            egui::pos2(rect.max.x, head_base_y),
+        ],
+        colour,
+        egui::Stroke::NONE,
+    ));
+    painter.rect_filled(
+        egui::Rect::from_min_max(
+            egui::pos2(centre_x - size * 0.11, head_base_y.min(tail_y)),
+            egui::pos2(centre_x + size * 0.11, head_base_y.max(tail_y)),
+        ),
+        0.0,
+        colour,
+    );
+}
+
+/// Neither up nor down: a short bar, so "HOLD" has a marker too.
+fn steady_marker(ui: &mut egui::Ui, size: f32, colour: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size * 0.72, size), egui::Sense::hover());
+    ui.painter_at(rect).rect_filled(
+        egui::Rect::from_min_max(
+            egui::pos2(rect.min.x, rect.center().y - size * 0.10),
+            egui::pos2(rect.max.x, rect.center().y + size * 0.10),
+        ),
+        0.0,
+        colour,
+    );
+}
+
+/// The hint's single colour scale: green when what is coming is easy, amber when
+/// it is work, red when it hurts. Used for the arrow, the word and the bar, so
+/// they can never contradict each other.
+fn grade_colour(gradient_pct: f64) -> egui::Color32 {
+    let t = ((gradient_pct - SHIFT_BAR_MIN_PCT) / (SHIFT_BAR_MAX_PCT - SHIFT_BAR_MIN_PCT))
+        .clamp(0.0, 1.0) as f32;
+    if t < 0.5 {
+        lerp_colour(HINT_GOOD, HINT_AMBER, t * 2.0)
+    } else {
+        lerp_colour(HINT_AMBER, HINT_BAD, (t - 0.5) * 2.0)
+    }
+}
+
+fn lerp_colour(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    egui::Color32::from_rgb(
+        mix(from.r(), to.r()),
+        mix(from.g(), to.g()),
+        mix(from.b(), to.b()),
+    )
+}
+
+/// The steepness bar: the scale with the gradient under the wheels and the one
+/// coming up marked on it, so the numbers have somewhere to sit.
+fn shift_scale_bar(ui: &mut egui::Ui, scale: f32, hint: &ShiftHint) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().max(40.0), 13.0 * scale),
+        egui::Sense::hover(),
+    );
+    let painter = ui.painter_at(rect);
+    const SEGMENTS: usize = 48;
+    for segment in 0..SEGMENTS {
+        let t0 = segment as f32 / SEGMENTS as f32;
+        let t1 = (segment + 1) as f32 / SEGMENTS as f32;
+        let gradient = SHIFT_BAR_MIN_PCT + (SHIFT_BAR_MAX_PCT - SHIFT_BAR_MIN_PCT) * t0 as f64;
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(rect.min.x + t0 * rect.width(), rect.min.y),
+                egui::pos2(rect.min.x + t1 * rect.width(), rect.max.y),
+            ),
+            0.0,
+            grade_colour(gradient),
+        );
+    }
+    let x_of = |gradient_pct: f64| {
+        let t = ((gradient_pct - SHIFT_BAR_MIN_PCT) / (SHIFT_BAR_MAX_PCT - SHIFT_BAR_MIN_PCT))
+            .clamp(0.0, 1.0) as f32;
+        rect.min.x + t * rect.width()
+    };
+    // Where the wheels are now: a white line.
+    let now_x = x_of(hint.now_pct);
+    painter.line_segment(
+        [
+            egui::pos2(now_x, rect.min.y - 3.0),
+            egui::pos2(now_x, rect.max.y + 3.0),
+        ],
+        egui::Stroke::new(2.0, egui::Color32::WHITE),
+    );
+    // What is coming: an outlined band.
+    let ahead_x = x_of(hint.ahead_pct);
+    painter.rect_stroke(
+        egui::Rect::from_min_max(
+            egui::pos2(ahead_x - 3.5, rect.min.y - 3.5),
+            egui::pos2(ahead_x + 3.5, rect.max.y + 3.5),
+        ),
+        0.0,
+        egui::Stroke::new(2.0, egui::Color32::from_gray(20)),
+        egui::StrokeKind::Outside,
+    );
+    ui.label(
+        egui::RichText::new(format!(
+            "{:.0} % down ... {:.0} % up",
+            SHIFT_BAR_MIN_PCT, SHIFT_BAR_MAX_PCT
+        ))
+        .weak()
+        .size(11.0 * scale),
+    );
+}
+
 /// A tick drawn with two strokes — see [`RustbikeApp::checklist_ui`] for why it
 /// is not a font glyph.
 fn tick_marker(ui: &mut egui::Ui, size: f32, color: egui::Color32) {
@@ -771,5 +1049,65 @@ fn format_duration(seconds: f64) -> String {
         format!("{h}:{m:02}:{s:02}")
     } else {
         format!("{m}:{s:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hint(now_pct: f64, ahead_pct: f64) -> ShiftHint {
+        ShiftHint { now_pct, ahead_pct }
+    }
+
+    #[test]
+    fn a_steepening_road_asks_for_an_easier_gear() {
+        assert_eq!(hint(3.0, 5.5).trend(), ShiftTrend::Steepens);
+        // 2.5 % of change, at 1.5 % per gear step.
+        assert_eq!(hint(3.0, 5.5).gears(), 2);
+        assert_eq!(hint(3.0, 1.0).trend(), ShiftTrend::Eases);
+        assert_eq!(hint(3.0, 1.0).gears(), 1);
+    }
+
+    #[test]
+    fn small_waves_get_a_call_too() {
+        // The whole point: a rise too small to see from the saddle still gets a
+        // verdict. At half a percent the count rounds to zero gears, which the
+        // readout floors to "about one gear".
+        let wave = hint(1.0, 1.6);
+        assert_eq!(wave.trend(), ShiftTrend::Steepens);
+        assert_eq!(wave.gears(), 0);
+    }
+
+    #[test]
+    fn a_steady_road_asks_for_nothing() {
+        assert_eq!(hint(2.0, 2.2).trend(), ShiftTrend::Steady);
+        assert_eq!(hint(2.0, 1.8).trend(), ShiftTrend::Steady);
+        // Beyond the dead band it counts, in both directions.
+        assert_eq!(hint(2.0, 2.5).trend(), ShiftTrend::Steepens);
+        assert_eq!(hint(2.0, 1.5).trend(), ShiftTrend::Eases);
+    }
+
+    #[test]
+    fn the_colour_runs_from_green_at_the_bottom_to_red_at_the_top() {
+        let easy = grade_colour(SHIFT_BAR_MIN_PCT);
+        let hard = grade_colour(SHIFT_BAR_MAX_PCT);
+        assert!(easy.g() > easy.r(), "a descent should read green: {easy:?}");
+        assert!(hard.r() > hard.g(), "a wall should read red: {hard:?}");
+
+        // Green only ever falls along the scale, so the bar cannot read
+        // "easier" further up than it does lower down.
+        let mut last = 255;
+        for step in 0..=20 {
+            let pct =
+                SHIFT_BAR_MIN_PCT + (SHIFT_BAR_MAX_PCT - SHIFT_BAR_MIN_PCT) * step as f64 / 20.0;
+            let green = grade_colour(pct).g();
+            assert!(green <= last, "green rose again at {pct:.1} %");
+            last = green;
+        }
+
+        // Off the ends it clamps instead of wrapping round.
+        assert_eq!(grade_colour(99.0), hard);
+        assert_eq!(grade_colour(-99.0), easy);
     }
 }

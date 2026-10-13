@@ -44,8 +44,16 @@ cargo run -- --check route.gpx           # headless: route summary only
 ```
 
 In the window: `space` pause/resume, `f` fit the route, `n` toggle the
-navigation view (course up, tilted), `r` retry failed tiles. A drag pans and
-leaves the navigation view; the wheel zooms.
+navigation view (course up, tilted), `r` retry failed tiles, `s` rescan for the
+shifter pucks (they only advertise once tapped), `+`/`-` shift a gear, `.`/`,`
+magnify/shrink the whole map (no zoom, so the tiles stay as they are). A drag
+pans and leaves the navigation view; the wheel zooms.
+
+The right-hand column carries the shifting hint: an arrow and a green-to-red
+colour for what the next 150 m do to the gradient, the gradient under the wheels
+and the one coming up marked on the scale. Riding outdoors the rider sees this
+for free — on the trainer the hint puts it back, so the small waves are shifted
+for before they arrive rather than ground out a gear too hard.
 
 ## Headless check (no hardware, no window)
 
