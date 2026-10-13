@@ -19,7 +19,7 @@ use crate::config::Config;
 use crate::ride::{Inputs, RideEngine, RideState};
 use crate::route::Route;
 use crate::route::climb::ClimbList;
-use crate::route::profile::{ElevationProfile, ProfileReading};
+use crate::route::profile::{ElevationProfile, ProfileReading, ProfileSample};
 use crate::ui::map::{self, MapState, PositionMarker};
 use crate::ui::profile as profile_view;
 use crate::ui::tiles::TileStore;
@@ -57,6 +57,25 @@ const SHIFT_WINDOW_AHEAD_M: f64 = 850.0;
 /// The smallest elevation span the excerpt draws. Without it the auto-fit would
 /// blow a nearly flat stretch up into a mountain range.
 const SHIFT_EXCERPT_MIN_SPAN_M: f64 = 10.0;
+
+/// The excerpt resamples its window to this spacing, averaging height and
+/// gradient over ±[`SHIFT_EXCERPT_SMOOTH_M`] of samples.
+///
+/// The panel fits a few dozen metres of height into a couple of hundred pixels,
+/// so the vertical gain is enormous: without this the curve is mostly GPS noise,
+/// read as a mountain range. The big profile panel can afford the raw samples;
+/// here the shape is what has to read.
+const SHIFT_EXCERPT_STEP_M: f64 = 8.0;
+const SHIFT_EXCERPT_SMOOTH_M: f64 = 25.0;
+
+/// One vertex of the shifting hint's profile excerpt.
+#[derive(Clone, Copy, Debug)]
+struct ExcerptPoint {
+    distance_m: f64,
+    elevation_m: f64,
+    gradient_pct: f64,
+    segment: usize,
+}
 
 /// The hint's colour scale.
 const HINT_GOOD: egui::Color32 = egui::Color32::from_rgb(80, 205, 100);
@@ -101,6 +120,37 @@ impl ShiftHint {
     fn gears(&self) -> i32 {
         (self.delta_pct().abs() / SHIFT_PCT_PER_GEAR).round() as i32
     }
+}
+
+/// Average height and gradient of `samples` within ±`half_window_m` of
+/// `distance_m`, together with the segment that was averaged.
+///
+/// Never averages across a track break: the two sides are different rides, and
+/// joining them would invent a wall that is not there. The segment of the first
+/// sample in the window decides which side of a break wins.
+fn average_around(
+    samples: &[ProfileSample],
+    distance_m: f64,
+    half_window_m: f64,
+) -> Option<(f64, f64, usize)> {
+    let low = samples.partition_point(|sample| sample.distance_m < distance_m - half_window_m);
+    let high = samples.partition_point(|sample| sample.distance_m <= distance_m + half_window_m);
+    let segment = samples.get(low)?.segment;
+    let mut elevation = 0.0;
+    let mut gradient = 0.0;
+    let mut counted = 0.0;
+    for sample in &samples[low..high] {
+        if sample.segment != segment {
+            continue;
+        }
+        elevation += sample.elevation_m;
+        gradient += sample.gradient_pct;
+        counted += 1.0;
+    }
+    if counted == 0.0 {
+        return None;
+    }
+    Some((elevation / counted, gradient / counted, segment))
 }
 
 /// Speed of the fallback drive: whatever `--no-ble` asked for, else the default.
@@ -642,6 +692,22 @@ impl RustbikeApp {
         })
     }
 
+    /// The excerpt's own reading of the profile at `distance_m`: height and
+    /// gradient averaged over ±[`SHIFT_EXCERPT_SMOOTH_M`] of samples.
+    ///
+    /// Averaging never crosses a track break — the two sides are different rides,
+    /// and joining them would invent a wall that is not there.
+    fn excerpt_point(&self, distance_m: f64) -> Option<ExcerptPoint> {
+        let (elevation_m, gradient_pct, segment) =
+            average_around(&self.profile.samples, distance_m, SHIFT_EXCERPT_SMOOTH_M)?;
+        Some(ExcerptPoint {
+            distance_m,
+            elevation_m,
+            gradient_pct,
+            segment,
+        })
+    }
+
     /// The shifting hint, big enough to read from the saddle: an arrow for the
     /// way the road is about to change, a colour for how hard what is coming will
     /// be (green easy, red it hurts), and how far to move the gear.
@@ -726,28 +792,28 @@ impl RustbikeApp {
             return;
         }
 
-        // The real samples in the window, plus the bracketing one at each end so
-        // the curve reaches both edges instead of stopping short.
-        let first = self
-            .profile
-            .samples
-            .partition_point(|sample| sample.distance_m < from)
-            .saturating_sub(1);
-        let last = self
-            .profile
-            .samples
-            .partition_point(|sample| sample.distance_m <= to)
-            .min(self.profile.samples.len());
-        if last.saturating_sub(first) < 2 {
+        // Resample the window into a smooth curve. The excerpt fits a few dozen
+        // metres of height into a couple of hundred pixels, so the vertical gain
+        // is enormous and every centimetre of noise in the samples would become a
+        // spike; the raw samples are right for the big profile panel, but here
+        // the shape is what has to read.
+        let mut curve: Vec<ExcerptPoint> = Vec::new();
+        let mut distance = from;
+        while distance <= to {
+            if let Some(point) = self.excerpt_point(distance) {
+                curve.push(point);
+            }
+            distance += SHIFT_EXCERPT_STEP_M;
+        }
+        if curve.len() < 2 {
             return;
         }
-        let slice = &self.profile.samples[first..last];
 
         let mut min_elevation = f64::INFINITY;
         let mut max_elevation = f64::NEG_INFINITY;
-        for sample in slice {
-            min_elevation = min_elevation.min(sample.elevation_m);
-            max_elevation = max_elevation.max(sample.elevation_m);
+        for point in &curve {
+            min_elevation = min_elevation.min(point.elevation_m);
+            max_elevation = max_elevation.max(point.elevation_m);
         }
         let centre = (min_elevation + max_elevation) / 2.0;
         let elevation_span = (max_elevation - min_elevation).max(SHIFT_EXCERPT_MIN_SPAN_M);
@@ -763,8 +829,13 @@ impl RustbikeApp {
         // Drawn pair by pair: a profile is not convex, so a single filled polygon
         // would triangulate wrongly — but every pair is a trapezoid, and a
         // trapezoid is.
-        for pair in slice.windows(2) {
+        let width = (2.6 * scale).max(1.8);
+        for pair in curve.windows(2) {
             let (a, b) = (pair[0], pair[1]);
+            // Never draw across a segment break: the two ends are not adjacent.
+            if a.segment != b.segment {
+                continue;
+            }
             let (x0, x1) = (x_of(a.distance_m), x_of(b.distance_m));
             let (y0, y1) = (y_of(a.elevation_m), y_of(b.elevation_m));
             painter.add(egui::Shape::convex_polygon(
@@ -777,14 +848,19 @@ impl RustbikeApp {
                 egui::Color32::from_gray(48),
                 egui::Stroke::NONE,
             ));
-            // Never draw across a segment break: the two ends are not adjacent.
-            if a.segment != b.segment {
-                continue;
-            }
             let colour = grade_colour((a.gradient_pct + b.gradient_pct) / 2.0);
             painter.line_segment(
                 [egui::pos2(x0, y0), egui::pos2(x1, y1)],
-                egui::Stroke::new((2.2 * scale).max(1.5), colour),
+                egui::Stroke::new(width, colour),
+            );
+        }
+        // A filled dot at every vertex: a stroke has square ends, so without
+        // these the curve reads as a chain of straight bits.
+        for point in &curve {
+            painter.circle_filled(
+                egui::pos2(x_of(point.distance_m), y_of(point.elevation_m)),
+                width / 2.0,
+                grade_colour(point.gradient_pct),
             );
         }
 
@@ -1174,9 +1250,59 @@ fn format_duration(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geo::LatLon;
 
     fn hint(now_pct: f64, ahead_pct: f64) -> ShiftHint {
         ShiftHint { now_pct, ahead_pct }
+    }
+
+    fn sample(distance_m: f64, elevation_m: f64, segment: usize) -> ProfileSample {
+        ProfileSample {
+            distance_m,
+            elevation_m,
+            gradient_pct: 0.0,
+            segment,
+            latlon: LatLon::new(48.0, 11.0),
+            elapsed_s: None,
+        }
+    }
+
+    #[test]
+    fn the_excerpt_averages_a_spike_away() {
+        // One wild GPS sample must not become a spike: the excerpt fits a few
+        // dozen metres of height into ~170 px, so a single bad sample would be a
+        // mountain. Averaging is what makes the shape readable.
+        let mut samples = Vec::new();
+        for index in 0..=20 {
+            let elevation = if index == 10 { 400.0 } else { 100.0 };
+            samples.push(sample(index as f64 * 5.0, elevation, 0));
+        }
+        // The window around 50 m holds 11 samples (25..75 m), one of them the
+        // spike: 100 + 300/11.
+        let (elevation, _, segment) = average_around(&samples, 50.0, 25.0).unwrap();
+        assert_eq!(segment, 0);
+        assert!(
+            (elevation - (100.0 + 300.0 / 11.0)).abs() < 1e-9,
+            "elevation = {elevation}"
+        );
+    }
+
+    #[test]
+    fn the_excerpt_never_averages_across_a_track_break() {
+        // Two segments inside one window: a recording gap. The far side must not
+        // leak in — that would draw a wall the route does not have.
+        let samples = vec![
+            sample(0.0, 100.0, 0),
+            sample(10.0, 120.0, 0),
+            sample(20.0, 900.0, 1),
+            sample(30.0, 920.0, 1),
+        ];
+        let (elevation, _, segment) = average_around(&samples, 10.0, 25.0).unwrap();
+        assert_eq!(segment, 0);
+        assert!(
+            (elevation - 110.0).abs() < 1e-9,
+            "the other segment leaked in: {elevation}"
+        );
     }
 
     #[test]
