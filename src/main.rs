@@ -99,8 +99,8 @@ fn run_gui(config: Config, route: Route, profile: ElevationProfile, difficulty: 
     let climbs = ClimbList::from_profile(&profile, &config.profile);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([640.0, 420.0])
+            .with_inner_size([1920.0, 1080.0])
+            .with_min_inner_size([1280.0, 720.0])
             .with_title("rustbike"),
         ..Default::default()
     };

@@ -512,7 +512,7 @@ impl Default for Map {
                 "© OpenStreetMap contributors, SRTM | map style © OpenTopoMap (CC-BY-SA)".into(),
             fit_route_on_start: true,
             zoom_scroll_notches: 1.0,
-            panel_height: 170.0,
+            panel_height: 220.0,
         }
     }
 }

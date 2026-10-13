@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use crate::ble::Role;
 use crate::ble::session::{Session, SessionEvent};
 use crate::config::Config;
 use crate::ride::{Inputs, RideEngine, RideState};
@@ -33,6 +34,23 @@ const SYNTHETIC_SPEED_KMH: f64 = 25.0;
 /// How many log lines the status area keeps.
 const LOG_LINES: usize = 6;
 
+/// How long a ticked step stays visible while it fades out.
+const STEP_FADE_S: f32 = 5.0;
+
+/// How long the "ready" banner shows before it fades.
+const READY_FADE_S: f32 = 10.0;
+
+/// One line of the start-up checklist.
+struct Step {
+    label: &'static str,
+    done: Option<Instant>,
+}
+
+const STEP_TRAINER: usize = 0;
+const STEP_STRAP: usize = 1;
+const STEP_PUCKS: usize = 2;
+const STEP_SLOPE: usize = 3;
+
 pub struct RustbikeApp {
     config: Config,
     route: Route,
@@ -45,6 +63,10 @@ pub struct RustbikeApp {
     /// The live trainer session; `None` when BLE could not be started at all.
     session: Option<Session>,
     log: VecDeque<String>,
+    /// Start-up steps, ticked off as they happen and faded out afterwards.
+    checklist: Vec<Step>,
+    /// When the ride became ready (the slope was accepted).
+    ready_at: Option<Instant>,
 
     nav_enabled: bool,
     nav_zoom: u8,
@@ -109,6 +131,25 @@ impl RustbikeApp {
             engine,
             session,
             log,
+            checklist: vec![
+                Step {
+                    label: "Trainer connected",
+                    done: None,
+                },
+                Step {
+                    label: "Heart-rate strap",
+                    done: None,
+                },
+                Step {
+                    label: "Shifter pucks (tap them if they are missing)",
+                    done: None,
+                },
+                Step {
+                    label: "Slope sent to the trainer",
+                    done: None,
+                },
+            ],
+            ready_at: None,
             nav_enabled,
             nav_zoom,
             fit_pending: true,
@@ -141,11 +182,13 @@ impl RustbikeApp {
             return;
         };
         let mut notes = Vec::new();
+        let mut mark: Vec<usize> = Vec::new();
         for event in session.poll() {
             match event {
                 SessionEvent::Adapter(text) => notes.push(format!("adapter {text}")),
                 SessionEvent::Device(_) | SessionEvent::ScanFinished { .. } => {}
                 SessionEvent::Connected(info) => {
+                    mark.push(STEP_TRAINER);
                     notes.push(format!(
                         "connected: {} (fw {})",
                         info.name,
@@ -159,11 +202,18 @@ impl RustbikeApp {
                     role,
                     name,
                     battery,
-                } => notes.push(format!(
-                    "{} {name}{}",
-                    role.as_str(),
-                    battery.map(|b| format!(" ({b} %)")).unwrap_or_default()
-                )),
+                } => {
+                    match role {
+                        Role::Strap => mark.push(STEP_STRAP),
+                        Role::Controller => mark.push(STEP_PUCKS),
+                        Role::Trainer => {}
+                    }
+                    notes.push(format!(
+                        "{} {name}{}",
+                        role.as_str(),
+                        battery.map(|b| format!(" ({b} %)")).unwrap_or_default()
+                    ));
+                }
                 SessionEvent::PeerLost { role, name, reason } => {
                     notes.push(format!("{} {name}: {reason}", role.as_str()));
                 }
@@ -183,6 +233,29 @@ impl RustbikeApp {
         for text in notes {
             self.note(text);
         }
+        for step in mark {
+            self.mark_done(step);
+        }
+    }
+
+    /// Tick a start-up step off (once).
+    fn mark_done(&mut self, index: usize) {
+        if let Some(step) = self.checklist.get_mut(index)
+            && step.done.is_none()
+        {
+            step.done = Some(Instant::now());
+        }
+    }
+
+    /// Whether a fade is running, so the window keeps repainting through it.
+    fn animating(&self) -> bool {
+        let now = Instant::now();
+        self.checklist.iter().any(|step| {
+            step.done
+                .is_some_and(|at| now.duration_since(at).as_secs_f32() < STEP_FADE_S)
+        }) || self
+            .ready_at
+            .is_some_and(|at| now.duration_since(at).as_secs_f32() < READY_FADE_S)
     }
 
     /// Centre, rotation, zoom and tilt for the navigation view.
@@ -229,17 +302,28 @@ impl RustbikeApp {
                 },
             };
             let tick = self.engine.tick(dt, inputs);
-            if let Some(grade) = tick.grade
-                && let Some(session) = self.session.as_mut()
-            {
-                session.set_grade(grade);
+            if let Some(grade) = tick.grade {
+                // The slope may only go out once the handshake finished.
+                let ready = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.is_ready());
+                if ready {
+                    if let Some(session) = self.session.as_mut() {
+                        session.set_grade(grade);
+                    }
+                    if self.ready_at.is_none() {
+                        self.ready_at = Some(now);
+                        self.mark_done(STEP_SLOPE);
+                    }
+                }
             }
         }
         // egui only repaints on input by default. The ride needs frames to move,
-        // and — just as important — the BLE session is only polled inside `ui()`,
-        // so without a repaint the scan would never be read and the trainer never
-        // connected.
-        if self.engine.state() == RideState::Running {
+        // the fade needs frames to fade, and — just as important — the BLE session
+        // is only polled inside `ui()`, so without a repaint the scan would never
+        // be read and the trainer never connected.
+        if self.engine.state() == RideState::Running || self.animating() {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         } else if self.session.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -262,6 +346,13 @@ impl RustbikeApp {
         let reading = self.reading_at_position();
 
         ui.horizontal_wrapped(|ui| {
+            gear_metric(
+                ui,
+                self.session
+                    .as_ref()
+                    .map(|session| (session.gear(), session.gear_ratio())),
+                scale,
+            );
             metric(ui, "Time", &format_duration(self.engine.elapsed_s()), scale);
             metric(
                 ui,
@@ -342,14 +433,61 @@ impl RustbikeApp {
         if self.nav_enabled {
             status.push_str(" · nav view");
         }
-        ui.label(egui::RichText::new(status).size(14.0 * scale));
+        ui.label(egui::RichText::new(status).size(15.0 * scale));
+        self.checklist_ui(ui, scale);
         for line in &self.log {
             ui.label(egui::RichText::new(line).size(12.0 * scale).weak());
         }
     }
 
+    /// The start-up steps: pending ones listed, finished ones ticked and faded
+    /// out, and the banner once the ride is ready to go.
+    fn checklist_ui(&self, ui: &mut egui::Ui, scale: f32) {
+        let now = Instant::now();
+        for step in &self.checklist {
+            match step.done {
+                None => {
+                    ui.label(
+                        egui::RichText::new(format!("•  {}", step.label))
+                            .size(17.0 * scale)
+                            .color(egui::Color32::from_gray(185)),
+                    );
+                }
+                Some(at) => {
+                    let age = now.duration_since(at).as_secs_f32();
+                    if age >= STEP_FADE_S {
+                        continue;
+                    }
+                    let alpha = (1.0 - age / STEP_FADE_S).clamp(0.0, 1.0);
+                    ui.label(
+                        egui::RichText::new(format!("✓  {}", step.label))
+                            .size(17.0 * scale)
+                            .color(egui::Color32::from_rgb(90, 210, 110).gamma_multiply(alpha)),
+                    );
+                }
+            }
+        }
+        if let Some(at) = self.ready_at {
+            let age = now.duration_since(at).as_secs_f32();
+            if age < READY_FADE_S {
+                let alpha = if age < 6.0 {
+                    1.0
+                } else {
+                    (1.0 - (age - 6.0) / (READY_FADE_S - 6.0)).clamp(0.0, 1.0)
+                };
+                ui.label(
+                    egui::RichText::new("READY — GO!")
+                        .size(46.0 * scale)
+                        .strong()
+                        .color(egui::Color32::from_rgb(120, 230, 140).gamma_multiply(alpha)),
+                );
+            }
+        }
+    }
+
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let mut shift: Option<i32> = None;
+        let mut rescan = false;
         ctx.input(|input| {
             if input.key_pressed(egui::Key::Space) {
                 match self.engine.state() {
@@ -368,6 +506,9 @@ impl RustbikeApp {
             if input.key_pressed(egui::Key::R) {
                 self.tiles.retry_failed();
             }
+            if input.key_pressed(egui::Key::S) {
+                rescan = true;
+            }
             if input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals) {
                 shift = Some(1);
             }
@@ -375,6 +516,14 @@ impl RustbikeApp {
                 shift = Some(-1);
             }
         });
+        if rescan {
+            // The pucks only advertise once they are tapped, so a rescan is the
+            // way to pick them up without restarting the app.
+            if let Some(session) = self.session.as_mut() {
+                session.rescan();
+            }
+            self.note("rescanning — tap both pucks now".into());
+        }
         if let Some(direction) = shift
             && let Some(session) = self.session.as_mut()
             && let Some(SessionEvent::Shift { gear, harder, .. }) = session.step_gear(direction)
@@ -471,10 +620,44 @@ fn default_tile_cache() -> PathBuf {
 
 fn metric(ui: &mut egui::Ui, label: &str, value: &str, scale: f32) {
     ui.vertical(|ui| {
-        ui.label(egui::RichText::new(label).weak().size(12.0 * scale));
-        ui.label(egui::RichText::new(value).strong().size(24.0 * scale));
+        ui.label(egui::RichText::new(label).weak().size(13.0 * scale));
+        ui.label(egui::RichText::new(value).strong().size(26.0 * scale));
     });
-    ui.add_space(14.0);
+    ui.add_space(16.0);
+}
+
+/// The gear, deliberately the biggest number on screen: on a Zwift Cog it is the
+/// only thing that decides how hard the ride is.
+fn gear_metric(ui: &mut egui::Ui, gear: Option<(usize, f64)>, scale: f32) {
+    ui.vertical(|ui| {
+        ui.label(egui::RichText::new("Gear").weak().size(13.0 * scale));
+        match gear {
+            Some((gear, ratio)) => {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{gear}/24"))
+                            .strong()
+                            .size(42.0 * scale)
+                            .color(egui::Color32::from_rgb(255, 205, 80)),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("ratio {ratio:.2}"))
+                            .size(15.0 * scale)
+                            .weak(),
+                    );
+                });
+            }
+            None => {
+                ui.label(
+                    egui::RichText::new("–")
+                        .strong()
+                        .size(42.0 * scale)
+                        .color(egui::Color32::from_gray(140)),
+                );
+            }
+        }
+    });
+    ui.add_space(20.0);
 }
 
 fn format_duration(seconds: f64) -> String {

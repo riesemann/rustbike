@@ -148,21 +148,18 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
                                 println!("strap:   {} ({})", strap.name, strap.id);
                                 targets.push(Target::new(strap.id.clone(), Role::Strap));
                             }
-                            // The Click pucks: both shells report both paddles, so
-                            // *both* have to be in the session for the ownership
-                            // rule to sort out the duplicate presses.
+                            // Both shells have to be in the session for the
+                            // ownership rule to sort out the duplicate presses;
+                            // a shell that fails to connect is simply not added.
                             let controllers = pick_controllers(&devices, &trainer.id);
                             for controller in &controllers {
                                 let label = controller_label(controller);
                                 println!("puck:    {} [{}] ({})", controller.name, label, controller.id);
                                 targets.push(Target::new(controller.id.clone(), Role::Controller));
                             }
-                            shifter.set_controllers(
-                                controllers.iter().map(shift_controller).collect(),
-                            );
                             if controllers.is_empty() {
                                 println!(
-                                    "note: no Zwift Click pucks found — waking them needs a tap, then a rescan"
+                                    "note: no Zwift Click pucks found — tap both paddles, then restart"
                                 );
                             }
                             phase = Phase::Handshaking;
@@ -198,12 +195,27 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
                             );
                         }
                     }
-                    Event::Peer { name, role, battery_percent, .. } => {
+                    Event::Peer { id, name, role, battery_percent } => {
                         println!(
                             "peer: {} {name}{}",
                             role.as_str(),
                             battery_percent.map(|b| format!(" ({b}% battery)")).unwrap_or_default()
                         );
+                        if role == Role::Controller {
+                            // Only a *connected* shell counts for the ownership
+                            // rule — one that failed to connect must not claim
+                            // its direction.
+                            let controller = devices
+                                .iter()
+                                .find(|device| device.id == id)
+                                .map(shift_controller)
+                                .unwrap_or_else(|| crate::ble::shift::Controller {
+                                    id: id.clone(),
+                                    label: name.clone(),
+                                    side: None,
+                                });
+                            shifter.add_controller(controller);
+                        }
                     }
                     Event::Raw { uuid, value } => {
                         if opts.raw {

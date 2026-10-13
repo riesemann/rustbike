@@ -87,6 +87,23 @@ impl Shifter {
         self.controllers = controllers;
     }
 
+    /// Add a controller that has actually connected.
+    ///
+    /// The list must be built from **successful connects**, not from the scan: a
+    /// shell that was seen advertising but failed to connect would otherwise
+    /// count as "up", and the ownership rule would then drop the other shell's
+    /// relay — leaving no working shifter at all.
+    pub fn add_controller(&mut self, controller: Controller) {
+        if !self.controllers.iter().any(|c| c.id == controller.id) {
+            self.controllers.push(controller);
+        }
+    }
+
+    /// Whether any controller is connected.
+    pub fn has_controllers(&self) -> bool {
+        !self.controllers.is_empty()
+    }
+
     /// A controller left the session.
     pub fn peer_lost(&mut self, id: &str) {
         self.controllers.retain(|controller| controller.id != id);
@@ -336,6 +353,26 @@ mod tests {
                 .on_controller("right", ControllerMessage::Empty, Instant::now())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_controller_is_only_added_once() {
+        let mut shifter = Shifter::new(12);
+        assert!(!shifter.has_controllers());
+        let right = Controller {
+            id: "right".into(),
+            label: "right".into(),
+            side: Some(1),
+        };
+        shifter.add_controller(right.clone());
+        shifter.add_controller(right);
+        assert!(shifter.has_controllers());
+        // The relay still counts with a single shell: `+` shifts.
+        shifter.handshake();
+        let shift = shifter
+            .on_controller("right", plus(), Instant::now())
+            .expect("a single shell shifts its own direction");
+        assert_eq!(shift.gear, 13);
     }
 
     #[test]

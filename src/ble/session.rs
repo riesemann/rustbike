@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 
 use crate::ble::ftms::{self, StopAction};
 use crate::ble::hrs::Contact;
-use crate::ble::shift::Shifter;
+use crate::ble::shift::{Controller as ShiftController, Shifter};
 use crate::ble::{
     Ble, Command, DeviceInfo, Event, Role, SessionInfo, Target, ble_config, controller_label,
     pick_controllers, pick_strap, pick_trainer, shift_controller, uuids,
@@ -175,6 +175,18 @@ impl Session {
         self.ble.send_now(Command::Disconnect);
     }
 
+    /// End the session and scan again — for pucks that were still asleep when
+    /// the first scan ran (they advertise only once they are tapped).
+    pub fn rescan(&mut self) {
+        self.devices.clear();
+        self.peers.clear();
+        self.phase = Phase::Scanning;
+        self.last_grade = None;
+        self.shifter.set_controllers(Vec::new());
+        self.ble.send_now(Command::Disconnect);
+        self.ble.send_now(Command::Scan);
+    }
+
     /// Drain everything the worker produced and drive the handshake.
     pub fn poll(&mut self) -> Vec<SessionEvent> {
         let mut out = Vec::new();
@@ -227,11 +239,27 @@ impl Session {
                 out.push(SessionEvent::Connected(info));
             }
             Event::Peer {
+                id,
                 role,
                 name,
                 battery_percent,
-                ..
             } => {
+                if role == Role::Controller {
+                    // Only a *connected* shell counts for the ownership rule:
+                    // a puck that was seen but failed to connect must not claim
+                    // its direction, or the other shell's relay goes silent.
+                    let controller = self
+                        .devices
+                        .iter()
+                        .find(|device| device.id == id)
+                        .map(shift_controller)
+                        .unwrap_or_else(|| ShiftController {
+                            id: id.clone(),
+                            label: name.clone(),
+                            side: None,
+                        });
+                    self.shifter.add_controller(controller);
+                }
                 let label = format!("{} {name}", role.as_str());
                 if !self.peers.contains(&label) {
                     self.peers.push(label);
@@ -349,8 +377,12 @@ impl Session {
             )));
             targets.push(Target::new(controller.id.clone(), Role::Controller));
         }
-        self.shifter
-            .set_controllers(controllers.iter().map(shift_controller).collect());
+        if controllers.is_empty() {
+            out.push(SessionEvent::Note(
+                "no shifter pucks in the scan — tap both Click paddles, then press S to rescan"
+                    .into(),
+            ));
+        }
         self.phase = Phase::Handshaking;
         self.ble.send_now(Command::ConnectGroup { targets });
     }
