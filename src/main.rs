@@ -51,6 +51,8 @@ fn run() -> Result<()> {
         if args.probe {
             let opts = ProbeOptions {
                 grade_pct: args.grade.unwrap_or(0.0),
+                difficulty: args.difficulty,
+                gear: args.gear,
                 seconds: args.seconds.unwrap_or(20),
                 connect_hr: !args.no_hr,
                 trainer_match: args.trainer.clone(),

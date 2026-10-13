@@ -18,6 +18,7 @@ pub struct Config {
     pub physics: Physics,
     pub difficulty: Difficulty,
     pub trainer: Trainer,
+    pub shifting: Shifting,
     pub heartrate: HeartRate,
     pub ble: Ble,
     pub record: Record,
@@ -137,7 +138,11 @@ impl Config {
              scan_timeout_secs = {}\n\
              connect_timeout_secs = {}\n\
              data_timeout_secs = {}   # silence from the trainer that means a dead link\n\
-             reconnect_peers = {}   # bring a dropped strap/controller back on its own\n",
+             reconnect_peers = {}   # bring a dropped strap/controller back on its own\n\
+             \n\
+             [shifting]\n\
+             default_gear = {}   # 1..=24; the trainer has no physical gears\n\
+             send_on_connect = {}   # RideOn handshake + start gear on connect\n",
             d.rider.weight_kg,
             d.rider.bike_weight_kg,
             d.rider.height_cm,
@@ -184,6 +189,8 @@ impl Config {
             d.ble.connect_timeout_secs,
             d.ble.data_timeout_secs,
             d.ble.reconnect_peers,
+            d.shifting.default_gear,
+            d.shifting.send_on_connect,
         )
     }
 }
@@ -291,6 +298,26 @@ impl Default for Sim {
 #[serde(default)]
 pub struct HeartRate {
     pub name_match: String,
+}
+
+/// Virtual shifting (`Zwift Cog` + the `+`/`−` pucks). The trainer has no
+/// physical gears, so this is what sets the effort at a given slope.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shifting {
+    /// 1..=24; Zwift starts in the middle.
+    pub default_gear: usize,
+    /// Run the `RideOn` handshake and set the start gear on connect.
+    pub send_on_connect: bool,
+}
+
+impl Default for Shifting {
+    fn default() -> Self {
+        Self {
+            default_gear: 12,
+            send_on_connect: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

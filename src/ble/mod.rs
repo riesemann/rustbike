@@ -12,6 +12,7 @@ pub mod cps;
 pub mod ftms;
 pub mod hrs;
 pub mod probe;
+pub mod shift;
 pub mod uuids;
 pub mod zwift;
 

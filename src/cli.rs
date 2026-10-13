@@ -17,6 +17,8 @@ pub struct Args {
     pub probe: bool,
     /// `--grade <pct>`: slope the probe sends.
     pub grade: Option<f64>,
+    /// `--gear <n>`: start gear for virtual shifting.
+    pub gear: Option<usize>,
     /// `--seconds <n>`: probe streaming duration.
     pub seconds: Option<u64>,
     /// `--trainer <name>`: override the trainer name match.
@@ -69,6 +71,16 @@ impl Args {
                         value
                             .parse()
                             .map_err(|_| anyhow!("--grade expects a number, got {value:?}"))?,
+                    );
+                }
+                "--gear" => {
+                    let value = it
+                        .next()
+                        .ok_or_else(|| anyhow!("{arg} needs a gear number"))?;
+                    out.gear = Some(
+                        value
+                            .parse()
+                            .map_err(|_| anyhow!("--gear expects a number, got {value:?}"))?,
                     );
                 }
                 "--seconds" => {
@@ -166,6 +178,7 @@ pub fn help() -> String {
          \x20   --check              load the route and print a headless summary\n\
          \x20   --probe              scan and connect the trainer, send a slope, print telemetry\n\
          \x20   --grade <PCT>        slope the probe sends in percent (default 0)\n\
+        \x20   --gear <N>           start gear for virtual shifting (1..24, default 12)\n\
          \x20   --seconds <N>        how long the probe streams after the slope (default 20)\n\
          \x20   --trainer <NAME>     override the trainer name match\n\
          \x20   --hr <NAME>          override the heart-rate name match\n\
