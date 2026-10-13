@@ -41,7 +41,14 @@ cargo run -- /path/to/route.gpx          # the ride view (map, profile, telemetr
 cargo run -- --probe --grade 3 --gear 8  # headless: connect the trainer, ride, shift
 cargo run -- --simulate route.gpx        # headless: write a TCX without hardware
 cargo run -- --check route.gpx           # headless: route summary only
+cargo run -- --no-ble --speed 60 route.gpx   # the ride view, no Bluetooth, driving itself
 ```
+
+`--no-ble` never touches the radio and drives the ride synthetically at `--speed`
+km/h (default 25), so the window can be exercised without a trainer and without
+getting on the bike: the marker walks the route, the profile playhead follows,
+and the shifting hint runs through the whole profile. Handy for checking the
+layout — or for watching the whole route at 60 km/h in a few minutes.
 
 In the window: `space` pause/resume, `f` fit the route, `n` toggle the
 navigation view (course up, tilted), `r` retry failed tiles, `s` rescan for the

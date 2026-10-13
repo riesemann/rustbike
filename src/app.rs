@@ -94,6 +94,11 @@ impl ShiftHint {
     }
 }
 
+/// Speed of the fallback drive: whatever `--no-ble` asked for, else the default.
+fn fallback_speed(sim_speed_kmh: Option<f64>) -> f64 {
+    sim_speed_kmh.unwrap_or(SYNTHETIC_SPEED_KMH)
+}
+
 /// How many log lines the status area keeps.
 const LOG_LINES: usize = 6;
 
@@ -126,6 +131,9 @@ pub struct RustbikeApp {
     /// The live trainer session; `None` when BLE could not be started at all.
     session: Option<Session>,
     log: VecDeque<String>,
+    /// `Some(speed)` when `--no-ble` asked for a synthetic drive, so the window
+    /// can be tested without hardware.
+    sim_speed_kmh: Option<f64>,
     /// The last failure, kept visible in red — the informational log is hidden
     /// once the ride is running, but a fault must never be.
     last_error: Option<String>,
@@ -150,6 +158,7 @@ impl RustbikeApp {
         profile: ElevationProfile,
         climbs: ClimbList,
         difficulty: f64,
+        sim_speed_kmh: Option<f64>,
     ) -> Self {
         let min_zoom = config.tiles.min_zoom;
         let max_zoom = config.tiles.max_zoom;
@@ -176,21 +185,28 @@ impl RustbikeApp {
         let nav_enabled = config.nav.enabled;
 
         let mut log = VecDeque::new();
-        let session = match Session::start(&config) {
-            Ok(session) => {
-                log.push_back(format!(
-                    "scanning for \"{}\" ({} s) ...",
-                    config.trainer.name_match, config.ble.scan_timeout_secs
-                ));
-                Some(session)
-            }
-            Err(err) => {
-                log.push_back(format!("Bluetooth unavailable: {err:#}"));
-                None
-            }
+        // `--no-ble`: leave the radio alone and drive the ride ourselves. The
+        // window can then be exercised end to end — map, profile, the shifting
+        // hint walking through the route — without a trainer and without getting
+        // on the bike.
+        let session = match sim_speed_kmh {
+            Some(_) => None,
+            None => match Session::start(&config) {
+                Ok(session) => {
+                    log.push_back(format!(
+                        "scanning for \"{}\" ({} s) ...",
+                        config.trainer.name_match, config.ble.scan_timeout_secs
+                    ));
+                    Some(session)
+                }
+                Err(err) => {
+                    log.push_back(format!("Bluetooth unavailable: {err:#}"));
+                    None
+                }
+            },
         };
 
-        Self {
+        let mut app = Self {
             config,
             route,
             profile,
@@ -224,12 +240,27 @@ impl RustbikeApp {
             nav_zoom,
             fit_pending: true,
             last_frame: None,
+            sim_speed_kmh,
+        };
+        if let Some(speed) = sim_speed_kmh {
+            // Through `note`, so it also reaches the terminal: "is it really not
+            // touching the radio?" should be answerable from the log.
+            app.note(format!(
+                "simulation: no Bluetooth, driving the route at {speed:.0} km/h"
+            ));
         }
+        app
     }
 
     /// Whether the ride is driven by the trainer rather than the fallback.
     fn live(&self) -> bool {
         self.session.is_some()
+    }
+
+    /// Speed of the fallback drive: whatever `--no-ble` asked for, else the
+    /// default.
+    fn fallback_speed_kmh(&self) -> f64 {
+        fallback_speed(self.sim_speed_kmh)
     }
 
     fn reading_at_position(&self) -> Option<ProfileReading> {
@@ -368,7 +399,7 @@ impl RustbikeApp {
             let inputs = match self.session.as_ref() {
                 Some(session) => session.inputs(),
                 None => Inputs {
-                    speed_kmh: SYNTHETIC_SPEED_KMH,
+                    speed_kmh: self.fallback_speed_kmh(),
                     power_w: Some(180),
                     cadence_rpm: Some(85.0),
                     heart_rate_bpm: None,
@@ -411,7 +442,7 @@ impl RustbikeApp {
             .as_ref()
             .map(|session| session.inputs())
             .unwrap_or(Inputs {
-                speed_kmh: SYNTHETIC_SPEED_KMH,
+                speed_kmh: self.fallback_speed_kmh(),
                 power_w: Some(180),
                 cadence_rpm: Some(85.0),
                 heart_rate_bpm: None,
@@ -484,7 +515,10 @@ impl RustbikeApp {
             self.tiles.loaded()
         );
         if !self.live() {
-            status.push_str(" · no Bluetooth: simulated drive");
+            status.push_str(&format!(
+                " · no Bluetooth: simulated drive at {:.0} km/h",
+                self.fallback_speed_kmh()
+            ));
         } else if self
             .session
             .as_ref()
@@ -666,6 +700,18 @@ impl RustbikeApp {
     /// The markers are **painted**, not typed: egui's default font set has no
     /// `✓` (U+2713), so a glyph would come out as a box.
     fn checklist_ui(&self, ui: &mut egui::Ui, scale: f32) {
+        // In a simulated run there is no trainer to wait for, so the start-up
+        // checklist would sit there forever un-ticked and look broken.
+        if let Some(speed) = self.sim_speed_kmh {
+            ui.label(
+                egui::RichText::new(format!(
+                    "SIMULATION - no Bluetooth, driving the route at {speed:.0} km/h"
+                ))
+                .size(17.0 * scale)
+                .color(egui::Color32::from_rgb(240, 205, 70)),
+            );
+            return;
+        }
         let now = Instant::now();
         for step in &self.checklist {
             let marker = 17.0 * scale;
@@ -1058,6 +1104,15 @@ mod tests {
 
     fn hint(now_pct: f64, ahead_pct: f64) -> ShiftHint {
         ShiftHint { now_pct, ahead_pct }
+    }
+
+    #[test]
+    fn the_fallback_drive_runs_at_the_requested_simulation_speed() {
+        // `--no-ble --speed 60` has to actually drive at 60; without the flag the
+        // default stands. (That a constant speed moves the ride is pinned in
+        // `ride`; this is the wiring the window does on top of it.)
+        assert_eq!(fallback_speed(Some(60.0)), 60.0);
+        assert_eq!(fallback_speed(None), SYNTHETIC_SPEED_KMH);
     }
 
     #[test]

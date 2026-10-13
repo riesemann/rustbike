@@ -27,6 +27,10 @@ pub struct Args {
     pub hr: Option<String>,
     /// `--no-hr`: do not connect a strap.
     pub no_hr: bool,
+    /// Leave Bluetooth alone entirely and drive the ride synthetically, so the
+    /// window can be exercised (map, profile, shifting hint) without a trainer
+    /// and without getting on the bike.
+    pub no_ble: bool,
     /// `--raw`: print every raw notification.
     pub raw: bool,
     /// `--replay <FILE>`: replay a JSONL of input frames on the route.
@@ -59,6 +63,7 @@ impl Args {
                 "--check" => out.check = true,
                 "--probe" => out.probe = true,
                 "--no-hr" => out.no_hr = true,
+                "--no-ble" => out.no_ble = true,
                 "--raw" => out.raw = true,
                 "--simulate" => out.simulate = true,
                 "-h" | "--help" => out.help = true,
@@ -183,11 +188,12 @@ pub fn help() -> String {
          \x20   --trainer <NAME>     override the trainer name match\n\
          \x20   --hr <NAME>          override the heart-rate name match\n\
          \x20   --no-hr              do not connect a heart-rate strap\n\
+         \x20   --no-ble             skip Bluetooth and drive the window synthetically\n\
          \x20   --raw                print every raw notification as hex\n\
          \x20   --record <FILE>      write the probe's input frames as JSONL\n\
          \x20   --replay <FILE>      replay a JSONL of input frames on FILE (the route)\n\
          \x20   --simulate           synthesise a ride on FILE (no hardware)\n\
-         \x20   --speed <KMH>        speed for --simulate (default 25)\n\
+         \x20   --speed <KMH>        speed for --simulate, and for --no-ble in the window\n\
          \x20   --difficulty <F>     override the difficulty scale (1.0 = original)\n\
          \x20   --out <DIR>          output directory for a recorded ride\n\
          \x20   -c, --config <PATH>  configuration file (default: ~/.config/rustbike/config.toml)\n\
