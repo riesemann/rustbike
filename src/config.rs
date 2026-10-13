@@ -128,6 +128,7 @@ impl Config {
              [map]\n\
              attribution_text = \"{}\"\n\
              zoom_scroll_notches = {}\n\
+             scale = {}              # magnification of the whole map (1.0 = 1:1)\n\
              \n\
              [tiles]\n\
              url_template = \"{}\"\n\
@@ -191,6 +192,7 @@ impl Config {
             d.ride.autopause_watts,
             d.map.attribution_text,
             d.map.zoom_scroll_notches,
+            d.map.scale,
             d.tiles.url_template,
             d.tiles.user_agent,
             d.tiles.timeout_secs,
@@ -504,6 +506,11 @@ pub struct Map {
     pub zoom_scroll_notches: f32,
     /// Height of the elevation-profile panel in points.
     pub panel_height: f32,
+    /// Magnification of the whole map view (tiles, overlay, marker) around the
+    /// centre. Unlike a zoom it does not change which tiles are loaded, so it
+    /// makes the view readable from further away without changing what is shown.
+    /// `1.0` = 1:1; adjust at runtime with `[` and `]`.
+    pub scale: f32,
 }
 
 impl Default for Map {
@@ -518,6 +525,7 @@ impl Default for Map {
             fit_route_on_start: true,
             zoom_scroll_notches: 1.0,
             panel_height: 220.0,
+            scale: 1.0,
         }
     }
 }

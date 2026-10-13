@@ -31,6 +31,9 @@ const FALLBACK_ZOOM: u8 = 12;
 /// Speed of the fallback drive when no trainer is connected.
 const SYNTHETIC_SPEED_KMH: f64 = 25.0;
 
+/// How much one keypress changes the map magnification.
+const MAP_SCALE_STEP: f32 = 1.15;
+
 /// How many log lines the status area keeps.
 const LOG_LINES: usize = 6;
 
@@ -97,7 +100,10 @@ impl RustbikeApp {
             .unwrap_or_else(default_tile_cache);
         let tiles = TileStore::new(config.tiles.clone(), cache_dir);
         let nav_zoom = config.nav.zoom.clamp(min_zoom, max_zoom);
-        let map = MapState::new(FALLBACK_CENTER, FALLBACK_ZOOM, min_zoom, max_zoom);
+        let map = MapState {
+            scale: config.map.scale.clamp(map::MIN_SCALE, map::MAX_SCALE),
+            ..MapState::new(FALLBACK_CENTER, FALLBACK_ZOOM, min_zoom, max_zoom)
+        };
         let mut engine = RideEngine::new(
             profile.clone(),
             &config.ride,
@@ -560,6 +566,7 @@ impl RustbikeApp {
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let mut shift: Option<i32> = None;
         let mut rescan = false;
+        let mut scale_by: Option<f32> = None;
         ctx.input(|input| {
             if input.key_pressed(egui::Key::Space) {
                 match self.engine.state() {
@@ -581,6 +588,14 @@ impl RustbikeApp {
             if input.key_pressed(egui::Key::S) {
                 rescan = true;
             }
+            // Magnify the whole map, so it stays readable from the saddle — no
+            // zoom, so the tiles (and what the map shows) stay the same.
+            if input.key_pressed(egui::Key::OpenBracket) {
+                scale_by = Some(1.0 / MAP_SCALE_STEP);
+            }
+            if input.key_pressed(egui::Key::CloseBracket) {
+                scale_by = Some(MAP_SCALE_STEP);
+            }
             if input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals) {
                 shift = Some(1);
             }
@@ -588,6 +603,11 @@ impl RustbikeApp {
                 shift = Some(-1);
             }
         });
+        if let Some(factor) = scale_by {
+            let scale = (self.map.scale * factor).clamp(map::MIN_SCALE, map::MAX_SCALE);
+            self.map.scale = scale;
+            self.note(format!("map scale {scale:.2}x (press f to fit)"));
+        }
         if rescan {
             // The pucks only advertise once they are tapped, so a rescan is the
             // way to pick them up without restarting the app.

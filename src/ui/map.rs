@@ -34,6 +34,11 @@ pub struct MapState {
     pub anchor_from_top: f32,
     /// Left-over wheel scroll (in notches) that has not yet become a zoom step.
     pub wheel_accum: f32,
+    /// Magnification of the **whole** map — tiles, overlay, marker and scale bar
+    /// together, around the anchor. Unlike the zoom it does not change which
+    /// tiles are loaded, so it makes the view readable from further away without
+    /// changing what the map shows. `1.0` = 1:1.
+    pub scale: f32,
 }
 
 /// Screen points that a point-based wheel delta is divided by to get "notches".
@@ -56,6 +61,7 @@ impl MapState {
             tilt: 0.0,
             anchor_from_top: 0.5,
             wheel_accum: 0.0,
+            scale: 1.0,
         }
     }
 
@@ -71,8 +77,10 @@ impl MapState {
     /// `viewport` points (keeping `padding` points of margin), then centre on
     /// the bounds. This is the standard "zoom to fit" of a slippy map.
     pub fn fit_bounds(&mut self, bounds: Bounds, viewport: Vec2, padding: f32) {
-        let avail_w = (viewport.x - 2.0 * padding).max(1.0) as f64;
-        let avail_h = (viewport.y - 2.0 * padding).max(1.0) as f64;
+        let avail_w =
+            ((viewport.x - 2.0 * padding).max(1.0) / self.scale.clamp(MIN_SCALE, MAX_SCALE)) as f64;
+        let avail_h =
+            ((viewport.y - 2.0 * padding).max(1.0) / self.scale.clamp(MIN_SCALE, MAX_SCALE)) as f64;
 
         let mut zoom = self.max_zoom;
         while zoom > self.min_zoom {
@@ -196,6 +204,11 @@ pub struct View {
     pub anchor: Pos2,
     /// Distance in points from the anchor to the horizon. `0` = flat.
     pub tilt_px: f32,
+    /// Magnification of the whole view around the anchor (see
+    /// [`MapState::scale`]). The one place it is applied: here, on the way from
+    /// geography to pixels — which is why the tiles, the route, the marker and
+    /// the scale bar all stay lined up when it changes.
+    pub scale: f32,
 }
 
 /// Largest compression factor the perspective may use near the horizon.
@@ -213,6 +226,10 @@ const FAR_CLIP_COMPRESSION: f32 = 4.0;
 /// while the visible world depth — and with it the number of tiles to draw —
 /// would keep growing without bound.
 const MIN_TILT: f32 = 0.15;
+
+/// Limits of the display magnification (`MapState::scale`).
+pub const MIN_SCALE: f32 = 0.5;
+pub const MAX_SCALE: f32 = 4.0;
 
 impl View {
     pub fn new(state: &MapState, rect: Rect) -> Self {
@@ -249,6 +266,7 @@ impl View {
             rotation_rad: state.rotation_rad(),
             anchor,
             tilt_px,
+            scale: state.scale.clamp(MIN_SCALE, MAX_SCALE),
         }
     }
 
@@ -302,7 +320,7 @@ impl View {
     /// world is under this screen distance" once the view is tilted — a screen
     /// delta is *not* a constant world delta on a tilted ground.
     pub fn offset_to_world(&self, screen_offset: Vec2) -> Vec2 {
-        rotate_vec(self.unproject_tilt(screen_offset), -self.rotation_rad)
+        rotate_vec(self.unproject_tilt(screen_offset), -self.rotation_rad) / self.scale
     }
 
     /// Screen position of a world-pixel coordinate, including rotation and tilt.
@@ -311,7 +329,7 @@ impl View {
             self.rect.min.x + (wx - self.top_left[0]) as f32,
             self.rect.min.y + (wy - self.top_left[1]) as f32,
         );
-        let offset = rotate_vec(flat - self.anchor, self.rotation_rad);
+        let offset = rotate_vec((flat - self.anchor) * self.scale, self.rotation_rad);
         self.anchor + self.project_tilt(offset)
     }
 
@@ -1326,5 +1344,62 @@ mod tests {
             (size_turned.0 - expected).abs() < 0.5 && (size_turned.1 - expected).abs() < 0.5,
             "45° bounds should be {expected:.0} px, got {size_turned:?}"
         );
+    }
+
+    #[test]
+    fn magnification_scales_the_whole_view_around_the_anchor() {
+        // What `scale` is for: everything gets bigger together, reading better
+        // from further away, while the zoom — and with it which tiles are drawn
+        // and what the map shows — stays exactly as it was.
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+        let centre = LatLon::new(48.0, 11.0);
+        let plain = MapState::new(centre, 13, 2, 19);
+        let magnified = MapState {
+            scale: 2.0,
+            ..plain
+        };
+
+        let plain_view = View::new(&plain, rect);
+        let magnified_view = View::new(&magnified, rect);
+
+        // The centre does not move: the magnification happens about the anchor.
+        assert!((plain_view.to_screen(centre) - magnified_view.to_screen(centre)).length() < 0.01);
+        assert_eq!(magnified_view.zoom, plain_view.zoom);
+
+        // A point 100 world pixels out is twice as far from the anchor.
+        let (cx, cy) = latlon_to_world(centre, 13);
+        let near = (plain_view.world_to_screen(cx + 100.0, cy) - plain_view.anchor).length();
+        let far = (magnified_view.world_to_screen(cx + 100.0, cy) - magnified_view.anchor).length();
+        assert!((near - 100.0).abs() < 0.01, "1:1 gave {near}");
+        assert!((far - 200.0).abs() < 0.01, "2x gave {far}");
+
+        // Screen back to world must stay the exact inverse, or panning drifts.
+        let screen = magnified_view.world_to_screen(cx + 100.0, cy + 60.0);
+        let (wx, wy) = magnified_view.screen_to_world(screen);
+        assert!(
+            (wx - (cx + 100.0)).abs() < 0.01 && (wy - (cy + 60.0)).abs() < 0.01,
+            "round trip landed on ({wx}, {wy})"
+        );
+    }
+
+    #[test]
+    fn fit_bounds_leaves_room_for_the_magnification() {
+        // Zoom-to-fit has to pick a level whose *scaled* route still fits, or it
+        // would run off the edge of the panel.
+        let bounds = Bounds {
+            min_lat: 48.10,
+            max_lat: 48.20,
+            min_lon: 11.50,
+            max_lon: 11.70,
+        };
+        let mut state = MapState::new(LatLon::new(0.0, 0.0), 12, 2, 19);
+        state.fit_bounds(bounds, vec2(900.0, 700.0), 40.0);
+        assert_eq!(state.zoom, 12, "unscaled fit");
+
+        let mut state = MapState::new(LatLon::new(0.0, 0.0), 12, 2, 19);
+        state.scale = 2.0;
+        state.fit_bounds(bounds, vec2(900.0, 700.0), 40.0);
+        // The 583x437 box would fill 1166x874 once magnified, so the level drops.
+        assert_eq!(state.zoom, 11, "scaled fit");
     }
 }
