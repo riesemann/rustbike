@@ -57,10 +57,13 @@ magnify/shrink the whole map (no zoom, so the tiles stay as they are). A drag
 pans and leaves the navigation view; the wheel zooms.
 
 The right-hand column carries the shifting hint: an arrow and a green-to-red
-colour for what the next 150 m do to the gradient, the gradient under the wheels
-and the one coming up marked on the scale. Riding outdoors the rider sees this
-for free — on the trainer the hint puts it back, so the small waves are shifted
-for before they arrive rather than ground out a gear too hard.
+colour for what the next 150 m do to the gradient, how many gears that is worth,
+and underneath it a magnified window on the real elevation profile — the stretch
+behind and ahead of the wheels, coloured by gradient. Riding outdoors the rider
+sees all of this for free; on the trainer the hint puts it back, so the small
+waves are shifted for before they arrive rather than ground out a gear too hard.
+The profile window is vertically exaggerated to make the waves readable, and says
+by how much.
 
 ## Headless check (no hardware, no window)
 

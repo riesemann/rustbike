@@ -49,6 +49,15 @@ const SHIFT_PCT_PER_GEAR: f64 = 1.5;
 const SHIFT_BAR_MIN_PCT: f64 = -8.0;
 const SHIFT_BAR_MAX_PCT: f64 = 16.0;
 
+/// How much route the shifting hint's excerpt of the profile shows: a little
+/// behind the wheels for context, a good stretch ahead.
+const SHIFT_WINDOW_BEHIND_M: f64 = 150.0;
+const SHIFT_WINDOW_AHEAD_M: f64 = 850.0;
+
+/// The smallest elevation span the excerpt draws. Without it the auto-fit would
+/// blow a nearly flat stretch up into a mountain range.
+const SHIFT_EXCERPT_MIN_SPAN_M: f64 = 10.0;
+
 /// The hint's colour scale.
 const HINT_GOOD: egui::Color32 = egui::Color32::from_rgb(80, 205, 100);
 const HINT_AMBER: egui::Color32 = egui::Color32::from_rgb(240, 205, 70);
@@ -691,7 +700,128 @@ impl RustbikeApp {
             .size(13.0 * scale),
         );
         ui.add_space(8.0);
-        shift_scale_bar(ui, scale, &hint);
+        self.profile_excerpt_ui(ui, scale);
+    }
+
+    /// A magnified window on the real elevation profile, ahead of the wheels.
+    ///
+    /// The steepness bar said how hard the next stretch is; this says what it
+    /// *does* — the rider can watch the route develop, waves and all, which is
+    /// the thing they would simply see outdoors. It is vertically exaggerated
+    /// (the auto-fit sees to that) and the factor is printed, because a profile
+    /// that is stretched without saying so is a lie.
+    fn profile_excerpt_ui(&self, ui: &mut egui::Ui, scale: f32) {
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width().max(60.0), 110.0 * scale),
+            egui::Sense::hover(),
+        );
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 4.0, egui::Color32::from_gray(22));
+
+        let position = self.engine.position_m();
+        let from = (position - SHIFT_WINDOW_BEHIND_M).max(0.0);
+        let to = (position + SHIFT_WINDOW_AHEAD_M).min(self.profile.total_distance_m);
+        let span = to - from;
+        if span <= 0.0 || self.profile.samples.len() < 2 {
+            return;
+        }
+
+        // The real samples in the window, plus the bracketing one at each end so
+        // the curve reaches both edges instead of stopping short.
+        let first = self
+            .profile
+            .samples
+            .partition_point(|sample| sample.distance_m < from)
+            .saturating_sub(1);
+        let last = self
+            .profile
+            .samples
+            .partition_point(|sample| sample.distance_m <= to)
+            .min(self.profile.samples.len());
+        if last.saturating_sub(first) < 2 {
+            return;
+        }
+        let slice = &self.profile.samples[first..last];
+
+        let mut min_elevation = f64::INFINITY;
+        let mut max_elevation = f64::NEG_INFINITY;
+        for sample in slice {
+            min_elevation = min_elevation.min(sample.elevation_m);
+            max_elevation = max_elevation.max(sample.elevation_m);
+        }
+        let centre = (min_elevation + max_elevation) / 2.0;
+        let elevation_span = (max_elevation - min_elevation).max(SHIFT_EXCERPT_MIN_SPAN_M);
+
+        let x_of = |distance_m: f64| {
+            rect.min.x + (((distance_m - from) / span) as f32).clamp(0.0, 1.0) * rect.width()
+        };
+        let y_of = |elevation_m: f64| {
+            rect.center().y
+                - ((elevation_m - centre) / elevation_span) as f32 * rect.height() * 0.80
+        };
+
+        // Drawn pair by pair: a profile is not convex, so a single filled polygon
+        // would triangulate wrongly — but every pair is a trapezoid, and a
+        // trapezoid is.
+        for pair in slice.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let (x0, x1) = (x_of(a.distance_m), x_of(b.distance_m));
+            let (y0, y1) = (y_of(a.elevation_m), y_of(b.elevation_m));
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(x0, rect.max.y - 1.0),
+                    egui::pos2(x1, rect.max.y - 1.0),
+                    egui::pos2(x1, y1),
+                    egui::pos2(x0, y0),
+                ],
+                egui::Color32::from_gray(48),
+                egui::Stroke::NONE,
+            ));
+            // Never draw across a segment break: the two ends are not adjacent.
+            if a.segment != b.segment {
+                continue;
+            }
+            let colour = grade_colour((a.gradient_pct + b.gradient_pct) / 2.0);
+            painter.line_segment(
+                [egui::pos2(x0, y0), egui::pos2(x1, y1)],
+                egui::Stroke::new((2.2 * scale).max(1.5), colour),
+            );
+        }
+
+        // Where the wheels are now, and where the hint's look-ahead ends.
+        let now_x = x_of(position);
+        painter.line_segment(
+            [
+                egui::pos2(now_x, rect.min.y + 2.0),
+                egui::pos2(now_x, rect.max.y - 2.0),
+            ],
+            egui::Stroke::new(2.0, egui::Color32::WHITE),
+        );
+        let look_x = x_of(position + SHIFT_LOOKAHEAD_M);
+        painter.line_segment(
+            [
+                egui::pos2(look_x, rect.min.y + 2.0),
+                egui::pos2(look_x, rect.max.y - 2.0),
+            ],
+            egui::Stroke::new(1.5, egui::Color32::from_gray(150)),
+        );
+
+        // Say how much it is stretched: an exaggeration nobody mentions is a
+        // misreading waiting to happen.
+        let exaggeration = ((rect.height() * 0.80 / elevation_span as f32)
+            / (rect.width() / span as f32))
+            .max(0.1);
+        ui.label(
+            egui::RichText::new(format!(
+                "{:.0} m behind, {:.0} m ahead - {:.0}-{:.0} m - vertical x{exaggeration:.0}",
+                position - from,
+                to - position,
+                min_elevation,
+                max_elevation
+            ))
+            .weak()
+            .size(11.0 * scale),
+        );
     }
 
     /// The start-up steps: pending ones listed, finished ones ticked and faded
@@ -1006,63 +1136,6 @@ fn lerp_colour(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 
         mix(from.g(), to.g()),
         mix(from.b(), to.b()),
     )
-}
-
-/// The steepness bar: the scale with the gradient under the wheels and the one
-/// coming up marked on it, so the numbers have somewhere to sit.
-fn shift_scale_bar(ui: &mut egui::Ui, scale: f32, hint: &ShiftHint) {
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width().max(40.0), 13.0 * scale),
-        egui::Sense::hover(),
-    );
-    let painter = ui.painter_at(rect);
-    const SEGMENTS: usize = 48;
-    for segment in 0..SEGMENTS {
-        let t0 = segment as f32 / SEGMENTS as f32;
-        let t1 = (segment + 1) as f32 / SEGMENTS as f32;
-        let gradient = SHIFT_BAR_MIN_PCT + (SHIFT_BAR_MAX_PCT - SHIFT_BAR_MIN_PCT) * t0 as f64;
-        painter.rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(rect.min.x + t0 * rect.width(), rect.min.y),
-                egui::pos2(rect.min.x + t1 * rect.width(), rect.max.y),
-            ),
-            0.0,
-            grade_colour(gradient),
-        );
-    }
-    let x_of = |gradient_pct: f64| {
-        let t = ((gradient_pct - SHIFT_BAR_MIN_PCT) / (SHIFT_BAR_MAX_PCT - SHIFT_BAR_MIN_PCT))
-            .clamp(0.0, 1.0) as f32;
-        rect.min.x + t * rect.width()
-    };
-    // Where the wheels are now: a white line.
-    let now_x = x_of(hint.now_pct);
-    painter.line_segment(
-        [
-            egui::pos2(now_x, rect.min.y - 3.0),
-            egui::pos2(now_x, rect.max.y + 3.0),
-        ],
-        egui::Stroke::new(2.0, egui::Color32::WHITE),
-    );
-    // What is coming: an outlined band.
-    let ahead_x = x_of(hint.ahead_pct);
-    painter.rect_stroke(
-        egui::Rect::from_min_max(
-            egui::pos2(ahead_x - 3.5, rect.min.y - 3.5),
-            egui::pos2(ahead_x + 3.5, rect.max.y + 3.5),
-        ),
-        0.0,
-        egui::Stroke::new(2.0, egui::Color32::from_gray(20)),
-        egui::StrokeKind::Outside,
-    );
-    ui.label(
-        egui::RichText::new(format!(
-            "{:.0} % down ... {:.0} % up",
-            SHIFT_BAR_MIN_PCT, SHIFT_BAR_MAX_PCT
-        ))
-        .weak()
-        .size(11.0 * scale),
-    );
 }
 
 /// A tick drawn with two strokes — see [`RustbikeApp::checklist_ui`] for why it
