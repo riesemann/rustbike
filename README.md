@@ -1,0 +1,54 @@
+# rustbike
+
+Indoor cycling application: import a GPX route, ride it virtually on a smart
+trainer (the slope is sent to the trainer in real time), record heart rate from
+a Bluetooth chest strap, save the ride and — only after confirmation — upload it
+to Strava.
+
+Target platform for v1 is Linux (Wayland/KDE); Windows and macOS share the same
+code and only need a build/test pass.
+
+## Status
+
+Early development. The project is assembled from three proven prototypes:
+
+* `rustbike_kickr` — BLE worker, FTMS telemetry, Zwift virtual shifting.
+* `rustbike_egui_map` — map projection/tiles, elevation profile, GPX/TCX parsing.
+* `hr-ble-connect` — heart-rate decoding, HRV, reconnect handling.
+
+Milestones (see the project notes in the Obsidian wiki):
+
+* **M0** BLE probe (done in the prototypes)
+* **M1** route profile (GPX → smoothed profile, distance bins, climb list)
+* **M2** ride engine + recorder (headless, TCX output)
+* **M3** GUI ride view (map, profile, telemetry)
+* **M4** start/detail/end screens, history, config
+* **M5** Strava upload
+* **M6** Windows/macOS builds
+
+## Building
+
+```sh
+cargo build
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+## Headless check (no hardware, no window)
+
+```sh
+cargo run -- --check /path/to/route.gpx
+```
+
+Prints the route summary, the smoothed elevation profile, the detected climbs
+and the distance-bin raster.
+
+## AI disclosure
+
+This software is being developed with the help of AI (Hermes Agent). Code,
+review and documentation are produced in an AI-assisted workflow; the design
+decisions and the on-hardware verification are the author's.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

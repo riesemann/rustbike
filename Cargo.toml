@@ -1,0 +1,25 @@
+[package]
+name = "rustbike"
+version = "0.1.0"
+edition = "2024"
+description = "Indoor cycling app: ride a GPX route on a smart trainer, record the ride, upload to Strava."
+license = "MIT"
+readme = "README.md"
+keywords = ["cycling", "indoor", "trainer", "ftms", "ble", "gpx"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+anyhow = "1.0.104"
+directories = "6.0.0"
+gpx = "0.10.0"
+roxmltree = "0.21.1"
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+time = { version = "0.3", features = ["parsing"] }
+toml = "0.9"
+
+[profile.release]
+# The binary that goes on the bike: thin LTO and stripped symbols keep it small
+# without an LTO-heavy build, and the debug one stays available for tests.
+lto = "thin"
+strip = true

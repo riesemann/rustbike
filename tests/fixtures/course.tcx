@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic fixture: invented coordinates and elevations, no real ride. -->
+<TrainingCenterDatabase
+    xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Courses>
+    <Course>
+      <Name>Fixture Course</Name>
+      <Lap>
+        <TotalTimeSeconds>600</TotalTimeSeconds>
+        <DistanceMeters>2100</DistanceMeters>
+        <Intensity>Active</Intensity>
+      </Lap>
+      <Track>
+        <Trackpoint>
+          <Time>2021-06-20T11:57:25Z</Time>
+          <Position>
+            <LatitudeDegrees>48.1370000</LatitudeDegrees>
+            <LongitudeDegrees>11.5750000</LongitudeDegrees>
+          </Position>
+          <AltitudeMeters>850.77</AltitudeMeters>
+          <DistanceMeters>0.0</DistanceMeters>
+        </Trackpoint>
+        <Trackpoint>
+          <Time>2021-06-20T11:57:33Z</Time>
+          <Position>
+            <LatitudeDegrees>48.1368900</LatitudeDegrees>
+            <LongitudeDegrees>11.5747400</LongitudeDegrees>
+          </Position>
+          <AltitudeMeters>850.39</AltitudeMeters>
+          <DistanceMeters>23.04</DistanceMeters>
+        </Trackpoint>
+        <!-- Indoor sample without a <Position>: must be skipped. -->
+        <Trackpoint>
+          <Time>2021-06-20T11:57:41Z</Time>
+          <AltitudeMeters>851.00</AltitudeMeters>
+        </Trackpoint>
+        <Trackpoint>
+          <Time>2021-06-20T11:57:49Z</Time>
+          <Position>
+            <LatitudeDegrees>48.1377300</LatitudeDegrees>
+            <LongitudeDegrees>11.5787500</LongitudeDegrees>
+          </Position>
+          <AltitudeMeters>855.10</AltitudeMeters>
+          <DistanceMeters>320.5</DistanceMeters>
+        </Trackpoint>
+        <!-- ~9 km jump: a new segment has to start here. -->
+        <Trackpoint>
+          <Time>2021-06-20T12:20:00Z</Time>
+          <Position>
+            <LatitudeDegrees>48.2217300</LatitudeDegrees>
+            <LongitudeDegrees>11.7077500</LongitudeDegrees>
+          </Position>
+          <AltitudeMeters>900.00</AltitudeMeters>
+          <DistanceMeters>9400.0</DistanceMeters>
+        </Trackpoint>
+      </Track>
+    </Course>
+  </Courses>
+</TrainingCenterDatabase>

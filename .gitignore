@@ -1,0 +1,9 @@
+/target
+# Personal tracks never enter the repository (rule of the user).
+*.gpx
+*.tcx
+*.fit
+!tests/fixtures/*.gpx
+!tests/fixtures/*.tcx
+# Local config and data must never be committed.
+config.toml

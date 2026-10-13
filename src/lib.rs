@@ -1,0 +1,12 @@
+//! rustbike — indoor cycling app.
+//!
+//! The core lives in this library so the logic is testable without a window or
+//! a trainer; the binary in `main.rs` is a thin shell around it.
+
+pub mod cli;
+pub mod config;
+pub mod geo;
+pub mod route;
+pub mod units;
+
+pub use config::Config;

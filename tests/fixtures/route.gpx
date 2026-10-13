@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="rustbike_egui_map-fixture"
+     xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata>
+    <name>Fixture Route</name>
+  </metadata>
+  <trk>
+    <name>Fixture Route</name>
+    <trkseg>
+      <trkpt lat="48.1370" lon="11.5750"><ele>519.0</ele></trkpt>
+      <trkpt lat="48.1380" lon="11.5760"><ele>522.0</ele></trkpt>
+      <trkpt lat="48.1390" lon="11.5780"><ele>528.0</ele></trkpt>
+      <trkpt lat="48.1400" lon="11.5800"><ele>531.0</ele></trkpt>
+      <trkpt lat="48.1410" lon="11.5830"><ele>527.0</ele></trkpt>
+      <trkpt lat="48.1420" lon="11.5860"><ele>524.0</ele></trkpt>
+    </trkseg>
+    <trkseg>
+      <trkpt lat="48.1500" lon="11.6200"><ele>540.0</ele></trkpt>
+      <trkpt lat="48.1510" lon="11.6230"><ele>545.0</ele></trkpt>
+      <trkpt lat="48.1520" lon="11.6260"><ele>549.0</ele></trkpt>
+      <trkpt lat="48.1530" lon="11.6290"><ele>552.0</ele></trkpt>
+    </trkseg>
+  </trk>
+</gpx>

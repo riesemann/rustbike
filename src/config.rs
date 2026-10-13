@@ -1,0 +1,471 @@
+//! Configuration: `~/.config/rustbike/config.toml`.
+//!
+//! Every section has a default, so a missing file or a missing key is never
+//! fatal. The file is written as a commented template on first start. Domain
+//! values are always SI (W, m, kg, km/h) — the `[ui] units` setting only
+//! affects how they are *displayed* (see [`crate::units`]).
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+/// The whole configuration file.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub rider: Rider,
+    pub physics: Physics,
+    pub difficulty: Difficulty,
+    pub trainer: Trainer,
+    pub heartrate: HeartRate,
+    pub record: Record,
+    pub ui: Ui,
+    pub paths: Paths,
+    pub strava: Strava,
+    pub profile: Profile,
+    pub ride: Ride,
+    pub map: Map,
+    pub tiles: Tiles,
+}
+
+impl Config {
+    /// The default config path (`~/.config/rustbike/config.toml`).
+    pub fn default_path() -> PathBuf {
+        directories::ProjectDirs::from("", "", "rustbike")
+            .map(|d| d.config_dir().join("config.toml"))
+            .unwrap_or_else(|| PathBuf::from("config.toml"))
+    }
+
+    /// Read the config from disk, falling back to the defaults when the file
+    /// does not exist. A file that exists but does not parse *is* an error.
+    pub fn load(path: &Path) -> Result<Self> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text)
+                .with_context(|| format!("cannot parse config {}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e).with_context(|| format!("cannot read config {}", path.display())),
+        }
+    }
+
+    /// Resolved data directory (`~` expanded), the root of rides/routes/tiles/
+    /// exports.
+    pub fn data_dir(&self) -> PathBuf {
+        expand_tilde(&self.paths.data_dir)
+    }
+
+    /// A commented template of the defaults, for the first start.
+    pub fn template() -> String {
+        let d = Config::default();
+        format!(
+            "# rustbike configuration.\n\
+             # Written on first start; every key may be omitted (defaults apply).\n\
+             \n\
+             [rider]\n\
+             weight_kg = {}\n\
+             bike_weight_kg = {}\n\
+             height_cm = {}\n\
+             birth_date = \"{}\"\n\
+             sex = \"{}\"\n\
+             ftp_w = {}\n\
+             hr_max = {}   # 0 = estimate from age, later from the ride history\n\
+             \n\
+             [physics]   # display / fallback only\n\
+             cda = {}\n\
+             crr = {}\n\
+             \n\
+             [difficulty]\n\
+             scale = {}   # 1.0 = original route, 0.5 = half the gradient\n\
+             \n\
+             [trainer]\n\
+             name_match = \"{}\"\n\
+             \n\
+             [trainer.sim]   # Cw/Crr for FTMS opcode 0x11\n\
+             cf_wind = {}\n\
+             crr = {}\n\
+             \n\
+             [heartrate]\n\
+             name_match = \"{}\"   # empty = first device advertising the HR service\n\
+             \n\
+             [record]\n\
+             record_gps = {}   # write the route's real coordinates into the ride\n\
+             \n\
+             [ui]\n\
+             theme = \"{}\"\n\
+             color_scheme = \"{}\"\n\
+             units = \"{}\"   # metric | imperial (storage stays SI)\n\
+             follow_map = {}\n\
+             emojis = {}\n\
+             \n\
+             [paths]\n\
+             data_dir = \"{}\"\n\
+             \n\
+             [strava]\n\
+             client_id = \"{}\"\n\
+             client_secret = \"\"   # stored in a 0600 file next to the tokens\n\
+             \n\
+             [profile]\n\
+             smoothing_m = {}\n\
+             gradient_window_m = {}\n\
+             steep_max_pct = {}\n\
+             min_climb_m = {}\n\
+             bin_size_m = {}\n\
+             climb_threshold_pct = {}\n\
+             climb_min_gain_m = {}\n\
+             climb_end_gap_m = {}\n\
+             \n\
+             [ride]\n\
+             grade_send_hz = {}\n\
+             grade_ramp_pct_per_s = {}\n\
+             autopause_kmh = {}\n\
+             autopause_watts = {}\n\
+             \n\
+             [map]\n\
+             attribution_text = \"{}\"\n\
+             zoom_scroll_notches = {}\n\
+             \n\
+             [tiles]\n\
+             url_template = \"{}\"\n\
+             user_agent = \"{}\"\n\
+             timeout_secs = {}\n\
+             min_zoom = {}\n\
+             max_zoom = {}\n",
+            d.rider.weight_kg,
+            d.rider.bike_weight_kg,
+            d.rider.height_cm,
+            d.rider.birth_date,
+            d.rider.sex,
+            d.rider.ftp_w,
+            d.rider.hr_max,
+            d.physics.cda,
+            d.physics.crr,
+            d.difficulty.scale,
+            d.trainer.name_match,
+            d.trainer.sim.cf_wind,
+            d.trainer.sim.crr,
+            d.heartrate.name_match,
+            d.record.record_gps,
+            d.ui.theme,
+            d.ui.color_scheme,
+            d.ui.units,
+            d.ui.follow_map,
+            d.ui.emojis,
+            d.paths.data_dir,
+            d.strava.client_id,
+            d.profile.smoothing_m,
+            d.profile.gradient_window_m,
+            d.profile.steep_max_pct,
+            d.profile.min_climb_m,
+            d.profile.bin_size_m,
+            d.profile.climb_threshold_pct,
+            d.profile.climb_min_gain_m,
+            d.profile.climb_end_gap_m,
+            d.ride.grade_send_hz,
+            d.ride.grade_ramp_pct_per_s,
+            d.ride.autopause_kmh,
+            d.ride.autopause_watts,
+            d.map.attribution_text,
+            d.map.zoom_scroll_notches,
+            d.tiles.url_template,
+            d.tiles.user_agent,
+            d.tiles.timeout_secs,
+            d.tiles.min_zoom,
+            d.tiles.max_zoom,
+        )
+    }
+}
+
+/// Expand a leading `~` to the user's home directory.
+pub fn expand_tilde(path: &str) -> PathBuf {
+    if let Some(rest) = path.strip_prefix("~/")
+        && let Some(home) = directories::BaseDirs::new()
+    {
+        return home.home_dir().join(rest);
+    }
+    PathBuf::from(path)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rider {
+    pub weight_kg: f64,
+    pub bike_weight_kg: f64,
+    pub height_cm: f64,
+    pub birth_date: String,
+    pub sex: String,
+    pub ftp_w: u16,
+    pub hr_max: u16,
+}
+
+impl Default for Rider {
+    fn default() -> Self {
+        Self {
+            weight_kg: 78.0,
+            bike_weight_kg: 9.0,
+            height_cm: 180.0,
+            birth_date: "1985-01-01".into(),
+            sex: "m".into(),
+            ftp_w: 250,
+            hr_max: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Physics {
+    pub cda: f64,
+    pub crr: f64,
+}
+
+impl Default for Physics {
+    fn default() -> Self {
+        Self {
+            cda: 0.32,
+            crr: 0.004,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Difficulty {
+    pub scale: f64,
+}
+
+impl Default for Difficulty {
+    fn default() -> Self {
+        Self { scale: 1.0 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Trainer {
+    pub name_match: String,
+    pub sim: Sim,
+}
+
+impl Default for Trainer {
+    fn default() -> Self {
+        Self {
+            name_match: "KICKR CORE".into(),
+            sim: Sim::default(),
+        }
+    }
+}
+
+/// Parameters for FTMS `Set Indoor Bike Simulation Parameters` (opcode `0x11`):
+/// `cf_wind` is Cw (0.01 kg/m), `crr` is the rolling-resistance coefficient
+/// (0.0001).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sim {
+    pub cf_wind: u8,
+    pub crr: u8,
+}
+
+impl Default for Sim {
+    fn default() -> Self {
+        Self {
+            cf_wind: 51,
+            crr: 40,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeartRate {
+    pub name_match: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Record {
+    pub record_gps: bool,
+}
+
+impl Default for Record {
+    fn default() -> Self {
+        Self { record_gps: true }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ui {
+    pub theme: String,
+    pub color_scheme: String,
+    pub units: String,
+    pub follow_map: bool,
+    pub emojis: bool,
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Self {
+            theme: "gruvbox".into(),
+            color_scheme: "dark".into(),
+            units: "metric".into(),
+            follow_map: true,
+            emojis: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Paths {
+    pub data_dir: String,
+}
+
+impl Default for Paths {
+    fn default() -> Self {
+        Self {
+            data_dir: "~/.local/share/rustbike".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Strava {
+    pub client_id: String,
+    pub client_secret: String,
+}
+
+/// Route-profile parameters: how the raw GPX is turned into a usable profile.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    /// Elevation smoothing window in metres (moving average).
+    pub smoothing_m: f64,
+    /// Window over which the gradient is measured (not point-to-point).
+    pub gradient_window_m: f64,
+    /// Gradient that is drawn as fully "steep" (100 %).
+    pub steep_max_pct: f64,
+    /// Elevation delta that counts as a climb/descent (hysteresis).
+    pub min_climb_m: f64,
+    /// Distance raster for the best-time comparison.
+    pub bin_size_m: f64,
+    /// Gradient above which the track counts as climbing.
+    pub climb_threshold_pct: f64,
+    /// Minimum elevation gain for a detected climb to be kept.
+    pub climb_min_gain_m: f64,
+    /// A drop below the threshold longer than this ends a climb.
+    pub climb_end_gap_m: f64,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            smoothing_m: 50.0,
+            gradient_window_m: 100.0,
+            steep_max_pct: 12.0,
+            min_climb_m: 1.0,
+            bin_size_m: 100.0,
+            climb_threshold_pct: 3.0,
+            climb_min_gain_m: 10.0,
+            climb_end_gap_m: 150.0,
+        }
+    }
+}
+
+/// Ride-engine parameters (used from M2 on).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ride {
+    pub grade_send_hz: f64,
+    pub grade_ramp_pct_per_s: f64,
+    pub autopause_kmh: f64,
+    pub autopause_watts: f64,
+}
+
+impl Default for Ride {
+    fn default() -> Self {
+        Self {
+            grade_send_hz: 1.0,
+            grade_ramp_pct_per_s: 0.5,
+            autopause_kmh: 3.0,
+            autopause_watts: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Map {
+    pub attribution_text: String,
+    pub zoom_scroll_notches: f64,
+}
+
+impl Default for Map {
+    fn default() -> Self {
+        Self {
+            attribution_text: "© OpenStreetMap contributors".into(),
+            zoom_scroll_notches: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tiles {
+    pub url_template: String,
+    pub user_agent: String,
+    pub timeout_secs: u64,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+}
+
+impl Default for Tiles {
+    fn default() -> Self {
+        Self {
+            url_template: "https://a.tile.opentopomap.org/{z}/{x}/{y}.png".into(),
+            user_agent: "rustbike/0.1.0 (+https://github.com/riesemann)".into(),
+            timeout_secs: 15,
+            min_zoom: 2,
+            max_zoom: 17,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_round_trip_through_toml() {
+        let cfg = Config::default();
+        let text = toml::to_string(&cfg).expect("serialises");
+        let back: Config = toml::from_str(&text).expect("parses");
+        assert_eq!(cfg, back);
+    }
+
+    #[test]
+    fn a_partial_file_keeps_the_other_defaults() {
+        let cfg: Config = toml::from_str("[rider]\nweight_kg = 70.0\n").expect("parses");
+        assert_eq!(cfg.rider.weight_kg, 70.0);
+        // Untouched keys keep their defaults.
+        assert_eq!(cfg.rider.bike_weight_kg, 9.0);
+        assert_eq!(cfg.profile.bin_size_m, 100.0);
+    }
+
+    #[test]
+    fn the_template_parses_back_to_the_defaults() {
+        let text = Config::template();
+        let back: Config = toml::from_str(&text).expect("template must parse");
+        assert_eq!(back, Config::default());
+    }
+
+    #[test]
+    fn tilde_is_expanded() {
+        let home = directories::BaseDirs::new()
+            .unwrap()
+            .home_dir()
+            .to_path_buf();
+        assert_eq!(expand_tilde("~/x/y"), home.join("x/y"));
+        assert_eq!(expand_tilde("/abs/path"), PathBuf::from("/abs/path"));
+    }
+}

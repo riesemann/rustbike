@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="rustbike-fixture" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata><name>No Elevation</name></metadata>
+  <trk><name>No Elevation</name><trkseg>
+      <trkpt lat="48.000000" lon="11.000000"></trkpt>
+      <trkpt lat="48.000180" lon="11.000000"></trkpt>
+      <trkpt lat="48.000360" lon="11.000000"></trkpt>
+      <trkpt lat="48.000540" lon="11.000000"></trkpt>
+      <trkpt lat="48.000719" lon="11.000000"></trkpt>
+      <trkpt lat="48.000899" lon="11.000000"></trkpt>
+      <trkpt lat="48.001079" lon="11.000000"></trkpt>
+      <trkpt lat="48.001259" lon="11.000000"></trkpt>
+      <trkpt lat="48.001439" lon="11.000000"></trkpt>
+      <trkpt lat="48.001619" lon="11.000000"></trkpt>
+      <trkpt lat="48.001799" lon="11.000000"></trkpt>
+      <trkpt lat="48.001979" lon="11.000000"></trkpt>
+      <trkpt lat="48.002158" lon="11.000000"></trkpt>
+      <trkpt lat="48.002338" lon="11.000000"></trkpt>
+      <trkpt lat="48.002518" lon="11.000000"></trkpt>
+      <trkpt lat="48.002698" lon="11.000000"></trkpt>
+      <trkpt lat="48.002878" lon="11.000000"></trkpt>
+      <trkpt lat="48.003058" lon="11.000000"></trkpt>
+      <trkpt lat="48.003238" lon="11.000000"></trkpt>
+      <trkpt lat="48.003417" lon="11.000000"></trkpt>
+      <trkpt lat="48.003597" lon="11.000000"></trkpt>
+      <trkpt lat="48.003777" lon="11.000000"></trkpt>
+      <trkpt lat="48.003957" lon="11.000000"></trkpt>
+      <trkpt lat="48.004137" lon="11.000000"></trkpt>
+      <trkpt lat="48.004317" lon="11.000000"></trkpt>
+      <trkpt lat="48.004497" lon="11.000000"></trkpt>
+      <trkpt lat="48.004676" lon="11.000000"></trkpt>
+      <trkpt lat="48.004856" lon="11.000000"></trkpt>
+      <trkpt lat="48.005036" lon="11.000000"></trkpt>
+      <trkpt lat="48.005216" lon="11.000000"></trkpt>
+      <trkpt lat="48.005396" lon="11.000000"></trkpt>
+      <trkpt lat="48.005576" lon="11.000000"></trkpt>
+      <trkpt lat="48.005756" lon="11.000000"></trkpt>
+      <trkpt lat="48.005936" lon="11.000000"></trkpt>
+      <trkpt lat="48.006115" lon="11.000000"></trkpt>
+      <trkpt lat="48.006295" lon="11.000000"></trkpt>
+      <trkpt lat="48.006475" lon="11.000000"></trkpt>
+      <trkpt lat="48.006655" lon="11.000000"></trkpt>
+      <trkpt lat="48.006835" lon="11.000000"></trkpt>
+      <trkpt lat="48.007015" lon="11.000000"></trkpt>
+    </trkseg></trk>
+</gpx>
