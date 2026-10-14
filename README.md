@@ -42,7 +42,18 @@ cargo run -- --probe --grade 3 --gear 8  # headless: connect the trainer, ride, 
 cargo run -- --simulate route.gpx        # headless: write a TCX without hardware
 cargo run -- --check route.gpx           # headless: route summary only
 cargo run -- --no-ble --speed 60 route.gpx   # the ride view, no Bluetooth, driving itself
+cargo run -- --probe --raw --scan 25         # headless: dump every frame, take 25 s to scan
+cargo run -- --probe --pucks right           # headless: talk to the right Click shell only
 ```
+
+The Click v2 shells are chosen by `[shifting] pucks = "right" | "left" | "both"`
+in the config (`right` is the default and the reliable one, see below); the
+`--pucks` flag overrides it for the probe.
+
+The probe writes every notification it sees with the **device it came from** and
+a timestamp, greets each controller with the handshake its kind expects, and
+keeps the pucks awake (info request every 5 s). Without a puck it says so in red
+rather than letting a rider click into the void.
 
 `--no-ble` never touches the radio and drives the ride synthetically at `--speed`
 km/h (default 25), so the window can be exercised without a trainer and without
@@ -55,6 +66,18 @@ navigation view (course up, tilted), `r` retry failed tiles, `s` rescan for the
 shifter pucks (they only advertise once tapped), `+`/`-` shift a gear, `.`/`,`
 magnify/shrink the whole map (no zoom, so the tiles stay as they are). A drag
 pans and leaves the navigation view; the wheel zooms.
+
+### Shifting at the handlebar
+
+On a **Zwift Click v2 pair**, `+` on the right shell shifts up and **`B` on the
+same shell shifts down** — `B` is the one button that always works. The left
+puck's paddle shifts down as well, but Zwift only delivers its button events for
+about 24 hours after the puck has been "unlocked" by the Zwift app, so it is the
+bonus, not the plan. A single tap is one gear: a press is an edge (the release
+frame re-arms it), and the pair's relay of the same press is swallowed.
+
+A `Click` (v1), a `Zwift Play` or a `Ride` works as it always did — direction
+from the button bit, `+` up, `-` down.
 
 The right-hand column carries the shifting hint: an arrow and a green-to-red
 colour for what the next 150 m do to the gradient, how many gears that is worth,
