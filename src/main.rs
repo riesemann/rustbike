@@ -55,6 +55,8 @@ fn run() -> Result<()> {
                 difficulty: args.difficulty,
                 gear: args.gear,
                 seconds: args.seconds.unwrap_or(20),
+                scan_seconds: args.scan,
+                pucks: args.pucks,
                 connect_hr: !args.no_hr,
                 trainer_match: args.trainer.clone(),
                 hr_match: args.hr.clone(),

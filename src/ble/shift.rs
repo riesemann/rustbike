@@ -2,9 +2,16 @@
 //!
 //! The trainer **never reports a gear back** — not on any channel — so this is
 //! the only place the current gear exists. The direction of a press comes from
-//! the **button bit**, never from which shell sent the frame: a Click v2 pair
-//! reports both paddles, so one press arrives twice and has to be told apart
-//! from a repeat. That is the ownership rule below.
+//! the **button bit**, never from which shell sent the frame.
+//!
+//! A press is an **edge**, not a frame count. Measured at the handlebar, one tap
+//! of a paddle sends 3–4 identical frames ~100 ms apart and then idle frames,
+//! and with both shells up the pair's relay adds its own copy of the same press.
+//! Counting frames therefore turned one tap into four gears (measured 2026-10-14:
+//! gear 8 → 4 → 1 from two taps). Instead the shifter holds the **state**: only
+//! the transition from *released* to *pressed* shifts a gear, and a frame that
+//! contradicts the held direction inside [`FLIP_WINDOW`] is that same press with
+//! the other shell's bit, not a new one.
 //!
 //! Nothing here touches Bluetooth: it turns presses into frames to write, which
 //! makes it unit-testable and reusable by the probe and the GUI alike.
@@ -16,22 +23,26 @@ use crate::ble::zwift::{self, ControllerMessage};
 /// Highest gear in Zwift's table.
 pub const MAX_GEAR: usize = zwift::GEAR_RATIOS.len();
 
-/// How close two frames from the *same* shell are to count as one physical press.
-///
-/// A shell repeats the very same frame inside one tick; a *held* paddle repeats
-/// every ~100 ms instead. This window must **not** be used to filter the pair's
-/// relay between the two shells — those frames drift apart by up to ~100 ms —
-/// which is why ownership, not the clock, decides that case.
-const PRESS_WINDOW: Duration = Duration::from_millis(50);
+/// How long a held direction keeps swallowing frames — including ones that carry
+/// the *other* paddle's bit, which is how the pair's relay of the same physical
+/// press can arrive. A real second tap is further away: the press phase itself
+/// lasts ~300 ms and only then do idle frames re-arm the next edge.
+const FLIP_WINDOW: Duration = Duration::from_millis(200);
+
+/// The safety net for a press that never releases. The idle frames after a tap
+/// are what re-arm the shifter; should a puck ever stop sending them, a locked
+/// direction would be exactly the fault this rule exists to kill, so the same
+/// direction counts as a new press once it has been held this long.
+const HOLD_WINDOW: Duration = Duration::from_millis(1000);
 
 /// A Zwift controller taking part in the session.
+///
+/// Only its name matters here now: the direction comes from the button bit, and
+/// a press is an edge, so which shell sent a frame decides nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Controller {
     pub id: String,
     pub label: String,
-    /// Which shell: `+1` carries the `+` paddle, `-1` the `−`, `None` for a
-    /// single-unit Click v1.
-    pub side: Option<i32>,
 }
 
 /// What a shift produced: the new gear and the frame to send.
@@ -46,11 +57,55 @@ pub struct Shift {
     pub label: Option<String>,
 }
 
+/// What one controller frame did to the gear.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Press {
+    /// A real shift: this is the frame to write to `VS_WRITE`.
+    Shift(Shift),
+    /// Nothing to shift, with the reason — so that a shifter that stays silent
+    /// on a real press can say *why* instead of swallowing it.
+    Ignored(Ignored),
+}
+
+/// Why a frame did not shift.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ignored {
+    /// No button in the frame: an idle, battery or unknown message. An idle
+    /// frame is also what *releases* the shifter, so the next press is a new one.
+    NotAButton,
+    /// The same press arriving again: the puck repeats its frame while the
+    /// paddle is down, and the pair's relay sends its own copy.
+    Repeat,
+    /// The press asked for the gear it is already in (an end of the range).
+    NoChange,
+}
+
+impl Ignored {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Ignored::NotAButton => "no button in the frame",
+            Ignored::Repeat => "the same press again (repeat or the pair's relay)",
+            Ignored::NoChange => "already in that gear (the end of the range)",
+        }
+    }
+}
+
+/// The press the shifter is in right now.
+struct Held {
+    /// `+1` or `-1`.
+    direction: i32,
+    /// When the last frame of this press arrived.
+    last_frame: Instant,
+    /// When the press started — the clock the safety net runs on.
+    started: Instant,
+}
+
 /// The gear state of a ride.
 pub struct Shifter {
     gear: usize,
     last_sent: Option<usize>,
-    last_press: Option<(Instant, i32)>,
+    /// `None` while every paddle is released — the edge that shifts a gear.
+    held: Option<Held>,
     controllers: Vec<Controller>,
 }
 
@@ -59,7 +114,7 @@ impl Shifter {
         Self {
             gear: default_gear.clamp(1, MAX_GEAR),
             last_sent: None,
-            last_press: None,
+            held: None,
             controllers: Vec::new(),
         }
     }
@@ -89,10 +144,8 @@ impl Shifter {
 
     /// Add a controller that has actually connected.
     ///
-    /// The list must be built from **successful connects**, not from the scan: a
-    /// shell that was seen advertising but failed to connect would otherwise
-    /// count as "up", and the ownership rule would then drop the other shell's
-    /// relay — leaving no working shifter at all.
+    /// The list must be built from **successful connects**, not from the scan:
+    /// only a controller that is really there may appear in the log's labels.
     pub fn add_controller(&mut self, controller: Controller) {
         if !self.controllers.iter().any(|c| c.id == controller.id) {
             self.controllers.push(controller);
@@ -129,63 +182,65 @@ impl Shifter {
         self.shift(target, None)
     }
 
-    /// A notification from a Zwift controller; `None` when it is not a shift.
-    pub fn on_controller(
-        &mut self,
-        id: &str,
-        message: ControllerMessage,
-        now: Instant,
-    ) -> Option<Shift> {
+    /// A notification from a Zwift controller: the shift it caused, or why it
+    /// caused none.
+    ///
+    /// One physical tap is a burst of the same press frames; only the edge from
+    /// released to pressed shifts a gear. An idle frame releases the shifter, and
+    /// a *contradicting* direction only counts once the held one is older than
+    /// [`FLIP_WINDOW`] — inside that window it is this same press carrying the
+    /// pair's other bit, and counting it would undo the shift just made.
+    pub fn press(&mut self, id: &str, message: ControllerMessage, now: Instant) -> Press {
         let ControllerMessage::Keypad(keypad) = message else {
-            return None;
+            return Press::Ignored(Ignored::NotAButton);
         };
+        // The `B` button of the right shell shifts down as well: it is the one
+        // button that always works, because the left paddle needs Zwift's daily
+        // unlock while `B` does not (the same remap BikeControl offers).
         let direction = if keypad.plus {
             1
-        } else if keypad.minus {
+        } else if keypad.minus || keypad.b {
             -1
         } else {
             0
         };
         if direction == 0 {
-            return None;
+            // Every paddle released: the next press is a new edge.
+            self.held = None;
+            return Press::Ignored(Ignored::NotAButton);
         }
-        // The pair's relay: the owning shell reports the same press, whenever it
-        // gets round to it. Only accept the other shell's frame when the owner
-        // is not in the session (one puck switched on, or it is reconnecting).
-        if self.owner_is_up(direction) && !self.owns_direction(id, direction) {
-            return None;
+        if let Some(held) = &self.held {
+            // The same direction is the same press while it is freshly held; a
+            // contradicting direction inside the flip window is that press
+            // carrying the pair's other bit.
+            let same = held.direction == direction;
+            let age =
+                now.saturating_duration_since(if same { held.started } else { held.last_frame });
+            let window = if same { HOLD_WINDOW } else { FLIP_WINDOW };
+            if age <= window {
+                self.held = Some(Held {
+                    direction: held.direction,
+                    last_frame: now,
+                    started: held.started,
+                });
+                return Press::Ignored(Ignored::Repeat);
+            }
         }
-        if let Some((at, seen)) = self.last_press
-            && seen == direction
-            && now.saturating_duration_since(at) <= PRESS_WINDOW
-        {
-            return None;
-        }
-        self.last_press = Some((now, direction));
+        self.held = Some(Held {
+            direction,
+            last_frame: now,
+            started: now,
+        });
         let label = self
             .controllers
             .iter()
             .find(|controller| controller.id == id)
             .map(|controller| controller.label.clone());
         let target = (self.gear as i32 + direction).clamp(1, MAX_GEAR as i32) as usize;
-        self.shift(target, label)
-    }
-
-    /// Which shell *owns* a direction: the right one carries the `+` paddle, the
-    /// left one the `−`. Only the owner's frame is a press.
-    fn owns_direction(&self, id: &str, direction: i32) -> bool {
-        self.controllers
-            .iter()
-            .find(|controller| controller.id == id)
-            .and_then(|controller| controller.side)
-            == Some(direction)
-    }
-
-    /// Whether the shell that owns this direction is part of the session.
-    fn owner_is_up(&self, direction: i32) -> bool {
-        self.controllers
-            .iter()
-            .any(|controller| controller.side == Some(direction))
+        match self.shift(target, label) {
+            Some(shift) => Press::Shift(shift),
+            None => Press::Ignored(Ignored::NoChange),
+        }
     }
 
     fn shift(&mut self, gear: usize, label: Option<String>) -> Option<Shift> {
@@ -218,14 +273,14 @@ mod tests {
     fn plus() -> ControllerMessage {
         ControllerMessage::Keypad(Keypad {
             plus: true,
-            minus: false,
+            ..Default::default()
         })
     }
 
     fn minus() -> ControllerMessage {
         ControllerMessage::Keypad(Keypad {
             minus: true,
-            plus: false,
+            ..Default::default()
         })
     }
 
@@ -233,17 +288,23 @@ mod tests {
         ControllerMessage::Keypad(Keypad::default())
     }
 
+    /// The `B` button of the right Click v2 shell.
+    fn b_button() -> ControllerMessage {
+        ControllerMessage::Keypad(Keypad {
+            b: true,
+            ..Default::default()
+        })
+    }
+
     fn pair() -> Vec<Controller> {
         vec![
             Controller {
                 id: "right".into(),
                 label: "Zwift Click v2 (right shell)".into(),
-                side: Some(1),
             },
             Controller {
                 id: "left".into(),
                 label: "Zwift Click v2 (left shell)".into(),
-                side: Some(-1),
             },
         ]
     }
@@ -281,61 +342,203 @@ mod tests {
         assert!(bottom.step(-1).is_none(), "already at the bottom gear");
     }
 
+    /// The shift a frame caused, or `None` — the tests care about both.
+    fn shifted(press: Press) -> Option<Shift> {
+        match press {
+            Press::Shift(shift) => Some(shift),
+            Press::Ignored(_) => None,
+        }
+    }
+
+    /// Why a frame shifted nothing.
+    fn why(press: Press) -> Ignored {
+        match press {
+            Press::Ignored(why) => why,
+            Press::Shift(shift) => panic!("expected no shift, got gear {}", shift.gear),
+        }
+    }
+
+    /// The measured shape of one tap, frozen as a test: four identical press
+    /// frames ~100 ms apart, then the release. Counting frames made that four
+    /// gears (seen at the handlebar: 8 → 4 → 1 from two taps).
     #[test]
-    fn a_press_from_the_owning_shell_shifts_but_the_relay_does_not() {
-        let mut shifter = Shifter::new(12);
+    fn one_tap_shifts_exactly_one_gear() {
+        let mut shifter = Shifter::new(8);
         shifter.handshake();
         shifter.set_controllers(pair());
         let t0 = Instant::now();
-        // The right shell owns `+`.
-        let shift = shifter
-            .on_controller("right", plus(), t0)
-            .expect("a shift from the owner");
-        assert_eq!(shift.gear, 13);
-        // The left shell repeats the same press — the pair's relay, not a press.
-        assert!(shifter.on_controller("left", plus(), t0).is_none());
-        // The left shell owns `−`.
-        let down = shifter
-            .on_controller("left", minus(), t0)
-            .expect("a shift from the owner");
-        assert_eq!(down.gear, 12);
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let first = shifted(shifter.press("left", minus(), at(0))).expect("a shift");
+        assert_eq!(first.gear, 7);
+        assert_eq!(first.direction, "easier");
+        for ms in [90, 210, 300] {
+            assert_eq!(
+                why(shifter.press("left", minus(), at(ms))),
+                Ignored::Repeat,
+                "frame {ms} ms into the same tap"
+            );
+        }
+        // The release re-arms the shifter, and the *next* tap shifts again.
+        assert_eq!(
+            why(shifter.press("left", idle(), at(390))),
+            Ignored::NotAButton
+        );
+        let second = shifted(shifter.press("left", minus(), at(500))).expect("a second tap");
+        assert_eq!(second.gear, 6);
     }
 
+    /// The pair's relay is a second copy of the same press from the other shell,
+    /// with no idle frame in between — it must not shift a second gear.
     #[test]
-    fn the_relay_counts_when_the_owning_shell_is_absent() {
-        // Only the left puck is switched on; the right one's press can only
-        // arrive as the left shell's relay, so it has to count.
-        let mut shifter = Shifter::new(12);
+    fn the_pairs_relay_of_the_same_press_does_not_shift_again() {
+        let mut shifter = Shifter::new(8);
+        shifter.handshake();
+        shifter.set_controllers(pair());
+        let t0 = Instant::now();
+        assert_eq!(shifted(shifter.press("right", plus(), t0)).unwrap().gear, 9);
+        assert_eq!(
+            why(shifter.press("left", plus(), t0 + Duration::from_millis(30))),
+            Ignored::Repeat
+        );
+        assert_eq!(shifter.gear(), 9, "one press, one gear");
+    }
+
+    /// A frame carrying the *other* bit inside the same press window is that same
+    /// press — counting it would undo the shift that was just made.
+    #[test]
+    fn a_flipped_bit_inside_the_press_window_is_the_same_press() {
+        let mut shifter = Shifter::new(8);
+        shifter.handshake();
+        shifter.set_controllers(pair());
+        let t0 = Instant::now();
+        assert_eq!(shifted(shifter.press("right", plus(), t0)).unwrap().gear, 9);
+        assert_eq!(
+            why(shifter.press("right", minus(), t0 + Duration::from_millis(120))),
+            Ignored::Repeat
+        );
+        assert_eq!(shifter.gear(), 9, "the upshift stands");
+    }
+
+    /// Both shells are not needed for both directions: whichever shell is up
+    /// shifts, because the direction comes from the bit alone.
+    #[test]
+    fn a_single_shell_shifts_both_directions() {
+        let mut shifter = Shifter::new(8);
         shifter.handshake();
         shifter.set_controllers(vec![Controller {
             id: "left".into(),
             label: "Zwift Click v2 (left shell)".into(),
-            side: Some(-1),
         }]);
-        let shift = shifter
-            .on_controller("left", plus(), Instant::now())
-            .expect("the relay must count");
-        assert_eq!(shift.gear, 13);
+        let t0 = Instant::now();
+        assert_eq!(shifted(shifter.press("left", plus(), t0)).unwrap().gear, 9);
+        assert!(shifted(shifter.press("left", idle(), t0)).is_none());
+        let down = shifted(shifter.press("left", minus(), t0 + Duration::from_millis(500)))
+            .expect("the other direction after the release");
+        assert_eq!(down.gear, 8);
     }
 
+    /// The safety net: a press whose release frame never comes must not lock the
+    /// direction for the rest of the ride — that would be the same fault, just
+    /// from the other side.
     #[test]
-    fn a_repeat_inside_the_press_window_is_swallowed() {
-        let mut shifter = Shifter::new(12);
+    fn a_press_that_never_releases_re_arms_after_a_second() {
+        let mut shifter = Shifter::new(8);
         shifter.handshake();
         shifter.set_controllers(pair());
         let t0 = Instant::now();
-        assert!(shifter.on_controller("right", plus(), t0).is_some());
-        // The same shell repeats its own frame 20 ms later: one physical press.
-        assert!(
-            shifter
-                .on_controller("right", plus(), t0 + Duration::from_millis(20))
-                .is_none()
+        assert_eq!(shifted(shifter.press("left", minus(), t0)).unwrap().gear, 7);
+        // No idle frame at all, but more than the hold window later: a new press.
+        let again = shifted(shifter.press("left", minus(), t0 + Duration::from_millis(1200)))
+            .expect("a fresh press");
+        assert_eq!(again.gear, 6);
+    }
+
+    /// The real trace, captured at the handlebar on 2026-10-14 (left shell, three
+    /// taps: bursts of three `−` frames ~100 ms apart, each followed by idle
+    /// frames). The old frame-counting rule turned those three taps into ten
+    /// shifts — 8 → 4 → 1 and then nothing. Real bytes, through the real parser
+    /// and the real rule: it has to be three gears.
+    #[test]
+    fn the_measured_tap_trace_shifts_three_gears() {
+        let trace: [(u64, &str); 31] = [
+            (0, "23 08 FF FD FF FF 0F"),
+            (90, "23 08 FF FD FF FF 0F"),
+            (210, "23 08 FF FD FF FF 0F"),
+            (300, "23 08 FF FD FF FF 0F"),
+            (420, "23 08 FF FF FF FF 0F"),
+            (510, "23 08 FF FF FF FF 0F"),
+            (600, "23 08 FF FF FF FF 0F"),
+            (720, "23 08 FF FF FF FF 0F"),
+            (810, "23 08 FF FF FF FF 0F"),
+            (930, "23 08 FF FF FF FF 0F"),
+            (1020, "23 08 FF FF FF FF 0F"),
+            (1140, "23 08 FF FF FF FF 0F"),
+            (1230, "23 08 FF FF FF FF 0F"),
+            (1320, "23 08 FF FF FF FF 0F"),
+            (8850, "23 08 FF FD FF FF 0F"),
+            (8940, "23 08 FF FD FF FF 0F"),
+            (9090, "23 08 FF FD FF FF 0F"),
+            (9180, "23 08 FF FF FF FF 0F"),
+            (9270, "23 08 FF FF FF FF 0F"),
+            (9360, "23 08 FF FF FF FF 0F"),
+            (9450, "23 08 FF FF FF FF 0F"),
+            (9570, "23 08 FF FF FF FF 0F"),
+            (9660, "23 08 FF FF FF FF 0F"),
+            (9810, "23 08 FF FF FF FF 0F"),
+            (9900, "23 08 FF FF FF FF 0F"),
+            (9990, "23 08 FF FF FF FF 0F"),
+            (10080, "23 08 FF FF FF FF 0F"),
+            (10890, "23 08 FF FD FF FF 0F"),
+            (10980, "23 08 FF FD FF FF 0F"),
+            (11070, "23 08 FF FD FF FF 0F"),
+            (11190, "23 08 FF FF FF FF 0F"),
+        ];
+        let mut shifter = Shifter::new(8);
+        shifter.handshake();
+        shifter.set_controllers(pair());
+        let t0 = Instant::now();
+        let mut gears = Vec::new();
+        for (ms, hex) in trace {
+            let bytes: Vec<u8> = hex
+                .split(' ')
+                .map(|byte| u8::from_str_radix(byte, 16).expect("hex"))
+                .collect();
+            let message = zwift::parse_controller_message(&bytes).expect("a controller frame");
+            if let Press::Shift(shift) =
+                shifter.press("left", message, t0 + Duration::from_millis(ms))
+            {
+                gears.push(shift.gear);
+            }
+        }
+        assert_eq!(gears, vec![7, 6, 5], "three taps, three gears");
+    }
+
+    /// Downshifting without Zwift's daily unlock: the left paddle is locked to
+    /// Zwift on a Click v2, but the right shell's `B` button is not — so `B`
+    /// shifts down, exactly the remap the reference app uses (see
+    /// `bikecontrol.app/blog/zwift-click-v2-with-other-trainer-apps`).
+    #[test]
+    fn the_b_button_shifts_down_without_an_unlock() {
+        let mut shifter = Shifter::new(8);
+        shifter.handshake();
+        shifter.set_controllers(vec![Controller {
+            id: "right".into(),
+            label: "Zwift Click v2 (right shell)".into(),
+        }]);
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let down = shifted(shifter.press("right", b_button(), t0)).expect("a shift");
+        assert_eq!(down.gear, 7);
+        assert_eq!(down.direction, "easier");
+        // A face button repeats its frame on one tap just like a paddle does.
+        assert_eq!(
+            why(shifter.press("right", b_button(), at(100))),
+            Ignored::Repeat
         );
-        // A held paddle repeats ~100 ms later: that is a real second shift.
-        let again = shifter
-            .on_controller("right", plus(), t0 + Duration::from_millis(120))
-            .expect("a held paddle shifts again");
-        assert_eq!(again.gear, 14);
+        assert!(shifted(shifter.press("right", idle(), at(300))).is_none());
+        // And the paddle still shifts up afterwards.
+        let up = shifted(shifter.press("right", plus(), at(600))).expect("a shift");
+        assert_eq!(up.gear, 8);
     }
 
     #[test]
@@ -343,15 +546,26 @@ mod tests {
         let mut shifter = Shifter::new(12);
         shifter.handshake();
         shifter.set_controllers(pair());
-        assert!(
-            shifter
-                .on_controller("right", idle(), Instant::now())
-                .is_none()
+        assert_eq!(
+            why(shifter.press("right", idle(), Instant::now())),
+            Ignored::NotAButton
         );
-        assert!(
-            shifter
-                .on_controller("right", ControllerMessage::Empty, Instant::now())
-                .is_none()
+        assert_eq!(
+            why(shifter.press("right", ControllerMessage::Empty, Instant::now())),
+            Ignored::NotAButton
+        );
+    }
+
+    /// At the end of the range a press is not a fault, but it is also not a
+    /// shift — and the log has to be able to tell the difference.
+    #[test]
+    fn a_press_at_the_end_of_the_range_says_so() {
+        let mut shifter = Shifter::new(1);
+        shifter.handshake();
+        shifter.set_controllers(pair());
+        assert_eq!(
+            why(shifter.press("left", minus(), Instant::now())),
+            Ignored::NoChange
         );
     }
 
@@ -362,29 +576,27 @@ mod tests {
         let right = Controller {
             id: "right".into(),
             label: "right".into(),
-            side: Some(1),
         };
         shifter.add_controller(right.clone());
         shifter.add_controller(right);
         assert!(shifter.has_controllers());
-        // The relay still counts with a single shell: `+` shifts.
         shifter.handshake();
-        let shift = shifter
-            .on_controller("right", plus(), Instant::now())
-            .expect("a single shell shifts its own direction");
+        let shift =
+            shifted(shifter.press("right", plus(), Instant::now())).expect("a single shell shifts");
         assert_eq!(shift.gear, 13);
     }
 
     #[test]
-    fn a_lost_controller_leaves_the_owner_rule() {
+    fn a_lost_controller_is_dropped() {
         let mut shifter = Shifter::new(12);
         shifter.handshake();
         shifter.set_controllers(pair());
         shifter.peer_lost("right");
-        // The right shell is gone, so the left shell's relay is the press.
-        let shift = shifter
-            .on_controller("left", plus(), Instant::now())
-            .expect("the surviving shell's relay counts");
-        assert_eq!(shift.gear, 13);
+        assert!(shifter.has_controllers(), "the left shell is still there");
+        // The surviving shell's label is the one that reaches the log.
+        let shift =
+            shifted(shifter.press("left", minus(), Instant::now())).expect("a shift from the left");
+        assert_eq!(shift.gear, 11);
+        assert_eq!(shift.label.as_deref(), Some("Zwift Click v2 (left shell)"));
     }
 }

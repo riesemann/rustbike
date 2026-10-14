@@ -14,12 +14,12 @@ use anyhow::{Context, Result};
 
 use crate::ble::ftms::{self, StopAction};
 use crate::ble::hrs::Contact;
-use crate::ble::shift::{Controller as ShiftController, Shifter};
+use crate::ble::shift::{Controller as ShiftController, Ignored, Press, Shifter};
 use crate::ble::{
     Ble, Command, DeviceInfo, Event, Role, SessionInfo, Target, ble_config, controller_label,
-    pick_controllers, pick_strap, pick_trainer, shift_controller, uuids,
+    pick_controllers, pick_shifter, pick_strap, pick_trainer, shift_controller, uuids,
 };
-use crate::config::Config;
+use crate::config::{Config, PuckMode};
 use crate::ride::Inputs;
 
 /// What the session reports to the UI, drained once per frame.
@@ -35,6 +35,7 @@ pub enum SessionEvent {
         role: Role,
         name: String,
         battery: Option<u8>,
+        firmware: Option<String>,
     },
     PeerLost {
         role: Role,
@@ -75,6 +76,8 @@ pub struct Session {
     hr_match: String,
     connect_hr: bool,
     send_on_connect: bool,
+    /// Which Click v2 shell(s) to connect.
+    pucks: PuckMode,
     phase: Phase,
     /// The grade last sent, so a repeated value is not re-sent.
     last_grade: Option<f64>,
@@ -101,6 +104,7 @@ impl Session {
             hr_match: config.heartrate.name_match.clone(),
             connect_hr: true,
             send_on_connect: config.shifting.send_on_connect,
+            pucks: config.shifting.pucks,
             phase: Phase::Scanning,
             last_grade: None,
             last_hr: None,
@@ -235,6 +239,14 @@ impl Session {
                         "virtual shifting: RideOn + gear {}/24",
                         self.shifter.gear()
                     )));
+                    // Say how to shift: `B` is the reliable downshift, and a
+                    // rider who does not know it will press the left paddle and
+                    // conclude the app is broken.
+                    out.push(SessionEvent::Note(
+                        "shifting: + (right shell) up, B (right shell) down; \
+                         the left paddle needs Zwift's daily unlock"
+                            .into(),
+                    ));
                 }
                 out.push(SessionEvent::Connected(info));
             }
@@ -243,6 +255,7 @@ impl Session {
                 role,
                 name,
                 battery_percent,
+                firmware_revision,
             } => {
                 if role == Role::Controller {
                     // Only a *connected* shell counts for the ownership rule:
@@ -256,7 +269,6 @@ impl Session {
                         .unwrap_or_else(|| ShiftController {
                             id: id.clone(),
                             label: name.clone(),
-                            side: None,
                         });
                     self.shifter.add_controller(controller);
                 }
@@ -268,6 +280,7 @@ impl Session {
                     role,
                     name,
                     battery: battery_percent,
+                    firmware: firmware_revision,
                 });
             }
             Event::PeerLost {
@@ -283,7 +296,7 @@ impl Session {
                 }
                 out.push(SessionEvent::PeerLost { role, name, reason });
             }
-            Event::Raw { uuid, value } => {
+            Event::Raw { uuid, value, .. } => {
                 if uuid == uuids::FTMS_CONTROL_POINT
                     && let Some(response) = ftms::parse_control_point_response(&value)
                 {
@@ -312,16 +325,26 @@ impl Session {
                 }
             }
             Event::Controller { id, message } => {
-                if let Some(shift) =
-                    self.shifter
-                        .on_controller(&id, message, std::time::Instant::now())
-                {
-                    self.send_shift(&shift);
-                    out.push(SessionEvent::Shift {
-                        gear: shift.gear,
-                        harder: shift.direction == "harder",
-                        from: shift.label.clone(),
-                    });
+                match self.shifter.press(&id, message, std::time::Instant::now()) {
+                    Press::Shift(shift) => {
+                        self.send_shift(&shift);
+                        out.push(SessionEvent::Shift {
+                            gear: shift.gear,
+                            harder: shift.direction == "harder",
+                            from: shift.label.clone(),
+                        });
+                    }
+                    // A press that shifted nothing is worth a line: a shifter
+                    // that swallows a real press in silence is the one fault a
+                    // rider cannot tell from a dead battery.
+                    Press::Ignored(reason @ Ignored::Repeat) => {
+                        out.push(SessionEvent::Note(format!(
+                            "{}: press ignored — {}",
+                            self.label_of(&id),
+                            reason.as_str()
+                        )));
+                    }
+                    Press::Ignored(_) => {}
                 }
             }
             Event::Bike(data) => {
@@ -353,6 +376,12 @@ impl Session {
         }
     }
 
+    /// A readable name for a device id — with two Click shells in one session
+    /// the shell is what a log line has to say.
+    fn label_of(&self, id: &str) -> String {
+        crate::ble::device_label(&self.devices, id)
+    }
+
     fn connect_group(&mut self, out: &mut Vec<SessionEvent>) {
         let Some(trainer) = pick_trainer(&self.devices, &self.trainer_match) else {
             out.push(SessionEvent::Error(
@@ -368,7 +397,7 @@ impl Session {
             out.push(SessionEvent::Note(format!("strap: {}", strap.name)));
             targets.push(Target::new(strap.id.clone(), Role::Strap));
         }
-        let controllers = pick_controllers(&self.devices, &trainer.id);
+        let controllers = pick_shifter(pick_controllers(&self.devices, &trainer.id), self.pucks);
         for controller in &controllers {
             out.push(SessionEvent::Note(format!(
                 "puck: {} [{}]",

@@ -147,6 +147,7 @@ impl Config {
              [shifting]\n\
              default_gear = {}   # 1..=24; the trainer has no physical gears\n\
              send_on_connect = {}   # RideOn handshake + start gear on connect\n\
+             pucks = \"{}\"   # right | left | both (Click v2: \"right\" is the reliable one)\n\
              \n\
              [nav]\n\
              enabled = {}   # start in the navigation view (map turns with the course)\n\
@@ -205,6 +206,7 @@ impl Config {
             d.ble.reconnect_peers,
             d.shifting.default_gear,
             d.shifting.send_on_connect,
+            d.shifting.pucks.as_str(),
             d.nav.enabled,
             d.nav.zoom,
             d.nav.heading_window_m,
@@ -328,6 +330,8 @@ pub struct Shifting {
     pub default_gear: usize,
     /// Run the `RideOn` handshake and set the start gear on connect.
     pub send_on_connect: bool,
+    /// Which Zwift Click v2 shell to connect.
+    pub pucks: PuckMode,
 }
 
 impl Default for Shifting {
@@ -338,6 +342,48 @@ impl Default for Shifting {
             // is what makes the first minute hurt.
             default_gear: 8,
             send_on_connect: true,
+            pucks: PuckMode::default(),
+        }
+    }
+}
+
+/// Which shell of a Zwift Click v2 pair to connect.
+///
+/// A Click v2 pair delivers button events from **one** shell per session, and
+/// only for that shell's own buttons. The right shell is the one Zwift never
+/// locked, so it always works and it carries the `B` downshift — connecting it
+/// alone is therefore the reliable configuration (measured 2026-10-14, see the
+/// project notes). The left shell's paddle shifts down as well, but Zwift
+/// releases its buttons only for about 24 hours after an unlock in the Zwift
+/// app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PuckMode {
+    /// Only the right shell: `+` shifts up, `B` shifts down.
+    #[default]
+    Right,
+    /// Only the left shell — for a pair whose right shell is dead.
+    Left,
+    /// Both shells, as older builds did; which of them reports is a coin flip.
+    Both,
+}
+
+impl PuckMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PuckMode::Right => "right",
+            PuckMode::Left => "left",
+            PuckMode::Both => "both",
+        }
+    }
+
+    /// Lenient parse for the command line; `None` on an unknown word.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_lowercase().as_str() {
+            "right" => Some(PuckMode::Right),
+            "left" => Some(PuckMode::Left),
+            "both" | "all" => Some(PuckMode::Both),
+            _ => None,
         }
     }
 }

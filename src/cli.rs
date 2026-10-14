@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
 
+use crate::config::PuckMode;
+
 /// Parsed arguments.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Args {
@@ -21,6 +23,10 @@ pub struct Args {
     pub gear: Option<usize>,
     /// `--seconds <n>`: probe streaming duration.
     pub seconds: Option<u64>,
+    /// `--scan <n>`: how long to scan for devices, in seconds.
+    pub scan: Option<u64>,
+    /// `--pucks <right|left|both>`: which Click v2 shell to connect.
+    pub pucks: Option<PuckMode>,
     /// `--trainer <name>`: override the trainer name match.
     pub trainer: Option<String>,
     /// `--hr <name>`: override the heart-rate name match.
@@ -57,7 +63,7 @@ impl Args {
     /// Parse the arguments (without the program name).
     pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Self> {
         let mut out = Args::default();
-        let mut it = args.into_iter();
+        let mut it = args.into_iter().peekable();
         while let Some(arg) = it.next() {
             match arg.as_str() {
                 "--check" => out.check = true,
@@ -65,6 +71,12 @@ impl Args {
                 "--no-hr" => out.no_hr = true,
                 "--no-ble" => out.no_ble = true,
                 "--raw" => out.raw = true,
+                "--pucks" => {
+                    let value = it.next().ok_or_else(|| anyhow!("{arg} needs a mode"))?;
+                    out.pucks = Some(PuckMode::from_name(&value).ok_or_else(|| {
+                        anyhow!("--pucks expects right, left or both, got {value:?}")
+                    })?);
+                }
                 "--simulate" => out.simulate = true,
                 "-h" | "--help" => out.help = true,
                 "-V" | "--version" => out.version = true,
@@ -96,6 +108,16 @@ impl Args {
                         value
                             .parse()
                             .map_err(|_| anyhow!("--seconds expects a number, got {value:?}"))?,
+                    );
+                }
+                "--scan" => {
+                    let value = it
+                        .next()
+                        .ok_or_else(|| anyhow!("{arg} needs a number of seconds"))?;
+                    out.scan = Some(
+                        value
+                            .parse()
+                            .map_err(|_| anyhow!("--scan expects a number, got {value:?}"))?,
                     );
                 }
                 "--trainer" => {
@@ -185,6 +207,8 @@ pub fn help() -> String {
          \x20   --grade <PCT>        slope the probe sends in percent (default 0)\n\
         \x20   --gear <N>           start gear for virtual shifting (1..24, default 12)\n\
          \x20   --seconds <N>        how long the probe streams after the slope (default 20)\n\
+         \x20   --scan <N>           how long to scan for devices, in seconds (default 4)\n\
+         \x20   --pucks <MODE>       Click v2 shell(s) to use: right | left | both\n\
          \x20   --trainer <NAME>     override the trainer name match\n\
          \x20   --hr <NAME>          override the heart-rate name match\n\
          \x20   --no-hr              do not connect a heart-rate strap\n\
@@ -253,6 +277,10 @@ mod tests {
             "4.5",
             "--seconds",
             "30",
+            "--scan",
+            "25",
+            "--pucks",
+            "right",
             "--trainer",
             "KICKR",
             "--no-hr",
@@ -262,6 +290,8 @@ mod tests {
         assert!(a.probe);
         assert_eq!(a.grade, Some(4.5));
         assert_eq!(a.seconds, Some(30));
+        assert_eq!(a.scan, Some(25));
+        assert_eq!(a.pucks, Some(PuckMode::Right));
         assert_eq!(a.trainer.as_deref(), Some("KICKR"));
         assert!(a.no_hr);
         assert!(a.raw);

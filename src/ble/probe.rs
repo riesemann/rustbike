@@ -17,12 +17,12 @@ use tokio::time::Instant;
 
 use crate::ble::ftms::{self, ControlPointResponse, StopAction};
 use crate::ble::hrs;
-use crate::ble::shift::{MAX_GEAR, Shifter};
+use crate::ble::shift::{Ignored, MAX_GEAR, Press, Shifter};
 use crate::ble::{
-    Ble, Command, DeviceInfo, Event, Role, Target, ble_config, controller_label, pick_controllers,
-    pick_strap, pick_trainer, shift_controller, uuids,
+    Ble, Command, DeviceInfo, Event, Role, Target, ble_config, controller_label, device_label,
+    pick_controllers, pick_shifter, pick_strap, pick_trainer, shift_controller, uuids, zwift,
 };
-use crate::config::Config;
+use crate::config::{Config, PuckMode};
 use crate::ride::{InputFrame, Inputs};
 
 /// What the probe should do.
@@ -36,6 +36,12 @@ pub struct ProbeOptions {
     pub gear: Option<usize>,
     /// How long to stream after the slope was accepted.
     pub seconds: u64,
+    /// How long to scan for devices, in seconds — the config default otherwise.
+    /// The Click pucks only advertise once tapped, and a 4 s window is not
+    /// enough to wake two sleeping shells; headless there is no rescan key.
+    pub scan_seconds: Option<u64>,
+    /// Which Click v2 shell to connect; the config's choice otherwise.
+    pub pucks: Option<PuckMode>,
     /// Also connect a heart-rate strap.
     pub connect_hr: bool,
     /// Override the trainer name match (config default otherwise).
@@ -55,6 +61,8 @@ impl Default for ProbeOptions {
             difficulty: None,
             gear: None,
             seconds: 20,
+            scan_seconds: None,
+            pucks: None,
             connect_hr: true,
             trainer_match: None,
             hr_match: None,
@@ -83,7 +91,10 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
     let difficulty = opts.difficulty.unwrap_or(config.difficulty.scale);
     let grade = opts.grade_pct * difficulty;
 
-    let ble_config = ble_config(config);
+    let mut ble_config = ble_config(config);
+    if let Some(seconds) = opts.scan_seconds {
+        ble_config.scan_timeout = Duration::from_secs(seconds);
+    }
 
     println!(
         "scanning for \"{}\" ({} s) …",
@@ -92,7 +103,7 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
         } else {
             &trainer_match
         },
-        config.ble.scan_timeout_secs
+        ble_config.scan_timeout.as_secs()
     );
 
     let mut ble = Ble::spawn(ble_config);
@@ -103,9 +114,20 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
     let mut last_bike: Option<ftms::IndoorBikeData> = None;
     let mut last_hr: Option<u16> = None;
     let mut shifter = Shifter::new(opts.gear.unwrap_or(config.shifting.default_gear));
+    // Controllers whose frames have already been announced.
+    let mut heard: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // The controllers that actually connected, and how many the scan offered —
+    // "both shells are in" is the one thing the rider has to know before
+    // clicking at the handlebar.
+    let mut connected: Vec<String> = Vec::new();
+    let mut expected_pucks = 0usize;
+    // One per tick second, for the 5 s / 30 s keep-alive rhythm.
+    let mut tick_count = 0u64;
 
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The clock every controller line is stamped with.
+    let start = Instant::now();
 
     let mut journal: Option<BufWriter<File>> = match &opts.record {
         Some(path) => {
@@ -148,18 +170,28 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
                                 println!("strap:   {} ({})", strap.name, strap.id);
                                 targets.push(Target::new(strap.id.clone(), Role::Strap));
                             }
-                            // Both shells have to be in the session for the
-                            // ownership rule to sort out the duplicate presses;
-                            // a shell that fails to connect is simply not added.
-                            let controllers = pick_controllers(&devices, &trainer.id);
+                            // The pucks report over one BLE link, so which shells
+                            // to take is `pick_shifter`'s decision.
+                            let controllers = pick_shifter(
+                                pick_controllers(&devices, &trainer.id),
+                                opts.pucks.unwrap_or(config.shifting.pucks),
+                            );
+                            expected_pucks = controllers.len();
                             for controller in &controllers {
                                 let label = controller_label(controller);
                                 println!("puck:    {} [{}] ({})", controller.name, label, controller.id);
                                 targets.push(Target::new(controller.id.clone(), Role::Controller));
                             }
                             if controllers.is_empty() {
+                                // Say it the way it matters: the ride will run,
+                                // but the handlebar is dead — clicking now would
+                                // be pressing into nothing.
                                 println!(
-                                    "note: no Zwift Click pucks found — tap both paddles, then restart"
+                                    "{}",
+                                    red(
+                                        "NO PUCKS in the scan — tap both paddles and start again; \
+                                         clicking now would do nothing."
+                                    )
                                 );
                             }
                             phase = Phase::Handshaking;
@@ -195,11 +227,14 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
                             );
                         }
                     }
-                    Event::Peer { id, name, role, battery_percent } => {
+                    Event::Peer { id, name, role, battery_percent, firmware_revision } => {
                         println!(
-                            "peer: {} {name}{}",
+                            "peer: {} {name}{}{}",
                             role.as_str(),
-                            battery_percent.map(|b| format!(" ({b}% battery)")).unwrap_or_default()
+                            battery_percent.map(|b| format!(" ({b}% battery)")).unwrap_or_default(),
+                            firmware_revision
+                                .map(|fw| format!(" fw {fw}"))
+                                .unwrap_or_default()
                         );
                         if role == Role::Controller {
                             // Only a *connected* shell counts for the ownership
@@ -212,14 +247,33 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
                                 .unwrap_or_else(|| crate::ble::shift::Controller {
                                     id: id.clone(),
                                     label: name.clone(),
-                                    side: None,
                                 });
                             shifter.add_controller(controller);
+                            if !connected.contains(&id) {
+                                connected.push(id.clone());
+                            }
+                            let labels: Vec<String> = connected
+                                .iter()
+                                .map(|id| device_label(&devices, id))
+                                .collect();
+                            let line = format!("pucks ready: {}", labels.join(", "));
+                            if connected.len() >= expected_pucks {
+                                println!("{GREEN}{line}{RESET}");
+                            } else {
+                                println!("{line}");
+                            }
                         }
                     }
-                    Event::Raw { uuid, value } => {
+                    Event::Raw { id, uuid, value } => {
                         if opts.raw {
-                            println!("raw {uuid}: {}", hex(&value));
+                            // Attributed: with two pucks in one session an
+                            // unattributed hex line cannot be read.
+                            println!(
+                                "{}raw {} {uuid}: {}",
+                                stamp(start),
+                                device_label(&devices, &id),
+                                hex(&value)
+                            );
                         }
                         if uuid == uuids::FTMS_CONTROL_POINT
                             && let Some(response) = ftms::parse_control_point_response(&value)
@@ -228,24 +282,48 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
                         }
                     }
                     Event::Controller { id, message } => {
-                        if let Some(shift) = shifter.on_controller(&id, message, StdInstant::now()) {
-                            let from = shift
-                                .label
-                                .as_deref()
-                                .map(|label| format!("  ← {label}"))
-                                .unwrap_or_default();
+                        let label = device_label(&devices, &id);
+                        // Once per controller: a shell whose frames are all
+                        // dropped and a shell that never speaks look identical
+                        // in a log that only prints shifts.
+                        if heard.insert(id.clone()) {
                             println!(
-                                "gear {}/{} ({}, ratio {:.2}){from}",
-                                shift.gear,
-                                MAX_GEAR,
-                                shift.direction,
-                                shifter.ratio(),
+                                "{}keypad: {label} is sending frames ({id})",
+                                stamp(start)
                             );
-                            ble.send(Command::Write {
-                                uuid: uuids::VS_WRITE,
-                                value: shift.frame,
-                            })
-                            .await;
+                        }
+                        match shifter.press(&id, message, StdInstant::now()) {
+                            Press::Shift(shift) => {
+                                let from = shift
+                                    .label
+                                    .as_deref()
+                                    .map(|label| format!("  ← {label}"))
+                                    .unwrap_or_default();
+                                println!(
+                                    "{}gear {}/{} ({}, ratio {:.2}){from}",
+                                    stamp(start),
+                                    shift.gear,
+                                    MAX_GEAR,
+                                    shift.direction,
+                                    shifter.ratio(),
+                                );
+                                ble.send(Command::Write {
+                                    uuid: uuids::VS_WRITE,
+                                    value: shift.frame,
+                                })
+                                .await;
+                            }
+                            // A press that shifted nothing has to say so — the
+                            // silent case is the bug this log exists for.
+                            Press::Ignored(reason) => {
+                                if reason != Ignored::NotAButton {
+                                    println!(
+                                        "{}puck {label}: {} {message:?}",
+                                        stamp(start),
+                                        reason.as_str()
+                                    );
+                                }
+                            }
                         }
                     }
                     Event::Bike(data) => {
@@ -289,9 +367,44 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
                 }
             }
             _ = tick.tick() => {
+                // The keep-alive the reference implementation uses: a Click goes
+                // to sleep after about a minute without one, and the same note
+                // says the info request may be what pairs the second shell.
+                if !connected.is_empty() {
+                    tick_count += 1;
+                    let info = tick_count.is_multiple_of(5);
+                    let ride_on = tick_count.is_multiple_of(30);
+                    if info || ride_on {
+                        for id in &connected {
+                            // The greeting has to carry this kind's own trailer,
+                            // or the shell answers with silence.
+                            let kind = devices
+                                .iter()
+                                .find(|device| &device.id == id)
+                                .and_then(|device| device.zwift_controller());
+                            let (uuid, value) = if ride_on {
+                                (uuids::VS_WRITE, zwift::start_command(kind))
+                            } else {
+                                (uuids::VS_WRITE, zwift::INFO_REQUEST.to_vec())
+                            };
+                            ble.send(Command::WritePeer {
+                                id: id.clone(),
+                                uuid,
+                                value,
+                            })
+                            .await;
+                        }
+                    }
+                }
                 if sent_grade && !stopping {
                     if record_start.is_none() {
                         record_start = Some(Instant::now());
+                        // The one line the rider needs before touching the
+                        // handlebar: the ride is live and the pucks are in.
+                        println!(
+                            "{}",
+                            green(&go_line(&connected, &devices, opts.seconds))
+                        );
                     }
                     if let Some(data) = last_bike {
                         print_telemetry(&data, last_hr, &shifter);
@@ -442,4 +555,87 @@ fn hex(bytes: &[u8]) -> String {
         .map(|b| format!("{b:02X}"))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Elapsed seconds as a log prefix: a burst of keypad frames cannot be read
+/// without a clock, and the 1 Hz telemetry line is far too coarse for a press.
+fn stamp(start: Instant) -> String {
+    format!("[t+{:05.2}] ", start.elapsed().as_secs_f64())
+}
+
+/// ANSI colours for the two lines a rider has to see at a glance: whether the
+/// pucks are in (green = click now) and whether clicking is pointless (red).
+/// Not gated on a terminal: the probe is usually piped into `tee`, and a colour
+/// that disappears in the log is exactly the colour that was needed.
+const GREEN: &str = "\u{1b}[1;32m";
+const RED: &str = "\u{1b}[1;31m";
+const RESET: &str = "\u{1b}[0m";
+
+fn green(text: &str) -> String {
+    format!("{GREEN}{text}{RESET}")
+}
+
+fn red(text: &str) -> String {
+    format!("{RED}{text}{RESET}")
+}
+
+/// The green line for the moment the ride goes live — pure, so what the rider
+/// reads there is testable without hardware. It has to be honest about a
+/// missing puck: without one the ride still runs and the handlebar does
+/// nothing, which is exactly the state that wasted a measurement run.
+fn go_line(connected: &[String], devices: &[DeviceInfo], seconds: u64) -> String {
+    let labels: Vec<String> = connected
+        .iter()
+        .map(|id| device_label(devices, id))
+        .collect();
+    match labels.len() {
+        0 => format!(
+            "GO! ridable for {seconds} s — but NO shifter puck is connected: \
+             clicking the paddles would do nothing"
+        ),
+        1 => format!("GO! ridable for {seconds} s — one puck: {}", labels[0]),
+        _ => format!(
+            "GO! ridable for {seconds} s — pucks: {}",
+            labels.join(" + ")
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Zwift Click shell with the manufacturer byte that names its kind.
+    fn puck(id: &str, kind: u8) -> DeviceInfo {
+        DeviceInfo {
+            id: id.to_string(),
+            name: "Zwift Click".into(),
+            rssi: None,
+            services: Vec::new(),
+            advertises_ftms: false,
+            advertises_wahoo: false,
+            advertises_hrs: false,
+            manufacturer_data: vec![(crate::ble::zwift::ZWIFT_COMPANY_ID, vec![kind])],
+        }
+    }
+
+    #[test]
+    fn the_go_line_names_the_pucks_or_says_there_are_none() {
+        let shells = vec![puck("right", 0x0A), puck("left", 0x0B)];
+        let both = vec!["right".to_string(), "left".to_string()];
+        let line = go_line(&both, &shells, 90);
+        assert!(line.starts_with("GO!"), "{line}");
+        assert!(line.contains("90 s"), "{line}");
+        assert!(line.contains("Zwift Click v2 (right shell)"), "{line}");
+        assert!(line.contains("Zwift Click v2 (left shell)"), "{line}");
+
+        // The state that wasted a run: the ride is live and no puck is there.
+        let none = go_line(&[], &shells, 90);
+        assert!(none.contains("NO shifter puck"), "{none}");
+
+        // One shell still shifts; the line names it and not the absent one.
+        let one = go_line(&["left".to_string()], &shells, 90);
+        assert!(one.contains("left shell"), "{one}");
+        assert!(!one.contains("right shell"), "{one}");
+    }
 }

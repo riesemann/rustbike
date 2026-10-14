@@ -470,16 +470,20 @@ impl RustbikeApp {
                     role,
                     name,
                     battery,
+                    firmware,
                 } => {
                     match role {
                         Role::Strap => mark.push(STEP_STRAP),
                         Role::Controller => mark.push(STEP_PUCKS),
                         Role::Trainer => {}
                     }
+                    // The firmware of the two Click shells is worth seeing: they
+                    // are separate devices and can disagree.
                     notes.push(format!(
-                        "{} {name}{}",
+                        "{} {name}{}{}",
                         role.as_str(),
-                        battery.map(|b| format!(" ({b} %)")).unwrap_or_default()
+                        battery.map(|b| format!(" ({b} %)")).unwrap_or_default(),
+                        firmware.map(|f| format!(" fw {f}")).unwrap_or_default()
                     ));
                 }
                 SessionEvent::PeerLost { role, name, reason } => {

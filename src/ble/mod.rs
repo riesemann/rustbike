@@ -164,6 +164,14 @@ pub enum Command {
     /// Write raw bytes to a characteristic. In a group this goes to the trainer,
     /// the only device the UI writes to.
     Write { uuid: Uuid, value: Vec<u8> },
+    /// Write to **one named device** of the group — a Zwift controller needs a
+    /// RideOn handshake and a keep-alive of its own, and the trainer write path
+    /// cannot reach it.
+    WritePeer {
+        id: String,
+        uuid: Uuid,
+        value: Vec<u8>,
+    },
     /// Stop the worker.
     Shutdown,
 }
@@ -187,6 +195,9 @@ pub enum Event {
         role: Role,
         name: String,
         battery_percent: Option<u8>,
+        /// The device's own firmware revision, as it reports it. Two Click
+        /// shells that disagree here behave differently, which is worth seeing.
+        firmware_revision: Option<String>,
     },
     /// A decoded Cycling Power Measurement frame (`crank` carries the raw
     /// revolution counters; cadence is derived by the aggregator).
@@ -201,7 +212,11 @@ pub enum Event {
         message: zwift::ControllerMessage,
     },
     /// Every notification, raw — the ground truth for protocol work.
+    ///
+    /// `id` is the device it came from: with two Click shells in one session a
+    /// frame is unreadable without knowing *which* shell sent it.
     Raw {
+        id: String,
         uuid: Uuid,
         value: Vec<u8>,
     },
@@ -413,7 +428,7 @@ impl Worker {
                     self.emit(Event::Error("no session to disconnect".into()))
                         .await;
                 }
-                Command::Write { .. } => {
+                Command::Write { .. } | Command::WritePeer { .. } => {
                     self.emit(Event::Error("no session to write to".into()))
                         .await;
                 }
@@ -517,6 +532,7 @@ impl Worker {
                             role: member.target.role,
                             name: member.info.name.clone(),
                             battery_percent: member.info.battery_percent,
+                            firmware_revision: member.info.firmware_revision.clone(),
                         })
                         .await;
                     }
@@ -646,6 +662,25 @@ impl Worker {
                             }
                         }
                     }
+                    Some(Command::WritePeer { id, uuid, value }) => {
+                        match members.iter().find(|member| member.target.id == id) {
+                            Some(member) => {
+                                if let Err(err) =
+                                    write_raw(&member.peripheral, uuid, &value).await
+                                {
+                                    self.emit(Event::Error(format!(
+                                        "write {uuid} to {}: {err:#}",
+                                        member.info.name
+                                    )))
+                                    .await;
+                                }
+                            }
+                            None => {
+                                self.emit(Event::Error(format!("no device {id} to write to")))
+                                    .await;
+                            }
+                        }
+                    }
                     Some(Command::Connect(id)) | Some(Command::ConnectAs { id, .. }) => {
                         self.emit(Event::Error(format!(
                             "already connected to {id} — press s to rescan and reconnect"
@@ -672,7 +707,12 @@ impl Worker {
                     let uuid = notification.uuid;
                     let value = notification.value;
                     let decoded = decode(uuid, &value, member.target.role, &member.target.id);
-                    self.emit(Event::Raw { uuid, value }).await;
+                    self.emit(Event::Raw {
+                        id: member.target.id.clone(),
+                        uuid,
+                        value,
+                    })
+                    .await;
                     if let Some(event) = decoded {
                         self.emit(event).await;
                     }
@@ -723,6 +763,7 @@ impl Worker {
                                 role: member.target.role,
                                 name: member.info.name.clone(),
                                 battery_percent: member.info.battery_percent,
+                                firmware_revision: member.info.firmware_revision.clone(),
                             })
                             .await;
                             self.emit(Event::Note(format!(
@@ -967,13 +1008,19 @@ async fn subscribe_member(
     // this looks exactly like a dead device.
     if target.role == Role::Controller && characteristics.iter().any(|c| c.uuid == uuids::VS_WRITE)
     {
-        let kind = controller_kind(&peripheral)
-            .await
+        let kind = controller_kind(&peripheral).await;
+        let label = kind
             .map(|kind| kind.label().to_string())
             .unwrap_or_else(|| target.id.clone());
-        match write_raw(&peripheral, uuids::VS_WRITE, &zwift::RIDE_ON).await {
-            Ok(()) => notes.push(Event::Note(format!("greeted {kind} (RideOn)"))),
-            Err(err) => notes.push(Event::Error(format!("greeting {kind} failed: {err:#}"))),
+        // Each kind wants its own trailer after `RideOn`; a bare six-byte frame
+        // is what the Click v2 shells answered with silence.
+        let greeting = zwift::start_command(kind);
+        match write_raw(&peripheral, uuids::VS_WRITE, &greeting).await {
+            Ok(()) => notes.push(Event::Note(format!(
+                "greeted {label} ({} bytes: RideOn + trailer)",
+                greeting.len()
+            ))),
+            Err(err) => notes.push(Event::Error(format!("greeting {label} failed: {err:#}"))),
         }
     }
 
@@ -1236,6 +1283,44 @@ pub fn pick_controllers(devices: &[DeviceInfo], trainer_id: &str) -> Vec<DeviceI
         .collect()
 }
 
+/// The controllers to connect, honouring [`crate::config::PuckMode`].
+///
+/// A Click v2 pair reports through **one** shell per session and only for that
+/// shell's own buttons, so which shells are taken decides which paddle works
+/// (measured 2026-10-14). The left shell goes first when both are taken: the
+/// reference sketch connects "the LEFT first + handshake (a signal to the
+/// right), then the right".
+pub fn pick_shifter(
+    controllers: Vec<DeviceInfo>,
+    mode: crate::config::PuckMode,
+) -> Vec<DeviceInfo> {
+    use crate::config::PuckMode;
+    let mut ordered = controllers;
+    ordered.sort_by_key(|device| match device.zwift_controller() {
+        Some(zwift::ControllerKind::ClickV2Left) => 0,
+        Some(zwift::ControllerKind::ClickV2Right) => 2,
+        _ => 1,
+    });
+    let wanted = match mode {
+        PuckMode::Both => return ordered,
+        PuckMode::Left => zwift::ControllerKind::ClickV2Left,
+        PuckMode::Right => zwift::ControllerKind::ClickV2Right,
+    };
+    // Keep the wanted shell when it is there; otherwise keep the single one that
+    // was found, so a lone shell of the other side is still usable.
+    match ordered
+        .iter()
+        .position(|device| device.zwift_controller() == Some(wanted))
+    {
+        Some(index) => vec![ordered.swap_remove(index)],
+        None if ordered.len() > 1 => {
+            ordered.truncate(1);
+            ordered
+        }
+        None => ordered,
+    }
+}
+
 /// A readable name for a Zwift controller.
 pub fn controller_label(device: &DeviceInfo) -> String {
     device
@@ -1244,7 +1329,21 @@ pub fn controller_label(device: &DeviceInfo) -> String {
         .unwrap_or_else(|| device.name.clone())
 }
 
+/// A readable name for a device id in the cached scan — with two Click shells
+/// in one session, "which shell" is what a log line has to say, and the raw id
+/// (`hci0/dev_…`) says it to nobody.
+pub fn device_label(devices: &[DeviceInfo], id: &str) -> String {
+    devices
+        .iter()
+        .find(|device| device.id == id)
+        .map(controller_label)
+        .unwrap_or_else(|| id.to_string())
+}
+
 /// The shifting view of a Zwift controller.
+///
+/// The name is all it carries: since a press is an edge and the direction comes
+/// from the button bit, the shell's side decides nothing.
 pub fn shift_controller(device: &DeviceInfo) -> shift::Controller {
     let kind = device.zwift_controller();
     shift::Controller {
@@ -1252,13 +1351,80 @@ pub fn shift_controller(device: &DeviceInfo) -> shift::Controller {
         label: kind
             .map(|kind| kind.label().to_string())
             .unwrap_or_else(|| device.name.clone()),
-        side: kind.and_then(|kind| kind.shell_side()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Click v2 shell with the manufacturer byte that names its kind.
+    fn puck(id: &str, kind: u8) -> DeviceInfo {
+        DeviceInfo {
+            id: id.to_string(),
+            name: "Zwift Click".into(),
+            rssi: None,
+            services: Vec::new(),
+            advertises_ftms: false,
+            advertises_wahoo: false,
+            advertises_hrs: false,
+            manufacturer_data: vec![(zwift::ZWIFT_COMPANY_ID, vec![kind])],
+        }
+    }
+
+    /// Which shells are taken decides which paddle works, so the choice is
+    /// pinned here: right alone is the reliable configuration, the left goes
+    /// first when both are taken, and a lone shell of the other side is still
+    /// usable rather than dropped.
+    #[test]
+    fn the_puck_mode_decides_which_shells_are_connected() {
+        use crate::config::PuckMode;
+        let right = puck("right", 0x0A);
+        let left = puck("left", 0x0B);
+        let ids = |devices: Vec<DeviceInfo>| {
+            devices
+                .iter()
+                .map(|device| device.id.clone())
+                .collect::<Vec<_>>()
+        };
+
+        // The default: exactly the right shell, whatever the scan order was.
+        assert_eq!(
+            ids(pick_shifter(
+                vec![right.clone(), left.clone()],
+                PuckMode::Right
+            )),
+            vec!["right"]
+        );
+        assert_eq!(
+            ids(pick_shifter(
+                vec![left.clone(), right.clone()],
+                PuckMode::Right
+            )),
+            vec!["right"]
+        );
+        // The left on request, the left first when both are asked for.
+        assert_eq!(
+            ids(pick_shifter(
+                vec![right.clone(), left.clone()],
+                PuckMode::Left
+            )),
+            vec!["left"]
+        );
+        assert_eq!(
+            ids(pick_shifter(
+                vec![right.clone(), left.clone()],
+                PuckMode::Both
+            )),
+            vec!["left", "right"]
+        );
+        // A lone shell is taken as it is, even when the other side was asked for.
+        assert_eq!(ids(pick_shifter(vec![left], PuckMode::Right)), vec!["left"]);
+        assert_eq!(
+            ids(pick_shifter(vec![right], PuckMode::Left)),
+            vec!["right"]
+        );
+    }
 
     #[test]
     fn short_uuids_are_rendered_as_16_bit() {

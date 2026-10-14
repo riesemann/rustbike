@@ -68,9 +68,42 @@ pub const RIDE_ON_REQUESTS: [[u8; 8]; 2] = [
     [0x52, 0x69, 0x64, 0x65, 0x4F, 0x6E, 0x02, 0x00],
 ];
 
-/// The bare handshake the Zwift controllers get: "RideOn" without the version
-/// pair (the trailing two bytes do not seem to matter).
+/// The bare handshake: "RideOn" without its trailing pair.
 pub const RIDE_ON: [u8; 6] = [0x52, 0x69, 0x64, 0x65, 0x4F, 0x6E];
+
+/// The two bytes each controller kind answers to, from
+/// `OpenBikeControl/bikecontrol` (`ZwiftConstants`): the handshake is
+/// `RideOn` **plus** this pair, and the same source says outright that "the
+/// header has to be 7 bytes RIDEON + 2" — a bare `RideOn` is the wrong length
+/// for the Click v2.
+pub const START_CLICK: [u8; 2] = [0x01, 0x03];
+pub const START_CLICK_V2: [u8; 2] = [0x02, 0x03];
+pub const START_PLAY: [u8; 2] = [0x01, 0x04];
+
+/// The greeting one controller kind wants: `RideOn` + its own trailing pair.
+///
+/// A Zwift Click v2 stays mute until it is greeted, and the bare six-byte form
+/// is what the two shells went silent on.
+pub fn start_command(kind: Option<ControllerKind>) -> Vec<u8> {
+    let trailer: &[u8] = match kind {
+        Some(ControllerKind::ClickV1) => &START_CLICK,
+        Some(ControllerKind::ClickV2Left) | Some(ControllerKind::ClickV2Right) => &START_CLICK_V2,
+        Some(ControllerKind::Play) => &START_PLAY,
+        // The Ride answers to the Click v2 pair as well; anything unknown keeps
+        // the bare handshake rather than inventing bytes.
+        Some(ControllerKind::Ride) => &START_CLICK_V2,
+        Some(ControllerKind::Unknown(_)) | None => &[],
+    };
+    let mut frame = RIDE_ON.to_vec();
+    frame.extend_from_slice(trailer);
+    frame
+}
+
+/// The keep-alive a Zwift controller needs: command `0x00` with an empty varint
+/// field. The working ESP32 reference (`mLihs/Zwift-ClickControls`) sends this
+/// every 5 s — without it a Click sleeps after about a minute, and the same
+/// project notes it may be what pairs the **second** shell.
+pub const INFO_REQUEST: [u8; 3] = [0x00, 0x08, 0x00];
 
 // --------------------------------------------------------- controllers --
 
@@ -147,11 +180,16 @@ pub struct Keypad {
     pub plus: bool,
     /// The `−` button (left paddle on a Click v2).
     pub minus: bool,
+    /// The `B` button of a Click v2 right shell — the one button that works
+    /// **without** Zwift's daily unlock. BikeControl remaps it to "shift down"
+    /// in its right-side-only mode, so the rider keeps both directions while the
+    /// left paddle stays locked.
+    pub b: bool,
 }
 
 impl Keypad {
     pub fn any(&self) -> bool {
-        self.plus || self.minus
+        self.plus || self.minus || self.b
     }
 }
 
@@ -184,6 +222,8 @@ pub enum ControllerMessage {
 pub const RIDE_PADDLE_PLUS: u64 = 0x1000;
 /// The `−` paddle; the left puck is the one that reports it.
 pub const RIDE_PADDLE_MINUS: u64 = 0x100;
+/// The `B` button of a Click v2 right shell (bit set = not pressed).
+pub const RIDE_BUTTON_B: u64 = 0x20;
 /// The mask as it arrives with nothing pressed.
 pub const RIDE_IDLE_MASK: u64 = 0xFFFF_FFFF;
 
@@ -204,10 +244,12 @@ pub fn parse_controller_message(bytes: &[u8]) -> Option<ControllerMessage> {
                 .map(|level| ControllerMessage::Battery(*level))
         }
         MSG_CLICK_KEYPAD => {
+            // A Click v1 has two buttons and no face buttons.
             let fields = varint_fields(payload)?;
             Some(ControllerMessage::Keypad(Keypad {
                 plus: is_on(fields.get(&1)),
                 minus: is_on(fields.get(&2)),
+                b: false,
             }))
         }
         MSG_RIDE_KEYPAD => {
@@ -218,6 +260,7 @@ pub fn parse_controller_message(bytes: &[u8]) -> Option<ControllerMessage> {
             Some(ControllerMessage::Keypad(Keypad {
                 plus: mask & RIDE_PADDLE_PLUS == 0,
                 minus: mask & RIDE_PADDLE_MINUS == 0,
+                b: mask & RIDE_BUTTON_B == 0,
             }))
         }
         _ => None,
@@ -598,6 +641,12 @@ mod tests {
         assert!(plus.plus && !plus.minus, "a + press clears 0x1000");
         let minus = keypad(&[0x23, 0x08, 0xFF, 0xFD, 0xFF, 0xFF, 0x0F]);
         assert!(minus.minus && !minus.plus, "a - press clears 0x100");
+        // The face buttons of the right shell: `B` is 0x20 (cleared bit 5 of the
+        // 32-bit mask), and it is the one button that shifts without Zwift's
+        // daily unlock.
+        let b = keypad(&[0x23, 0x08, 0xDF, 0xFF, 0xFF, 0xFF, 0x0F]);
+        assert!(b.b, "a B press clears 0x20");
+        assert!(b.any() && !b.plus && !b.minus);
         // A frame that does not carry field 1 is treated as idle, not as a press…
         assert!(!keypad(&[0x23, 0x10, 0x01]).any());
         // … and a frame truncated inside its field is rejected outright.
@@ -637,6 +686,32 @@ mod tests {
             refused.value(0x08),
             Some(4),
             "result code 4 = not understood"
+        );
+    }
+
+    /// Every controller kind wants `RideOn` plus its own pair — a bare six-byte
+    /// frame is what the Click v2 shells answered with silence.
+    #[test]
+    fn each_controller_kind_gets_its_own_greeting() {
+        let ride_on = RIDE_ON.to_vec();
+        let mut click = ride_on.clone();
+        click.extend_from_slice(&START_CLICK);
+        let mut click_v2 = ride_on.clone();
+        click_v2.extend_from_slice(&START_CLICK_V2);
+        let mut play = ride_on.clone();
+        play.extend_from_slice(&START_PLAY);
+
+        assert_eq!(start_command(Some(ControllerKind::ClickV1)), click);
+        assert_eq!(start_command(Some(ControllerKind::ClickV2Left)), click_v2);
+        assert_eq!(start_command(Some(ControllerKind::ClickV2Right)), click_v2);
+        assert_eq!(start_command(Some(ControllerKind::Ride)), click_v2);
+        assert_eq!(start_command(Some(ControllerKind::Play)), play);
+        // Nothing invented for a kind we do not know.
+        assert_eq!(start_command(Some(ControllerKind::Unknown(0x7F))), ride_on);
+        assert_eq!(start_command(None), ride_on);
+        assert_eq!(
+            click_v2,
+            vec![0x52, 0x69, 0x64, 0x65, 0x4F, 0x6E, 0x02, 0x03]
         );
     }
 
