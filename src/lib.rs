@@ -4,6 +4,7 @@
 //! a trainer; the binary in `main.rs` is a thin shell around it.
 
 pub mod app;
+pub mod awake;
 pub mod ble;
 pub mod cli;
 pub mod config;

@@ -308,6 +308,9 @@ pub struct RustbikeApp {
     /// Fit the route into the viewport on the next frame (there is no viewport
     /// size yet when the app is constructed).
     fit_pending: bool,
+    /// Keeps the desktop from blanking the screen while the ride runs (KDE turned
+    /// it black mid-ride); held for the ride, not for the process.
+    awake: crate::awake::WakeHold,
     last_frame: Option<Instant>,
 }
 
@@ -367,6 +370,7 @@ impl RustbikeApp {
             },
         };
 
+        let keep_awake = config.ui.keep_awake;
         let mut app = Self {
             config,
             route,
@@ -403,6 +407,7 @@ impl RustbikeApp {
             last_frame: None,
             sim_speed_kmh,
             shift: ShiftMemory::new(0.0),
+            awake: crate::awake::WakeHold::new(keep_awake),
         };
         // Seed the running average from the road under the wheels, or the hint
         // would spend its first half-minute creeping towards the truth.
@@ -605,6 +610,12 @@ impl RustbikeApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         } else if self.session.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        // Hold the desktop's idle timer off for as long as the ride lasts (KDE
+        // blanked the screen in the middle of one). The ride starts itself, so
+        // the guard is taken on the first frame and given up when it ends.
+        if let Some(note) = self.awake.sync(self.engine.state()) {
+            self.note(note);
         }
     }
 

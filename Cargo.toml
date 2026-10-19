@@ -17,6 +17,7 @@ egui = "0.36.2"
 futures = "0.3.34"
 gpx = "0.10.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+keepawake = "0.6"
 roxmltree = "0.21.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.145"

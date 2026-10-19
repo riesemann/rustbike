@@ -67,6 +67,12 @@ shifter pucks (they only advertise once tapped), `+`/`-` shift a gear, `.`/`,`
 magnify/shrink the whole map (no zoom, so the tiles stay as they are). A drag
 pans and leaves the navigation view; the wheel zooms.
 
+While a ride is running the app asks the desktop to hold its idle timer, so the
+screen does not go black in the middle of one (measured on KDE with a 5-minute
+blank timeout — recovering it means getting off the bike). The request is taken
+when the ride starts and given up when it ends, and can be switched off with
+`[ui] keep_awake = false`; the log says whether the desktop granted it.
+
 ### Shifting at the handlebar
 
 On a **Zwift Click v2 pair**, `+` on the right shell shifts up and **`B` on the
