@@ -84,6 +84,9 @@ pub struct Session {
     last_hr: Option<u16>,
     /// The most recent telemetry, for the next engine tick.
     inputs: Inputs,
+    /// The scan window for the first scan, in seconds (the window's `--scan`, or
+    /// the configured value), so the log can say what it really used.
+    pub scan_seconds: u64,
     pub trainer_name: Option<String>,
     pub peers: Vec<String>,
     pub packets: u64,
@@ -91,10 +94,18 @@ pub struct Session {
 
 impl Session {
     /// Start the worker and begin scanning.
-    pub fn start(config: &Config) -> Result<Self> {
+    ///
+    /// `scan_seconds` overrides the configured scan window — the pucks only
+    /// advertise for a moment after a tap, so a rider who needs a longer window
+    /// than `[ble] scan_timeout_secs` gets one from the command line.
+    pub fn start(config: &Config, scan_seconds: Option<u64>) -> Result<Self> {
         let runtime = tokio::runtime::Runtime::new().context("building the tokio runtime")?;
+        let mut ble_config = ble_config(config);
+        if let Some(seconds) = scan_seconds {
+            ble_config.scan_timeout = std::time::Duration::from_secs(seconds.max(1));
+        }
         // `Ble::spawn` uses `tokio::spawn`, so it has to run inside the runtime.
-        let ble = runtime.block_on(async { Ble::spawn(ble_config(config)) });
+        let ble = runtime.block_on(async { Ble::spawn(ble_config) });
         Ok(Self {
             _runtime: runtime,
             ble,
@@ -109,6 +120,7 @@ impl Session {
             last_grade: None,
             last_hr: None,
             inputs: Inputs::default(),
+            scan_seconds: scan_seconds.unwrap_or(config.ble.scan_timeout_secs).max(1),
             trainer_name: None,
             peers: Vec::new(),
             packets: 0,

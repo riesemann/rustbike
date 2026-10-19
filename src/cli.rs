@@ -207,7 +207,7 @@ pub fn help() -> String {
          \x20   --grade <PCT>        slope the probe sends in percent (default 0)\n\
         \x20   --gear <N>           start gear for virtual shifting (1..24, default 12)\n\
          \x20   --seconds <N>        how long the probe streams after the slope (default 20)\n\
-         \x20   --scan <N>           how long to scan for devices, in seconds (default 4)\n\
+         \x20   --scan <N>           how long to scan for devices, in seconds (default: [ble] scan_timeout_secs)\n\
          \x20   --pucks <MODE>       Click v2 shell(s) to use: right | left | both\n\
          \x20   --trainer <NAME>     override the trainer name match\n\
          \x20   --hr <NAME>          override the heart-rate name match\n\

@@ -50,6 +50,14 @@ The Click v2 shells are chosen by `[shifting] pucks = "right" | "left" | "both"`
 in the config (`right` is the default and the reliable one, see below); the
 `--pucks` flag overrides it for the probe.
 
+The pucks sleep until a paddle is tapped, so the window's first scan can miss
+them: press `s` in the window to scan again — or give the scan more room with
+`--scan <seconds>` (which both the probe and the window now honour; the window
+otherwise uses `[ble] scan_timeout_secs`). A shell that BlueZ is already
+connecting to on its own answers our connect with `In Progress`; that is waited
+out and retried rather than reported, so one slow connection does not cost the
+ride its gears.
+
 The probe writes every notification it sees with the **device it came from** and
 a timestamp, greets each controller with the handshake its kind expects, and
 keeps the pucks awake (info request every 5 s). Without a puck it says so in red

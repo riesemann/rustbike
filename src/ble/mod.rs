@@ -539,8 +539,16 @@ impl Worker {
                     members.push(member);
                 }
                 Err(err) => {
+                    // A shell that will not connect is the failure a rider can fix
+                    // himself — the pucks only advertise after a tap — so the line
+                    // has to say how. Asking again costs one keystroke; guessing
+                    // costs a ride without gears.
+                    let hint = match target.role {
+                        Role::Controller => " (tap the shell, then press S to rescan)",
+                        _ => "",
+                    };
                     self.emit(Event::Error(format!(
-                        "{} {}: {err:#}",
+                        "{} {}: {err:#}{hint}",
                         target.role.as_str(),
                         target.id
                     )))
@@ -570,20 +578,14 @@ impl Worker {
         let Some(peripheral) = self.resolve(&target.id).await else {
             anyhow::bail!("not found (switch it on, then rescan)");
         };
-        if let Err(err) = peripheral
-            .connect_with_timeout(self.config.connect_timeout)
-            .await
-        {
+        if let Err(err) = connect_tolerant(&peripheral, self.config.connect_timeout).await {
             // A cached handle can point at a device object BlueZ has dropped;
             // re-resolve once before calling it gone.
             self.scan().await?;
             let Some(peripheral) = self.resolve(&target.id).await else {
                 anyhow::bail!("connect failed ({err:#}) and the device is gone");
             };
-            peripheral
-                .connect_with_timeout(self.config.connect_timeout)
-                .await
-                .map_err(|err| anyhow::anyhow!("connect failed: {err:#}"))?;
+            connect_tolerant(&peripheral, self.config.connect_timeout).await?;
         }
         self.subscribe_and_read(peripheral, target).await
     }
@@ -960,11 +962,64 @@ async fn open_member(
     target: &Target,
 ) -> anyhow::Result<(Member, Vec<Event>)> {
     let peripheral = find_peripheral(adapter, &target.id, config.scan_timeout).await?;
-    peripheral
-        .connect_with_timeout(config.connect_timeout)
-        .await
-        .map_err(|err| anyhow::anyhow!("connect failed: {err:#}"))?;
+    connect_tolerant(&peripheral, config.connect_timeout).await?;
     subscribe_member(peripheral, target, config).await
+}
+
+/// How many times one `connect` may be tried when BlueZ answers "In Progress",
+/// and how long to wait in between.
+///
+/// BlueZ connects to a device on its own as soon as it is asked to — and for a
+/// bonded one as soon as it advertises — so our own `Connect` can land while that
+/// is under way and come back as `org.bluez.Error.InProgress` instead of doing
+/// anything. Waiting a heartbeat and asking again is the whole fix; giving up
+/// costs a shifter shell, and without it the ride has no gears.
+const CONNECT_ATTEMPTS: u32 = 4;
+const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(800);
+
+/// Is this BlueZ saying "somebody is already connecting to it"?
+///
+/// The D-Bus error arrives as a message, not as a typed variant
+/// (`btleplug::Error::Other` wrapping the string "In Progress"), so this matches
+/// the text — deliberately as a plain-string function, so the real message can
+/// be pinned by a test.
+fn connecting_elsewhere(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    // Both spellings: the message BlueZ sends ("In Progress") and the D-Bus
+    // error name it comes from (`org.bluez.Error.InProgress`).
+    lower.contains("in progress")
+        || lower.contains("inprogress")
+        || lower.contains("already connected")
+        || lower.contains("busy")
+}
+
+/// Connect, tolerating a connection that BlueZ is already making.
+///
+/// Also checks first: after a retry the device is often connected already, and a
+/// second `Connect` on a connected device is itself an error.
+async fn connect_tolerant(peripheral: &Peripheral, timeout: Duration) -> anyhow::Result<()> {
+    let mut last: Option<btleplug::Error> = None;
+    for attempt in 1..=CONNECT_ATTEMPTS {
+        if peripheral.is_connected().await.unwrap_or(false) {
+            return Ok(());
+        }
+        match peripheral.connect_with_timeout(timeout).await {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                let worth_another =
+                    connecting_elsewhere(&err.to_string()) && attempt < CONNECT_ATTEMPTS;
+                last = Some(err);
+                if !worth_another {
+                    break;
+                }
+                tokio::time::sleep(CONNECT_RETRY_DELAY).await;
+            }
+        }
+    }
+    Err(match last {
+        Some(err) => anyhow::anyhow!("connect failed: {err:#}"),
+        None => anyhow::anyhow!("connect failed: no attempt was made"),
+    })
 }
 
 /// Discover, subscribe to every notify/indicate characteristic, greet a
@@ -1357,6 +1412,22 @@ pub fn shift_controller(device: &DeviceInfo) -> shift::Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BlueZ's answer when it is already connecting to the device itself is a
+    /// message, not a typed error, so the match is on text — and on the text it
+    /// really gave at the handlebar (2026-10-19: "controller
+    /// hci0/dev_…: connect failed: In Progress", with the shell then gone from
+    /// the scan). Everything that is *not* that answer must stay a real failure,
+    /// or a dead device would be retried forever.
+    #[test]
+    fn an_in_progress_connect_is_worth_another_try() {
+        assert!(connecting_elsewhere("In Progress"));
+        assert!(connecting_elsewhere("org.bluez.Error.InProgress"));
+        assert!(connecting_elsewhere("Already Connected"));
+        assert!(!connecting_elsewhere("Timed out after 20s"));
+        assert!(!connecting_elsewhere("Device not found"));
+        assert!(!connecting_elsewhere(""));
+    }
 
     /// A Click v2 shell with the manufacturer byte that names its kind.
     fn puck(id: &str, kind: u8) -> DeviceInfo {

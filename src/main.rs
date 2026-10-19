@@ -96,7 +96,7 @@ fn run() -> Result<()> {
     // `--no-ble` drives it synthetically, so the window can be exercised without
     // a trainer and without getting on the bike.
     let sim_speed_kmh = args.no_ble.then(|| args.speed.unwrap_or(25.0));
-    run_gui(config, route, profile, difficulty, sim_speed_kmh)
+    run_gui(config, route, profile, difficulty, sim_speed_kmh, args.scan)
 }
 
 /// Open the eframe window on a loaded route.
@@ -106,6 +106,7 @@ fn run_gui(
     profile: ElevationProfile,
     difficulty: f64,
     sim_speed_kmh: Option<f64>,
+    scan_seconds: Option<u64>,
 ) -> Result<()> {
     let climbs = ClimbList::from_profile(&profile, &config.profile);
     let options = eframe::NativeOptions {
@@ -125,8 +126,11 @@ fn run_gui(
                 route,
                 profile,
                 climbs,
-                difficulty,
-                sim_speed_kmh,
+                rustbike::app::Launch {
+                    difficulty,
+                    sim_speed_kmh,
+                    scan_seconds,
+                },
             )))
         }),
     )

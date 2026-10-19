@@ -314,6 +314,23 @@ pub struct RustbikeApp {
     last_frame: Option<Instant>,
 }
 
+/// What the command line decides for this run, kept together so the window's
+/// constructor does not grow one parameter per flag.
+///
+/// Every mode flag has to reach the GUI (a flag honoured only by the headless
+/// paths silently does nothing exactly where the rider needs it), so they are
+/// threaded through here rather than read from the config inside the window.
+#[derive(Debug, Clone, Copy)]
+pub struct Launch {
+    /// `--difficulty`, already resolved against the config.
+    pub difficulty: f64,
+    /// `--no-ble`: drive the ride synthetically at this speed instead of
+    /// touching the radio.
+    pub sim_speed_kmh: Option<f64>,
+    /// `--scan`: how long the first scan for devices may take.
+    pub scan_seconds: Option<u64>,
+}
+
 impl RustbikeApp {
     pub fn new(
         _cc: &eframe::CreationContext<'_>,
@@ -321,9 +338,13 @@ impl RustbikeApp {
         route: Route,
         profile: ElevationProfile,
         climbs: ClimbList,
-        difficulty: f64,
-        sim_speed_kmh: Option<f64>,
+        launch: Launch,
     ) -> Self {
+        let Launch {
+            difficulty,
+            sim_speed_kmh,
+            scan_seconds,
+        } = launch;
         let min_zoom = config.tiles.min_zoom;
         let max_zoom = config.tiles.max_zoom;
         let cache_dir = config
@@ -355,11 +376,11 @@ impl RustbikeApp {
         // on the bike.
         let session = match sim_speed_kmh {
             Some(_) => None,
-            None => match Session::start(&config) {
+            None => match Session::start(&config, scan_seconds) {
                 Ok(session) => {
                     log.push_back(format!(
                         "scanning for \"{}\" ({} s) ...",
-                        config.trainer.name_match, config.ble.scan_timeout_secs
+                        config.trainer.name_match, session.scan_seconds
                     ));
                     Some(session)
                 }
