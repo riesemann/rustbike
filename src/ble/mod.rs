@@ -332,6 +332,10 @@ struct Member {
     /// Attempts since the link was last up — the first failure is reported, the
     /// repeats are not, or a strap lying switched off would log forever.
     attempts: u32,
+    /// A write to this device has already failed since the link came up. The
+    /// keep-alive keeps trying while the link is down; saying so once per outage
+    /// is information, saying it every five seconds is noise.
+    write_faulted: bool,
 }
 
 /// How often a dropped peer is retried, and how far the gap is allowed to grow.
@@ -665,16 +669,23 @@ impl Worker {
                         }
                     }
                     Some(Command::WritePeer { id, uuid, value }) => {
-                        match members.iter().find(|member| member.target.id == id) {
+                        match members.iter_mut().find(|member| member.target.id == id) {
                             Some(member) => {
                                 if let Err(err) =
                                     write_raw(&member.peripheral, uuid, &value).await
                                 {
-                                    self.emit(Event::Error(format!(
-                                        "write {uuid} to {}: {err:#}",
-                                        member.info.name
-                                    )))
-                                    .await;
+                                    // Once per outage: the keep-alive fires every
+                                    // 5 s, and a link that is down for twenty
+                                    // seconds must not fill the log with the same
+                                    // failure four times (measured: it did).
+                                    if !member.write_faulted {
+                                        member.write_faulted = true;
+                                        self.emit(Event::Error(format!(
+                                            "write {uuid} to {}: {err:#}",
+                                            member.info.name
+                                        )))
+                                        .await;
+                                    }
                                 }
                             }
                             None => {
@@ -808,6 +819,9 @@ impl Worker {
                             Ok(true) => {
                                 member.down = 0;
                                 member.errors = 0;
+                                // The link is up: a later outage may report a
+                                // write failure again.
+                                member.write_faulted = false;
                             }
                             Ok(false) => {
                                 member.errors = 0;
@@ -973,16 +987,63 @@ async fn open_member(
     target: &Target,
     cached: Option<Peripheral>,
 ) -> anyhow::Result<(Member, Vec<Event>)> {
+    let started = tokio::time::Instant::now();
+
+    // The handle the member already had: BlueZ only drops the device object of an
+    // *unpaired* peripheral, so it is often still good, and that skips a
+    // discovery scan which would compete with the streams of the devices that are
+    // still connected. It gets a **short** timeout, though: a stale handle makes
+    // BlueZ's `Connect` hang for the whole connect timeout (measured: a reconnect
+    // took 19 s that way, on a shell that was awake and advertising the whole
+    // time), and when the handle is stale the fresh look below is what finds it.
     if let Some(peripheral) = cached
         && peripheral.properties().await.is_ok()
-        && let Ok(()) = connect_tolerant(&peripheral, config.connect_timeout).await
+        && let Ok(()) =
+            connect_tolerant(&peripheral, peer_connect_timeout(config.connect_timeout)).await
     {
-        return subscribe_member(peripheral, target, config).await;
+        let (member, mut notes) = subscribe_member(peripheral, target, config).await?;
+        notes.push(Event::Note(back_after(
+            &member,
+            started.elapsed(),
+            "the handle it had",
+        )));
+        return Ok((member, notes));
     }
+
+    // A fresh look — short on purpose: the configured scan window is sized for
+    // waking sleeping pucks at the start of a ride, not for every reconnect.
     let scan_timeout = reconnect_scan_timeout(config.scan_timeout);
     let peripheral = find_peripheral(adapter, &target.id, scan_timeout).await?;
-    connect_tolerant(&peripheral, config.connect_timeout).await?;
-    subscribe_member(peripheral, target, config).await
+    connect_tolerant(&peripheral, peer_connect_timeout(config.connect_timeout)).await?;
+    let (member, mut notes) = subscribe_member(peripheral, target, config).await?;
+    notes.push(Event::Note(back_after(
+        &member,
+        started.elapsed(),
+        "a fresh scan",
+    )));
+    Ok((member, notes))
+}
+
+/// What a returned peer says about its way back, so the next log can tell a fast
+/// recovery from a slow one — and which of the two paths did the work.
+fn back_after(member: &Member, took: std::time::Duration, how: &str) -> String {
+    format!(
+        "reconnect: {} {} back via {how} after {:.1} s",
+        member.target.role.as_str(),
+        member.info.name,
+        took.as_secs_f32()
+    )
+}
+
+/// How long a *reconnect* may spend on one connect attempt.
+///
+/// A peer's link comes back in a second or two, or the peer is asleep; a 20 s
+/// attempt only delays finding that out, and while it runs the gears are gone.
+/// (Measured on a Click v2 that drops its link about once a minute.)
+const PEER_CONNECT_MAX: Duration = Duration::from_secs(8);
+
+fn peer_connect_timeout(configured: Duration) -> Duration {
+    configured.min(PEER_CONNECT_MAX)
 }
 
 /// How long a *reconnect* may scan for a device that has to come back.
@@ -1131,6 +1192,7 @@ async fn subscribe_member(
         reconnecting: false,
         retry_at: None,
         attempts: 0,
+        write_faulted: false,
     };
     Ok((member, notes))
 }

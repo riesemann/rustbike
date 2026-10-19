@@ -99,6 +99,16 @@ frame re-arms it), and the pair's relay of the same press is swallowed.
 A `Click` (v1), a `Zwift Play` or a `Ride` works as it always did — direction
 from the button bit, `+` up, `-` down.
 
+**A Click v2 drops its link on its own if Zwift never unlocked it** — its LED
+flashes blue ("ready to pair") for the whole ride, and after a while the link
+goes. That is the device, not this app: BikeControl's troubleshooting puts it as
+"if you don't [connect it once in the Zwift app] BikeControl will need to
+reconnect every minute". So the app treats a dropped shell as routine and brings
+it back in a second or two (the log says which path and how long it took).
+Connecting the shell in the Zwift app for a few seconds unlocks it for about a
+day, after which it stays up — that is the only way to avoid the reconnect
+entirely.
+
 The right-hand column carries the shifting hint: an arrow and a green-to-red
 colour for what the next 150 m do to the gradient, how many gears that is worth,
 and underneath it a magnified window on the real elevation profile — the stretch
