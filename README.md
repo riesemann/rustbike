@@ -63,6 +63,12 @@ a timestamp, greets each controller with the handshake its kind expects, and
 keeps the pucks awake (info request every 5 s). Without a puck it says so in red
 rather than letting a rider click into the void.
 
+A **running ride** does the same for its shells — an info request every 5 s and
+the full greeting every 30 s, from the moment the shell connects. A Zwift Click
+falls asleep after about a minute without one, and a sleeping shell is a ride
+without gears; the probe always had this, the ride path did not, which the first
+long ride test showed as a link that kept dropping and coming back.
+
 `--no-ble` never touches the radio and drives the ride synthetically at `--speed`
 km/h (default 25), so the window can be exercised without a trainer and without
 getting on the bike: the marker walks the route, the profile playhead follows,
