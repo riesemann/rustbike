@@ -1058,16 +1058,27 @@ fn reconnect_scan_timeout(configured: Duration) -> Duration {
     configured.min(RECONNECT_SCAN_MAX)
 }
 
-/// How many times one `connect` may be tried when BlueZ answers "In Progress",
-/// and how long to wait in between.
+/// How many times one `connect` may be tried when BlueZ refuses to start a third
+/// one, how long to wait in between, and how long each wait for the connection
+/// BlueZ is already making may last.
 ///
-/// BlueZ connects to a device on its own as soon as it is asked to — and for a
-/// bonded one as soon as it advertises — so our own `Connect` can land while that
-/// is under way and come back as `org.bluez.Error.InProgress` instead of doing
-/// anything. Waiting a heartbeat and asking again is the whole fix; giving up
-/// costs a shifter shell, and without it the ride has no gears.
-const CONNECT_ATTEMPTS: u32 = 4;
+/// BlueZ connects a known device on its own the moment it advertises, and it
+/// answers `org.bluez.Error.InProgress` while that (or a pairing) is under way:
+/// its `dev_connect` returns InProgress when `dev->connect` is set or when the
+/// device is bonding, and returns *success* instead when the link is already up.
+/// So another `Connect` only repeats the same answer — the attempt being waited
+/// for is ours as well (measured at the handlebar and headless: InProgress
+/// persisted for tens of seconds, on the shifter shell **and** on the heart-rate
+/// strap, and `is_connected()` became true by itself).
+const CONNECT_ATTEMPTS: u32 = 3;
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(800);
+const CONNECT_WAIT_STEP: Duration = Duration::from_millis(250);
+const CONNECT_WAIT_MAX: Duration = Duration::from_secs(12);
+
+/// The whole tolerant connect may take this long. A link that is coming back
+/// does so in seconds; past this the peer is asleep and the caller should hear
+/// about it instead of blocking the reconnect queue.
+const CONNECT_BUDGET: Duration = Duration::from_secs(20);
 
 /// Is this BlueZ saying "somebody is already connecting to it"?
 ///
@@ -1087,24 +1098,42 @@ fn connecting_elsewhere(error: &str) -> bool {
 
 /// Connect, tolerating a connection that BlueZ is already making.
 ///
-/// Also checks first: after a retry the device is often connected already, and a
+/// Checks first: after a wait the device is often connected already, and a
 /// second `Connect` on a connected device is itself an error.
 async fn connect_tolerant(peripheral: &Peripheral, timeout: Duration) -> anyhow::Result<()> {
+    let started = tokio::time::Instant::now();
     let mut last: Option<btleplug::Error> = None;
     for attempt in 1..=CONNECT_ATTEMPTS {
-        if peripheral.is_connected().await.unwrap_or(false) {
+        if link_is_up(peripheral).await {
             return Ok(());
         }
-        match peripheral.connect_with_timeout(timeout).await {
+        let remaining = CONNECT_BUDGET.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break;
+        }
+        match peripheral
+            .connect_with_timeout(timeout.min(remaining))
+            .await
+        {
             Ok(()) => return Ok(()),
             Err(err) => {
-                let worth_another =
-                    connecting_elsewhere(&err.to_string()) && attempt < CONNECT_ATTEMPTS;
+                let retryable = connecting_elsewhere(&err.to_string());
                 last = Some(err);
-                if !worth_another {
+                if !retryable {
                     break;
                 }
-                tokio::time::sleep(CONNECT_RETRY_DELAY).await;
+                // Wait for the connection BlueZ is already making, rather than
+                // asking for another one (which would only repeat the answer).
+                let left = CONNECT_BUDGET.saturating_sub(started.elapsed());
+                if left.is_zero() {
+                    break;
+                }
+                if wait_until_up(peripheral, CONNECT_WAIT_MAX.min(left)).await {
+                    return Ok(());
+                }
+                if attempt < CONNECT_ATTEMPTS {
+                    tokio::time::sleep(CONNECT_RETRY_DELAY).await;
+                }
             }
         }
     }
@@ -1112,6 +1141,24 @@ async fn connect_tolerant(peripheral: &Peripheral, timeout: Duration) -> anyhow:
         Some(err) => anyhow::anyhow!("connect failed: {err:#}"),
         None => anyhow::anyhow!("connect failed: no attempt was made"),
     })
+}
+
+/// Poll the link until it is up, and report whether it got there.
+async fn wait_until_up(peripheral: &Peripheral, max: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + max;
+    while tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(CONNECT_WAIT_STEP).await;
+        if link_is_up(peripheral).await {
+            return true;
+        }
+    }
+    false
+}
+
+/// Does BlueZ consider this device connected? A failed property read counts as
+/// "no" — a device object that has gone away cannot be connected.
+async fn link_is_up(peripheral: &Peripheral) -> bool {
+    peripheral.is_connected().await.unwrap_or(false)
 }
 
 /// Discover, subscribe to every notify/indicate characteristic, greet a
