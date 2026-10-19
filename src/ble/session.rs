@@ -12,12 +12,15 @@
 
 use anyhow::{Context, Result};
 
+use std::time::{Duration, Instant};
+
 use crate::ble::ftms::{self, StopAction};
 use crate::ble::hrs::Contact;
-use crate::ble::shift::{Controller as ShiftController, Ignored, Press, Shifter};
+use crate::ble::shift::{Controller as ShiftController, Ignored, Press, RepeatLog, Shifter};
+use crate::ble::zwift::ControllerKind;
 use crate::ble::{
     Ble, Command, DeviceInfo, Event, Role, SessionInfo, Target, ble_config, controller_label,
-    pick_controllers, pick_shifter, pick_strap, pick_trainer, shift_controller, uuids,
+    pick_controllers, pick_shifter, pick_strap, pick_trainer, shift_controller, uuids, zwift,
 };
 use crate::config::{Config, PuckMode};
 use crate::ride::Inputs;
@@ -84,6 +87,13 @@ pub struct Session {
     last_hr: Option<u16>,
     /// The most recent telemetry, for the next engine tick.
     inputs: Inputs,
+    /// Condenses a press's repeat frames into one line (see [`RepeatLog`]).
+    repeats: RepeatLog,
+    /// The shells taking part, with their kind — the keep-alive needs to know who
+    /// to nudge.
+    controllers: Vec<(String, Option<ControllerKind>)>,
+    /// The shells' keep-alive clock (see [`Keepalive`]).
+    keepalive: Keepalive,
     /// The scan window for the first scan, in seconds (the window's `--scan`, or
     /// the configured value), so the log can say what it really used.
     pub scan_seconds: u64,
@@ -120,6 +130,9 @@ impl Session {
             last_grade: None,
             last_hr: None,
             inputs: Inputs::default(),
+            repeats: RepeatLog::default(),
+            controllers: Vec::new(),
+            keepalive: Keepalive::default(),
             scan_seconds: scan_seconds.unwrap_or(config.ble.scan_timeout_secs).max(1),
             trainer_name: None,
             peers: Vec::new(),
@@ -209,7 +222,40 @@ impl Session {
         while let Some(event) = self.ble.poll() {
             self.handle(event, &mut out);
         }
+        self.nudge_shells();
         out
+    }
+
+    /// Keep the shells awake.
+    ///
+    /// A Zwift Click falls asleep after about a minute without an info request —
+    /// that is the reference implementation's finding and the reason its ESP32
+    /// port sends one every 5 s, with the full greeting every 30 s. The probe has
+    /// done this from the start; the ride path did not, and a ride lasts an hour:
+    /// on the first ride test the shell's link kept dropping and coming back.
+    /// "The reconnect works" is not a fix — not letting it fall asleep is.
+    fn nudge_shells(&mut self) {
+        if !self.send_on_connect || self.controllers.is_empty() || self.phase == Phase::Scanning {
+            return;
+        }
+        let Some(greeting) = self.keepalive.due(Instant::now()) else {
+            return;
+        };
+        // The greeting frame carries the role's own trailer, so the kind has to
+        // come along (`02 03` for the v2 pair, `01 03` for a Click, `01 04` for a
+        // Play); the plain nudge is one frame for all of them.
+        for (id, kind) in &self.controllers {
+            let value = if greeting {
+                zwift::start_command(*kind)
+            } else {
+                zwift::INFO_REQUEST.to_vec()
+            };
+            self.ble.send_now(Command::WritePeer {
+                id: id.clone(),
+                uuid: uuids::VS_WRITE,
+                value,
+            });
+        }
     }
 
     fn handle(&mut self, event: Event, out: &mut Vec<SessionEvent>) {
@@ -283,6 +329,9 @@ impl Session {
                             label: name.clone(),
                         });
                     self.shifter.add_controller(controller);
+                    // A shell that just came back gets its first nudge one
+                    // interval from now, and the 30 s greeting rhythm starts over.
+                    self.keepalive.rearm(Instant::now());
                 }
                 let label = format!("{} {name}", role.as_str());
                 if !self.peers.contains(&label) {
@@ -340,6 +389,7 @@ impl Session {
                 match self.shifter.press(&id, message, std::time::Instant::now()) {
                     Press::Shift(shift) => {
                         self.send_shift(&shift);
+                        self.repeats.shifted();
                         out.push(SessionEvent::Shift {
                             gear: shift.gear,
                             harder: shift.direction == "harder",
@@ -348,15 +398,29 @@ impl Session {
                     }
                     // A press that shifted nothing is worth a line: a shifter
                     // that swallows a real press in silence is the one fault a
-                    // rider cannot tell from a dead battery.
+                    // rider cannot tell from a dead battery. One line per
+                    // *burst*, though — a press is 5-15 identical frames, and a
+                    // page of "press ignored" hides the gear changes it sits
+                    // between.
                     Press::Ignored(reason @ Ignored::Repeat) => {
-                        out.push(SessionEvent::Note(format!(
-                            "{}: press ignored — {}",
-                            self.label_of(&id),
-                            reason.as_str()
-                        )));
+                        if self.repeats.repeated() {
+                            out.push(SessionEvent::Note(format!(
+                                "{}: press ignored — {}",
+                                self.label_of(&id),
+                                reason.as_str()
+                            )));
+                        }
                     }
-                    Press::Ignored(_) => {}
+                    Press::Ignored(_) => {
+                        // Every paddle released: a burst that never shifted gets
+                        // its number here, where it can still be read as one.
+                        if let Some(frames) = self.repeats.released() {
+                            out.push(SessionEvent::Note(format!(
+                                "{}: {frames} frames of one press did not shift",
+                                self.label_of(&id)
+                            )));
+                        }
+                    }
                 }
             }
             Event::Bike(data) => {
@@ -410,6 +474,10 @@ impl Session {
             targets.push(Target::new(strap.id.clone(), Role::Strap));
         }
         let controllers = pick_shifter(pick_controllers(&self.devices, &trainer.id), self.pucks);
+        self.controllers = controllers
+            .iter()
+            .map(|device| (device.id.clone(), device.zwift_controller()))
+            .collect();
         for controller in &controllers {
             out.push(SessionEvent::Note(format!(
                 "puck: {} [{}]",
@@ -433,5 +501,85 @@ impl Session {
             uuid: uuids::VS_WRITE,
             value: shift.frame.clone(),
         });
+    }
+}
+
+/// How often a connected shell is nudged, and after how many nudges it gets the
+/// full greeting again.
+///
+/// A Zwift Click goes to sleep after about a minute without either (the ESP32
+/// reference sends an info request every 5 s and greets every 30 s), and a
+/// sleeping shell is a ride without gears.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
+const KEEPALIVE_GREET_TICKS: u64 = 6;
+
+/// The shells' keep-alive clock.
+///
+/// Separate from the driving loop so the rhythm is testable with synthetic
+/// instants: the failure it prevents (a shell that quietly stops answering) is
+/// invisible for a minute and then looks like a BLE fault.
+#[derive(Debug, Default)]
+struct Keepalive {
+    /// When the next nudge is due; `None` until a shell is connected.
+    next_at: Option<Instant>,
+    /// Nudges since the shell connected, counted for the greeting rhythm.
+    ticks: u64,
+}
+
+impl Keepalive {
+    /// A shell connected (or came back): start the clock over.
+    fn rearm(&mut self, now: Instant) {
+        self.next_at = Some(now + KEEPALIVE_INTERVAL);
+        self.ticks = 0;
+    }
+
+    /// Is a nudge due, and is it the greeter? `None` while nothing is due.
+    fn due(&mut self, now: Instant) -> Option<bool> {
+        let next = self.next_at?;
+        if now < next {
+            return None;
+        }
+        self.next_at = Some(now + KEEPALIVE_INTERVAL);
+        self.ticks += 1;
+        Some(self.ticks.is_multiple_of(KEEPALIVE_GREET_TICKS))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rhythm the sleeping shell is defended with: a nudge every five
+    /// seconds, the greeting frame on every sixth one — and no burst of nudges
+    /// when the clock was never started.
+    #[test]
+    fn the_shells_are_nudged_every_five_seconds_and_greeted_every_thirty() {
+        let start = Instant::now();
+        let mut keep = Keepalive::default();
+        assert_eq!(keep.due(start), None, "nothing before a shell connected");
+
+        keep.rearm(start);
+        assert_eq!(keep.due(start), None, "not on the very first frame");
+        assert_eq!(
+            keep.due(start + Duration::from_secs(4)),
+            None,
+            "four seconds is not five"
+        );
+        assert_eq!(keep.due(start + KEEPALIVE_INTERVAL), Some(false));
+
+        let mut greetings = 0;
+        for tick in 2..=KEEPALIVE_GREET_TICKS {
+            if keep.due(start + KEEPALIVE_INTERVAL * tick as u32) == Some(true) {
+                greetings += 1;
+            }
+        }
+        assert_eq!(greetings, 1, "exactly every sixth nudge greets again");
+
+        // A shell that reconnects starts the rhythm over instead of firing the
+        // greeting it was already owed.
+        let reconnected = start + Duration::from_secs(31);
+        keep.rearm(reconnected);
+        assert_eq!(keep.due(reconnected), None);
+        assert_eq!(keep.due(reconnected + KEEPALIVE_INTERVAL), Some(false));
     }
 }

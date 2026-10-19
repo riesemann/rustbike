@@ -311,6 +311,8 @@ pub struct RustbikeApp {
     /// Keeps the desktop from blanking the screen while the ride runs (KDE turned
     /// it black mid-ride); held for the ride, not for the process.
     awake: crate::awake::WakeHold,
+    /// When the window opened, so every log line can carry the ride's clock.
+    started: Instant,
     last_frame: Option<Instant>,
 }
 
@@ -429,6 +431,7 @@ impl RustbikeApp {
             sim_speed_kmh,
             shift: ShiftMemory::new(0.0),
             awake: crate::awake::WakeHold::new(keep_awake),
+            started: Instant::now(),
         };
         // Seed the running average from the road under the wheels, or the hint
         // would spend its first half-minute creeping towards the truth.
@@ -462,7 +465,12 @@ impl RustbikeApp {
 
     fn note(&mut self, text: String) {
         // Also to stdout: with the window up, the terminal is the only place the
-        // BLE conversation can be read (and piped into a log file).
+        // BLE conversation can be read (and piped into a log file). Timestamped
+        // with the ride's own clock, because "the link keeps dropping" is only
+        // answerable as "dropping every 40 seconds" — and a log that cannot say
+        // when is a log that cannot say why.
+        let elapsed = self.started.elapsed().as_secs();
+        let text = format!("[{:02}:{:02}] {text}", elapsed / 60, elapsed % 60);
         println!("{text}");
         self.log.push_back(text);
         while self.log.len() > LOG_LINES {

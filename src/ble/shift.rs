@@ -90,6 +90,51 @@ impl Ignored {
     }
 }
 
+/// Condenses one press's repeat frames into a single log line.
+///
+/// A press does not arrive as one frame: the puck repeats it while the paddle is
+/// down (measured at the handlebar: **5–15** identical frames per press, plus the
+/// pair's relay). Printing a line per frame buries the faults the log exists for
+/// — the first ride test produced pages of "press ignored" around the gear
+/// changes, which is exactly backwards. So a burst reports itself once, and the
+/// number of swallowed frames is only mentioned when the burst produced *no*
+/// shift, because that is the case worth looking at.
+#[derive(Debug, Default)]
+pub struct RepeatLog {
+    frames: u32,
+    reported: bool,
+    shifted: bool,
+}
+
+impl RepeatLog {
+    /// A repeat frame arrived. `true` when it is the first of its burst.
+    pub fn repeated(&mut self) -> bool {
+        self.frames += 1;
+        if self.reported {
+            return false;
+        }
+        self.reported = true;
+        true
+    }
+
+    /// The burst shifted a gear: its repeats are accounted for.
+    pub fn shifted(&mut self) {
+        self.frames = 0;
+        self.reported = false;
+        self.shifted = true;
+    }
+
+    /// Every paddle is released. Returns the number of repeat frames that arrived
+    /// without a shift, when there were any.
+    pub fn released(&mut self) -> Option<u32> {
+        let unanswered = (!self.shifted && self.frames > 0).then_some(self.frames);
+        self.frames = 0;
+        self.reported = false;
+        self.shifted = false;
+        unanswered
+    }
+}
+
 /// The press the shifter is in right now.
 struct Held {
     /// `+1` or `-1`.
@@ -584,6 +629,25 @@ mod tests {
         let shift =
             shifted(shifter.press("right", plus(), Instant::now())).expect("a single shell shifts");
         assert_eq!(shift.gear, 13);
+    }
+
+    /// A press arrives as a burst of identical frames: the log has to say
+    /// something about the burst, not about every frame of it — and the one case
+    /// worth a number is a burst that never produced a shift.
+    #[test]
+    fn a_burst_of_repeats_reports_itself_once() {
+        let mut log = RepeatLog::default();
+        assert!(log.repeated(), "the first frame of the burst is reported");
+        let silent: Vec<bool> = (0..9).map(|_| log.repeated()).collect();
+        assert!(
+            silent.iter().all(|reported| !reported),
+            "the rest of the burst stays quiet"
+        );
+        assert_eq!(log.released(), Some(10), "ten frames, no shift");
+
+        log.repeated();
+        log.shifted();
+        assert_eq!(log.released(), None, "a burst that shifted needs no number");
     }
 
     #[test]

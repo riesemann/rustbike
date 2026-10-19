@@ -876,9 +876,13 @@ impl Worker {
                             let adapter = self.adapter.clone();
                             let config = self.config.clone();
                             let target = member.target.clone();
+                            // The handle the member had: tried before any scan,
+                            // so a blink does not start a discovery mid-ride.
+                            let cached = member.peripheral.clone();
                             let tx = reconnect_tx.clone();
                             tokio::spawn(async move {
-                                let result = open_member(&adapter, &config, &target).await;
+                                let result =
+                                    open_member(&adapter, &config, &target, Some(cached)).await;
                                 let _ = tx.send(Reconnect { index, result }).await;
                             });
                             break;
@@ -956,14 +960,41 @@ async fn find_peripheral(
 /// because a connect takes seconds and doing it inside the session loop would
 /// stall every other device's stream — long enough to trip the trainer's silence
 /// rule and end the whole session.
+///
+/// `cached` is the handle the member already had. It is tried first, and that is
+/// not a shortcut but the difference between a blip and a hole: a discovery scan
+/// takes seconds, and during a ride the scan competes with the streams of the
+/// devices that are still connected. BlueZ only drops the device object of an
+/// *unpaired* peripheral, so a scan is sometimes unavoidable — but it is the
+/// second choice, and a short one.
 async fn open_member(
     adapter: &Adapter,
     config: &BleConfig,
     target: &Target,
+    cached: Option<Peripheral>,
 ) -> anyhow::Result<(Member, Vec<Event>)> {
-    let peripheral = find_peripheral(adapter, &target.id, config.scan_timeout).await?;
+    if let Some(peripheral) = cached
+        && peripheral.properties().await.is_ok()
+        && let Ok(()) = connect_tolerant(&peripheral, config.connect_timeout).await
+    {
+        return subscribe_member(peripheral, target, config).await;
+    }
+    let scan_timeout = reconnect_scan_timeout(config.scan_timeout);
+    let peripheral = find_peripheral(adapter, &target.id, scan_timeout).await?;
     connect_tolerant(&peripheral, config.connect_timeout).await?;
     subscribe_member(peripheral, target, config).await
+}
+
+/// How long a *reconnect* may scan for a device that has to come back.
+///
+/// Deliberately capped even when the configured window is long: a rider who gives
+/// the first scan 20 seconds (to wake sleeping pucks) does not want a 20-second
+/// discovery — with the trainer's stream unread in the meantime — every time a
+/// shell blinks.
+const RECONNECT_SCAN_MAX: Duration = Duration::from_secs(5);
+
+fn reconnect_scan_timeout(configured: Duration) -> Duration {
+    configured.min(RECONNECT_SCAN_MAX)
 }
 
 /// How many times one `connect` may be tried when BlueZ answers "In Progress",
