@@ -97,6 +97,12 @@ pub struct Session {
     /// The scan window for the first scan, in seconds (the window's `--scan`, or
     /// the configured value), so the log can say what it really used.
     pub scan_seconds: u64,
+    /// A shell is expected but has not reported in yet.
+    shell_missing: bool,
+    /// Start-up rescans spent on a shell that was not there yet.
+    rescans: u32,
+    /// When a scan last started, so the automatic retry waits its turn.
+    last_rescan: Option<Instant>,
     pub trainer_name: Option<String>,
     pub peers: Vec<String>,
     pub packets: u64,
@@ -134,6 +140,11 @@ impl Session {
             controllers: Vec::new(),
             keepalive: Keepalive::default(),
             scan_seconds: scan_seconds.unwrap_or(config.ble.scan_timeout_secs).max(1),
+            // A shell is what this session expects from the start; the first
+            // `connect_group` confirms or clears it.
+            shell_missing: true,
+            rescans: 0,
+            last_rescan: None,
             trainer_name: None,
             peers: Vec::new(),
             packets: 0,
@@ -212,6 +223,8 @@ impl Session {
         self.phase = Phase::Scanning;
         self.last_grade = None;
         self.shifter.set_controllers(Vec::new());
+        self.shell_missing = !self.controllers.is_empty() || self.shell_missing;
+        self.last_rescan = Some(Instant::now());
         self.ble.send_now(Command::Disconnect);
         self.ble.send_now(Command::Scan);
     }
@@ -223,7 +236,40 @@ impl Session {
             self.handle(event, &mut out);
         }
         self.nudge_shells();
+        if let Some(note) = self.rescan_for_a_missing_shell() {
+            out.push(note);
+        }
         out
+    }
+
+    /// Scan again when a shell is expected but has not come in yet.
+    ///
+    /// The pucks sleep until a paddle is tapped, and their connect state can be
+    /// refused for half a minute even when they *are* advertising — so a rider who
+    /// waited at the start used to have to notice the hint and press `s` himself.
+    /// Before the ride is under way a rescan costs nothing (nothing is pedalled
+    /// yet, the trainer reconnects and the checklist is still waiting); while the
+    /// rider is turning the pedals it would cost a live session, so it never
+    /// happens then — that call belongs to him (`s`).
+    fn rescan_for_a_missing_shell(&mut self) -> Option<SessionEvent> {
+        if self.phase == Phase::Scanning {
+            return None;
+        }
+        let since_last = self.last_rescan.map(|at| at.elapsed());
+        if !should_rescan(
+            self.shell_missing,
+            self.inputs.speed_kmh > RESCAN_MAX_KMH,
+            self.rescans,
+            since_last,
+        ) {
+            return None;
+        }
+        self.rescans += 1;
+        self.rescan();
+        Some(SessionEvent::Note(format!(
+            "no shifter yet - scanning again ({}/{})",
+            self.rescans, RESCAN_ATTEMPTS
+        )))
     }
 
     /// Keep the shells awake.
@@ -332,6 +378,8 @@ impl Session {
                     // A shell that just came back gets its first nudge one
                     // interval from now, and the 30 s greeting rhythm starts over.
                     self.keepalive.rearm(Instant::now());
+                    // The shell is here; no reason to scan for it again.
+                    self.shell_missing = false;
                 }
                 let label = format!("{} {name}", role.as_str());
                 if !self.peers.contains(&label) {
@@ -474,6 +522,9 @@ impl Session {
             targets.push(Target::new(strap.id.clone(), Role::Strap));
         }
         let controllers = pick_shifter(pick_controllers(&self.devices, &trainer.id), self.pucks);
+        // Until a shell reports in, this session is missing one — and will scan
+        // again for it while nobody is pedalling.
+        self.shell_missing = true;
         self.controllers = controllers
             .iter()
             .map(|device| (device.id.clone(), device.zwift_controller()))
@@ -488,7 +539,8 @@ impl Session {
         }
         if controllers.is_empty() {
             out.push(SessionEvent::Note(
-                "no shifter pucks in the scan - tap both Click paddles, then press S to rescan"
+                "no shifter pucks in the scan - tap a Click paddle (the app scans \
+                 again by itself, or press S)"
                     .into(),
             ));
         }
@@ -545,9 +597,61 @@ impl Keepalive {
     }
 }
 
+/// How long to wait before scanning again for a shell that has not come in, how
+/// many times that is done before the rider has to act, and the speed that counts
+/// as "he is pedalling now".
+const RESCAN_AFTER: Duration = Duration::from_secs(10);
+const RESCAN_ATTEMPTS: u32 = 3;
+const RESCAN_MAX_KMH: f64 = 0.5;
+
+/// Should the session scan again for a shifter that is not here yet?
+///
+/// Never while the rider is turning the pedals: a rescan drops the trainer for a
+/// few seconds, which is nothing while the rider waits at the start and
+/// unacceptable once he is riding — and that decision belongs to the rider then
+/// (`s`). `since_last` is `None` before any scan has been started, so the first
+/// retry goes out immediately.
+fn should_rescan(
+    shell_missing: bool,
+    rider_moving: bool,
+    rescans: u32,
+    since_last: Option<Duration>,
+) -> bool {
+    shell_missing
+        && !rider_moving
+        && rescans < RESCAN_ATTEMPTS
+        && since_last.is_none_or(|since| since >= RESCAN_AFTER)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The auto-retry for a missing shell only runs while nobody is pedalling,
+    /// and never more than a few times: a rescan drops the trainer, and a live
+    /// ride must not be torn down by a well-meant retry.
+    #[test]
+    fn a_missing_shell_is_scanned_for_again_but_never_while_riding() {
+        let waited = Some(RESCAN_AFTER);
+        assert!(
+            should_rescan(true, false, 0, None),
+            "the first retry is due"
+        );
+        assert!(should_rescan(true, false, 1, waited));
+        assert!(
+            !should_rescan(true, true, 1, waited),
+            "never while the rider pedals"
+        );
+        assert!(!should_rescan(false, false, 1, waited), "nothing missing");
+        assert!(
+            !should_rescan(true, false, RESCAN_ATTEMPTS, waited),
+            "the attempts are spent"
+        );
+        assert!(
+            !should_rescan(true, false, 1, Some(RESCAN_AFTER - Duration::from_secs(1))),
+            "too soon after the last scan"
+        );
+    }
 
     /// The rhythm the sleeping shell is defended with: a nudge every five
     /// seconds, the greeting frame on every sixth one — and no burst of nudges

@@ -582,14 +582,16 @@ impl Worker {
         let Some(peripheral) = self.resolve(&target.id).await else {
             anyhow::bail!("not found (switch it on, then rescan)");
         };
-        if let Err(err) = connect_tolerant(&peripheral, self.config.connect_timeout).await {
+        if let Err(err) =
+            connect_tolerant(&peripheral, self.config.connect_timeout, CONNECT_BUDGET).await
+        {
             // A cached handle can point at a device object BlueZ has dropped;
             // re-resolve once before calling it gone.
             self.scan().await?;
             let Some(peripheral) = self.resolve(&target.id).await else {
                 anyhow::bail!("connect failed ({err:#}) and the device is gone");
             };
-            connect_tolerant(&peripheral, self.config.connect_timeout).await?;
+            connect_tolerant(&peripheral, self.config.connect_timeout, CONNECT_BUDGET).await?;
         }
         self.subscribe_and_read(peripheral, target).await
     }
@@ -988,39 +990,76 @@ async fn open_member(
     cached: Option<Peripheral>,
 ) -> anyhow::Result<(Member, Vec<Event>)> {
     let started = tokio::time::Instant::now();
+    let mut notes: Vec<Event> = Vec::new();
 
-    // The handle the member already had: BlueZ only drops the device object of an
-    // *unpaired* peripheral, so it is often still good, and that skips a
-    // discovery scan which would compete with the streams of the devices that are
-    // still connected. It gets a **short** timeout, though: a stale handle makes
-    // BlueZ's `Connect` hang for the whole connect timeout (measured: a reconnect
-    // took 19 s that way, on a shell that was awake and advertising the whole
-    // time), and when the handle is stale the fresh look below is what finds it.
-    if let Some(peripheral) = cached
-        && peripheral.properties().await.is_ok()
-        && let Ok(()) =
-            connect_tolerant(&peripheral, peer_connect_timeout(config.connect_timeout)).await
+    // 1. A link that never really went (the watchdog caught it late, or BlueZ
+    //    finished the connection itself): subscribe and be done.
+    if let Some(peripheral) = cached.as_ref()
+        && link_is_up(peripheral).await
+        && let Ok((member, mut done)) = subscribe_member(peripheral.clone(), target, config).await
     {
-        let (member, mut notes) = subscribe_member(peripheral, target, config).await?;
-        notes.push(Event::Note(back_after(
-            &member,
-            started.elapsed(),
-            "the handle it had",
-        )));
-        return Ok((member, notes));
+        done.insert(
+            0,
+            Event::Note(back_after(
+                &member,
+                started.elapsed(),
+                "the link it still had",
+            )),
+        );
+        return Ok((member, done));
     }
 
-    // A fresh look — short on purpose: the configured scan window is sized for
-    // waking sleeping pucks at the start of a ride, not for every reconnect.
+    // 2. The handle from the last session — briefly. BlueZ only drops the device
+    //    object of an *unpaired* peripheral, so it can save the discovery scan;
+    //    but measured twice it spent its whole window while a scan found the
+    //    device immediately, so its budget is short and its failure is only a
+    //    remark.
+    if let Some(peripheral) = cached {
+        let attempt = connect_tolerant(
+            &peripheral,
+            peer_connect_timeout(config.connect_timeout),
+            CACHED_TRY_BUDGET,
+        )
+        .await;
+        match attempt {
+            Ok(()) => match subscribe_member(peripheral, target, config).await {
+                Ok((member, mut done)) => {
+                    done.insert(
+                        0,
+                        Event::Note(back_after(
+                            &member,
+                            started.elapsed(),
+                            "the handle it had",
+                        )),
+                    );
+                    return Ok((member, done));
+                }
+                Err(err) => notes.push(Event::Note(format!(
+                    "reconnect: the old handle connected but stayed unusable ({err:#}), looking again"
+                ))),
+            },
+            Err(err) => notes.push(Event::Note(format!(
+                "reconnect: the old handle did not connect ({err:#}), looking again"
+            ))),
+        }
+    }
+
+    // 3. A fresh look — short on purpose: the configured scan window is sized for
+    //    waking sleeping pucks at the start of a ride, not for every reconnect.
     let scan_timeout = reconnect_scan_timeout(config.scan_timeout);
     let peripheral = find_peripheral(adapter, &target.id, scan_timeout).await?;
-    connect_tolerant(&peripheral, peer_connect_timeout(config.connect_timeout)).await?;
-    let (member, mut notes) = subscribe_member(peripheral, target, config).await?;
-    notes.push(Event::Note(back_after(
-        &member,
-        started.elapsed(),
-        "a fresh scan",
-    )));
+    connect_tolerant(
+        &peripheral,
+        peer_connect_timeout(config.connect_timeout),
+        FRESH_TRY_BUDGET,
+    )
+    .await?;
+    let (member, mut done) = subscribe_member(peripheral, target, config).await?;
+    done.insert(
+        0,
+        Event::Note(back_after(&member, started.elapsed(), "a fresh scan")),
+    );
+    notes.append(&mut done);
     Ok((member, notes))
 }
 
@@ -1080,6 +1119,60 @@ const CONNECT_WAIT_MAX: Duration = Duration::from_secs(12);
 /// about it instead of blocking the reconnect queue.
 const CONNECT_BUDGET: Duration = Duration::from_secs(20);
 
+/// How long a reconnect spends on the handle from the last session before it
+/// starts looking afresh — and the budget for that fresh attempt.
+///
+/// The old handle is worth a try (it skips a discovery scan), but not much of
+/// one: measured twice, it burned its whole window while a scan found the shell
+/// immediately.
+const CACHED_TRY_BUDGET: Duration = Duration::from_secs(4);
+const FRESH_TRY_BUDGET: Duration = Duration::from_secs(15);
+
+/// How often a GATT operation that BlueZ is not ready for is retried, and how
+/// many times.
+///
+/// Right after a connect BlueZ may still be resolving services, and until it is
+/// done `subscribe` and even a write answer `In Progress` — or `Not connected` —
+/// and then work fine a moment later. Measured on a Click v2 reconnect: seven
+/// characteristics and the greeting. Reporting those as broken characteristics
+/// leaves a session that shifts but is subscribed to nothing.
+const GATT_ATTEMPTS: u32 = 6;
+const GATT_RETRY_DELAY: Duration = Duration::from_millis(400);
+
+/// Is this BlueZ saying "not now" rather than "no"?
+fn bluez_busy(error: &str) -> bool {
+    connecting_elsewhere(error) || error.to_ascii_lowercase().contains("not connected")
+}
+
+/// Run a GATT operation, waiting out BlueZ's "not now" answers.
+///
+/// Generic over the error type on purpose: `subscribe` fails with
+/// `btleplug::Error`, a write with `anyhow::Error`, and both carry the same
+/// D-Bus text this matches on.
+async fn with_busy_retry<T, E, F, Fut>(what: &str, mut op: F) -> Result<T, String>
+where
+    E: std::fmt::Display,
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>>,
+{
+    let mut last: Option<String> = None;
+    for attempt in 1..=GATT_ATTEMPTS {
+        match op().await {
+            Ok(value) => return Ok(value),
+            Err(err) => {
+                let text = format!("{err:#}");
+                let busy = bluez_busy(&text);
+                last = Some(text);
+                if !busy || attempt == GATT_ATTEMPTS {
+                    break;
+                }
+                tokio::time::sleep(GATT_RETRY_DELAY).await;
+            }
+        }
+    }
+    Err(format!("{what}: {}", last.unwrap_or_default()))
+}
+
 /// Is this BlueZ saying "somebody is already connecting to it"?
 ///
 /// The D-Bus error arrives as a message, not as a typed variant
@@ -1100,14 +1193,18 @@ fn connecting_elsewhere(error: &str) -> bool {
 ///
 /// Checks first: after a wait the device is often connected already, and a
 /// second `Connect` on a connected device is itself an error.
-async fn connect_tolerant(peripheral: &Peripheral, timeout: Duration) -> anyhow::Result<()> {
+async fn connect_tolerant(
+    peripheral: &Peripheral,
+    timeout: Duration,
+    budget: Duration,
+) -> anyhow::Result<()> {
     let started = tokio::time::Instant::now();
     let mut last: Option<btleplug::Error> = None;
     for attempt in 1..=CONNECT_ATTEMPTS {
         if link_is_up(peripheral).await {
             return Ok(());
         }
-        let remaining = CONNECT_BUDGET.saturating_sub(started.elapsed());
+        let remaining = budget.saturating_sub(started.elapsed());
         if remaining.is_zero() {
             break;
         }
@@ -1124,7 +1221,7 @@ async fn connect_tolerant(peripheral: &Peripheral, timeout: Duration) -> anyhow:
                 }
                 // Wait for the connection BlueZ is already making, rather than
                 // asking for another one (which would only repeat the answer).
-                let left = CONNECT_BUDGET.saturating_sub(started.elapsed());
+                let left = budget.saturating_sub(started.elapsed());
                 if left.is_zero() {
                     break;
                 }
@@ -1182,20 +1279,30 @@ async fn subscribe_member(
 
     let characteristics = peripheral.characteristics();
     // Subscribe to everything that notifies, so the probe sees the whole
-    // conversation — vendor characteristics included.
+    // conversation — vendor characteristics included. Each one waits out
+    // BlueZ's "not now" (see `with_busy_retry`).
     let mut subscribed: Vec<Uuid> = Vec::new();
     for characteristic in &characteristics {
         if characteristic.properties.contains(CharPropFlags::NOTIFY)
             || characteristic.properties.contains(CharPropFlags::INDICATE)
         {
-            match peripheral.subscribe(characteristic).await {
+            match with_busy_retry(&format!("subscribe {}", characteristic.uuid), || {
+                peripheral.subscribe(characteristic)
+            })
+            .await
+            {
                 Ok(()) => subscribed.push(characteristic.uuid),
-                Err(err) => notes.push(Event::Error(format!(
-                    "subscribe {} failed: {err:#}",
-                    characteristic.uuid
-                ))),
+                Err(err) => notes.push(Event::Error(err)),
             }
         }
+    }
+
+    // A controller that is subscribed to nothing is not back: it would look
+    // connected, report no fault, and never deliver a press. Fail the attempt
+    // instead, so the reconnect machinery tries again.
+    if target.role == Role::Controller && subscribed.is_empty() {
+        let _ = peripheral.disconnect().await;
+        anyhow::bail!("nothing could be subscribed ({notes:?})");
     }
 
     // A Zwift controller stays mute until it is greeted — a reconnect that skips
@@ -1209,12 +1316,16 @@ async fn subscribe_member(
         // Each kind wants its own trailer after `RideOn`; a bare six-byte frame
         // is what the Click v2 shells answered with silence.
         let greeting = zwift::start_command(kind);
-        match write_raw(&peripheral, uuids::VS_WRITE, &greeting).await {
+        match with_busy_retry("greeting the controller", || {
+            write_raw(&peripheral, uuids::VS_WRITE, &greeting)
+        })
+        .await
+        {
             Ok(()) => notes.push(Event::Note(format!(
                 "greeted {label} ({} bytes: RideOn + trailer)",
                 greeting.len()
             ))),
-            Err(err) => notes.push(Event::Error(format!("greeting {label} failed: {err:#}"))),
+            Err(err) => notes.push(Event::Error(err)),
         }
     }
 
@@ -1567,6 +1678,22 @@ mod tests {
         assert!(!connecting_elsewhere("Timed out after 20s"));
         assert!(!connecting_elsewhere("Device not found"));
         assert!(!connecting_elsewhere(""));
+    }
+
+    /// A GATT operation right after a connect hits the same "not now" answers as
+    /// the connect itself: on a Click v2 reconnect, seven characteristics and the
+    /// greeting came back like this and worked moments later. Retrying is the
+    /// difference between a shell that is back and one that is subscribed to
+    /// nothing.
+    #[test]
+    fn a_gatt_call_that_bluez_is_not_ready_for_is_retried() {
+        assert!(bluez_busy("In Progress"));
+        assert!(bluez_busy("Not connected"));
+        assert!(bluez_busy("Device not connected"));
+        // A real failure stays a failure.
+        assert!(!bluez_busy("Timed out after 20s"));
+        assert!(!bluez_busy("No such characteristic"));
+        assert!(!bluez_busy(""));
     }
 
     /// A Click v2 shell with the manufacturer byte that names its kind.
