@@ -233,11 +233,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **The profile strip came back as an empty sliver after a round trip through the compact HUD.**
-  Switching back with `t` gives the window its old size again, but the first full-view frame is still
-  laid out in the HUD's 124 px tall window — and egui remembers the size it laid out, so the bottom
-  panel came back with the 15 px it had in that squeezed frame. The resizable panels now have a floor
-  (60 px for the profile strip, 200 px for the side column), so the squeeze cannot be remembered.
+- **The window kept the compact HUD's size when it was the rider who had resized the HUD.** Leaving the
+  HUD asks for the rider's own size back, but on Wayland a single resize request can be dropped or
+  clamped — so the rider was left resizing the window in KDE by hand. The app now repeats the request
+  for a few frames after a switch, and only ever while the window is *smaller* than what the mode wants,
+  so the shrinking request that enters the HUD is never re-asserted (and a rider who resizes the HUD by
+  hand is not fought with). It also no longer asks for a size it invented at the start of a ride.
+- **A round trip through the compact HUD left the profile strip as an empty sliver, then too small.**
+  Switching back gives the window its old size, but the first full-view frame is still laid out in the
+  HUD's 124 px tall window — and egui remembers the size it laid out, so the panel came back with the
+  15 px it had in that squeezed frame. The resizable panels now have a floor, and that floor is the
+  **configured** size (220 px for the profile strip, 340 px for the side column): a squeeze can only
+  clamp back up to what the config asks for, so the strip returns at its height instead of a sliver or
+  a token 60 px. The rider can still drag a panel bigger.
 
 - **A second ride on the same route works.** `space` after a ride had ended
   resumed the engine standing on the last metre of the route, so the new ride was

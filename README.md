@@ -140,9 +140,13 @@ cargo run -- --overlay route.gpx          # the ride opens as the HUD
 
 `t` in the ride view — or the HUD's own **Full view** button — switches between the two. In
 the HUD the map, the profile and the side column are not drawn and no tiles are fetched; the
-ride, its recording and the gears run on. The panels have a floor, so a frame laid out while the window
-is still the HUD's size (the first frame after switching back) cannot squeeze them away — the profile
-strip returns with its height instead of as an empty sliver. Six numbers carry the HUD, across the middle and in
+ride, its recording and the gears run on. If you resize the HUD by hand, that size is remembered in
+`[ui] overlay_width/overlay_height` and the window gets your previous size back on the way out — the app
+keeps asking for it for a few frames, because a compositor may drop a single resize request. The panels
+have a floor as well, and it is the size the config asks for (`[map] panel_height`, `[ui]
+side_panel_width`): a frame laid out while the window is still the HUD's size cannot squeeze them away,
+so the profile strip returns at its height instead of as an empty sliver or a token few pixels. Drag a
+panel if you want it bigger; smaller than the config it does not go. Six numbers carry the HUD, across the middle and in
 large type: **speed, watts, cadence, time, distance, gear** (the unit is the label, the number the
 value; only the speed is emphasised). Under them, small, the rest: heart rate and the gradient —
 plus the gear's metres per crank turn, which rides along in its label. The six are sized to sit in

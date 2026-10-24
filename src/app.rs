@@ -2377,7 +2377,17 @@ impl RustbikeApp {
                 self.config.ui.overlay_width, self.config.ui.overlay_height
             ));
         } else {
-            self.note("overlay: full view".into());
+            let was = ctx
+                .input(|input| input.viewport().inner_rect.map(|rect| rect.size()))
+                .map(|size| format!("{:.0}x{:.0}", size.x, size.y))
+                .unwrap_or_else(|| "?".to_owned());
+            let wants = self
+                .window_size
+                .map(|size| format!("{:.0}x{:.0}", size.x, size.y))
+                .unwrap_or_else(|| "?".to_owned());
+            self.note(format!(
+                "overlay: full view - the window was {was}, the mode wants {wants}"
+            ));
         }
     }
 
@@ -2389,6 +2399,13 @@ impl RustbikeApp {
     /// business — the README says which of the two the rider has to set up.
     fn sync_window(&mut self, ctx: &egui::Context) {
         if self.window_mode == Some(self.overlay) {
+            return;
+        }
+        // The first call is not a switch: `main` created the window in the mode this ride starts in
+        // (`--overlay` included), so there is no size to change — and without this the app would ask
+        // for a size it invented (1920x1080) at the start of every ride.
+        if self.window_mode.is_none() {
+            self.window_mode = Some(self.overlay);
             return;
         }
         let overlay = self.overlay;
@@ -2439,12 +2456,47 @@ impl RustbikeApp {
     /// What is *ours* is [`Self::window_size`]; a size that differs from it, and that has stopped
     /// moving, is theirs. Both halves matter: right after a mode change the window still carries
     /// the other mode's size for a frame or two, and a size caught mid-drag is not a decision.
+    /// Ask again for the size the mode wants, while the window is still **smaller** than that.
+    ///
+    /// One request is not enough on Wayland: a compositor can drop or clamp a resize request — KWin
+    /// does it for a window the rider has just resized by hand — and then leaving the HUD leaves the
+    /// rider in the HUD's window and he has to fix it himself ("muss ich in KDE mein Fenster wieder
+    /// vergrößern, da dies die HUD-Größe behalten hat"). So the app repeats its request for a few
+    /// frames, and only ever while the window is smaller than what it asked for: the shrunk request
+    /// that *enters* the HUD is never re-asserted, so a rider who resizes the HUD by hand is not
+    /// fought with.
+    fn nudge_window_size(&mut self, ctx: &egui::Context) {
+        if self.window_settle == 0 {
+            return;
+        }
+        self.window_settle -= 1;
+        let Some(asked) = self.window_size else {
+            return;
+        };
+        let Some(current) = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()))
+        else {
+            return;
+        };
+        if current.x >= asked.x - 1.0 && current.y >= asked.y - 1.0 {
+            // It is where the mode wants it — or further, because the rider went there himself.
+            if (current.x - asked.x).abs() <= 2.0 && (current.y - asked.y).abs() <= 2.0 {
+                self.note(format!(
+                    "window: {:.0}x{:.0}, what the mode asked for is up",
+                    current.x, current.y
+                ));
+            }
+            self.window_settle = 0;
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(asked));
+    }
+
     fn track_window_size(&mut self, ctx: &egui::Context) {
         if !self.overlay {
             return;
         }
         if self.window_settle > 0 {
-            self.window_settle -= 1;
+            // Still asking for the mode's own size ([`Self::nudge_window_size`] counts this down).
             return;
         }
         let Some(current) = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()))
@@ -2543,6 +2595,7 @@ impl RustbikeApp {
         self.poll_session();
         self.advance(&ctx);
         self.handle_keys(&ctx);
+        self.nudge_window_size(&ctx);
         self.sync_window(&ctx);
         self.track_window_size(&ctx);
 
@@ -2558,22 +2611,25 @@ impl RustbikeApp {
 
         // The side column is added before the profile panel, so the profile
         // spans the width left of it — as in the canvas mock-up.
-        // Both panels get a floor, and that floor is not cosmetic. egui remembers what it laid out:
-        // when the compact HUD hands the window back, the first full-view frame is still laid out in
-        // the HUD's 124 px tall window, so the bottom panel is squeezed to almost nothing — and that
-        // squeezed size is what it comes back with once the window has grown again. Reported as
-        // "wo ist das Höhenprofil nach dem Umschalten mit t?".
+        // Both panels get a floor, and that floor is not cosmetic — it is the *configured* size, so a
+        // squeezed layout can only ever clamp back up to what the rider asked for in the config.
+        // egui remembers the size it laid out: while the compact HUD hands the window back, the first
+        // full-view frame is still laid out in the HUD's 124 px tall window, so both panels are
+        // squeezed — and that squeezed size is what they come back with once the window has grown.
+        // Reported twice: first the strip came back at 15 px ("wo ist das Höhenprofil nach dem
+        // Umschalten mit t?"), then, with an arbitrary floor, at 60 px ("das Höhenprofil ist fast nicht
+        // zu sehen"). The rider can still drag a panel *bigger*; smaller than the config it cannot go.
         egui::Panel::right("ahead")
             .resizable(true)
             .default_size(self.config.ui.side_panel_width.clamp(200.0, 600.0))
-            .min_size(200.0)
+            .min_size(self.config.ui.side_panel_width.clamp(200.0, 600.0))
             .show(ui, |ui| self.side_panel(ui));
 
         let panel_height = self.config.map.panel_height.clamp(60.0, 600.0);
         egui::Panel::bottom("profile")
             .resizable(true)
             .default_size(panel_height)
-            .min_size(60.0)
+            .min_size(panel_height)
             .show(ui, |ui| {
                 let playhead = Some(self.engine.position_m());
                 // A generated profile is defined by its stretches, so the strip answers "what is being
@@ -3743,13 +3799,78 @@ mod tests {
         let nothing = RideSummary::default();
         assert_eq!(summary_line(Units::Metric, &nothing), "");
     }
-    /// A round trip through the compact HUD must not squeeze the profile strip away. The HUD's window is
-    /// 124 px tall, and the first frame of the full view is still laid out in it — egui remembers what
-    /// it laid out, so without a floor on the panel the strip comes back as a sliver and the rider is
-    /// left with an empty strip of window. Reported as "wo ist das Höhenprofil nach dem Umschalten mit
-    /// t?".
+    /// One frame of the ride view, with the window (and what the app asked the window manager for)
+    /// handed back to the test.
+    struct Frame {
+        rects: Vec<egui::epaint::RectShape>,
+        commands: Vec<egui::ViewportCommand>,
+    }
+
+    fn ride_frame(ctx: &egui::Context, rect: egui::Rect, app: &mut RustbikeApp) -> Frame {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                viewports: [(
+                    egui::ViewportId::ROOT,
+                    egui::ViewportInfo {
+                        inner_rect: Some(rect),
+                        ..Default::default()
+                    },
+                )]
+                .into_iter()
+                .collect(),
+                ..Default::default()
+            },
+            |ui| app.draw(ui),
+        );
+        output.textures_delta.clear();
+        Frame {
+            rects: output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(shape) => Some(shape.clone()),
+                    _ => None,
+                })
+                .collect(),
+            commands: output
+                .viewport_output
+                .values()
+                .flat_map(|viewport| viewport.commands.iter().cloned())
+                .collect(),
+        }
+    }
+
+    /// The strip paints its own background before deciding whether it has room for anything; its height
+    /// is therefore the panel's height, and the tallest one of those is the strip.
+    fn strip_height(frame: &Frame) -> f32 {
+        frame
+            .rects
+            .iter()
+            .filter(|shape| shape.fill == egui::Color32::from_gray(28))
+            .map(|shape| shape.rect.height())
+            .fold(0.0f32, f32::max)
+    }
+
+    fn asked_sizes(frame: &Frame) -> Vec<egui::Vec2> {
+        frame
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::ViewportCommand::InnerSize(size) => Some(*size),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A round trip through the compact HUD must not squeeze the profile strip away, and it must come
+    /// back at the height the config asks for when the window has grown again. The first frame of the
+    /// full view is still laid out in the HUD's window — egui remembers the size it laid out — so
+    /// without a floor on the panel the strip comes back as a sliver (reported: "wo ist das Höhenprofil
+    /// nach dem Umschalten mit t?"), and with a floor that is *not* the configured height it comes back
+    /// too small to read (reported: "das Höhenprofil ist fast nicht zu sehen").
     #[test]
-    fn a_hud_round_trip_leaves_the_profile_strip_in_place() {
+    fn a_hud_round_trip_leaves_the_profile_strip_at_its_height() {
         let mut root = Root::new(
             test_config("hud-round-trip"),
             Options {
@@ -3759,6 +3880,7 @@ mod tests {
         );
         root.begin_profile(&crate::training::PROFILES[0]);
         let mut app = root.ride.take().expect("the ride is up");
+        let configured = app.config.map.panel_height;
 
         let ctx = egui::Context::default();
         let big = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
@@ -3766,43 +3888,44 @@ mod tests {
             egui::pos2(0.0, 0.0),
             egui::vec2(crate::ui::overlay::MIN_W, crate::ui::overlay::MIN_H),
         );
-        let frame = |rect: egui::Rect, app: &mut RustbikeApp| -> Vec<egui::epaint::RectShape> {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(rect),
-                    ..Default::default()
-                },
-                |ui| app.draw(ui),
-            );
-            output.textures_delta.clear();
-            output
-                .shapes
-                .iter()
-                .filter_map(|clipped| match &clipped.shape {
-                    egui::Shape::Rect(shape) => Some(shape.clone()),
-                    _ => None,
-                })
-                .collect()
-        };
 
-        let _ = frame(big, &mut app);
-        app.set_overlay(&ctx, true);
-        let _ = frame(hud, &mut app); // the compact HUD: no panels at all
-        app.set_overlay(&ctx, false);
-        let _ = frame(hud, &mut app); // the window has not grown back yet: full view, HUD-sized window
-        let shapes = frame(big, &mut app); // and now the window the rider is looking at
-
-        // The strip paints its own background before it decides whether it has room to draw anything.
-        let strip = shapes
-            .iter()
-            .filter(|shape| shape.fill == egui::Color32::from_gray(28))
-            .map(|shape| shape.rect)
-            .max_by(|a, b| a.height().total_cmp(&b.height()))
-            .expect("the profile strip paints its background");
+        let first = ride_frame(&ctx, big, &mut app);
         assert!(
-            strip.height() >= 40.0,
-            "the strip keeps its height through the HUD round trip: {strip:?} is {:.0} px tall",
-            strip.height()
+            asked_sizes(&first).is_empty(),
+            "starting a ride does not resize the rider's window: {:?}",
+            asked_sizes(&first)
+        );
+        assert!(
+            strip_height(&first) >= configured - 40.0,
+            "the strip has its configured height ({configured:.0} px): {}",
+            strip_height(&first)
+        );
+
+        app.set_overlay(&ctx, true);
+        let _ = ride_frame(&ctx, hud, &mut app);
+        app.set_overlay(&ctx, false);
+
+        // The frame where the window has not grown back yet: the strip cannot be drawn at its height,
+        // and the app is asking for the size the rider left behind.
+        let squeezed = ride_frame(&ctx, hud, &mut app);
+        assert!(
+            asked_sizes(&squeezed).contains(&big.size()),
+            "leaving the HUD keeps asking for the rider's own size: {:?}",
+            asked_sizes(&squeezed)
+        );
+
+        // And the frame the rider is looking at: the strip is back where it was, and nothing is asked
+        // for any more.
+        let arrived = ride_frame(&ctx, big, &mut app);
+        assert!(
+            asked_sizes(&arrived).is_empty(),
+            "the window is where the mode wants it: {:?}",
+            asked_sizes(&arrived)
+        );
+        assert!(
+            strip_height(&arrived) >= configured - 40.0,
+            "the strip comes back at its configured height ({configured:.0} px): {}",
+            strip_height(&arrived)
         );
     }
 }
