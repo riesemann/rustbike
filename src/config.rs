@@ -203,6 +203,9 @@ impl Config {
              text_scale = {}   # multiplier for the telemetry/status text\n\
              side_panel_width = {}  # width of the right-hand \"what is ahead\" column\n\
              keep_awake = {}   # hold the screen awake while riding\n\
+             overlay_width = {}   # compact HUD (`T` in the ride, or --overlay)\n\
+             overlay_height = {}\n\
+             overlay_passthrough = {}   # let the mouse through to what is underneath\n\
              \n\
              [paths]\n\
              data_dir = \"{}\"\n\
@@ -287,6 +290,9 @@ impl Config {
             d.ui.text_scale,
             d.ui.side_panel_width,
             d.ui.keep_awake,
+            d.ui.overlay_width,
+            d.ui.overlay_height,
+            d.ui.overlay_passthrough,
             d.paths.data_dir,
             d.paths.export_dir,
             d.paths.import_dir,
@@ -722,6 +728,14 @@ pub struct Ui {
     /// Hold the desktop's idle timer off while a ride is running, so the screen
     /// does not go black mid-ride (see [`crate::awake`]).
     pub keep_awake: bool,
+    /// The compact HUD's window, in logical pixels (`T` in the ride view, or `--overlay`).
+    /// Small on purpose: it is read at a glance over something else.
+    pub overlay_width: f32,
+    pub overlay_height: f32,
+    /// Let the mouse through to whatever is underneath the HUD. **The whole window, not
+    /// just the transparent parts**, and once it is on the HUD's own way back cannot be
+    /// clicked any more — `T` is then the way out. Off by default.
+    pub overlay_passthrough: bool,
 }
 
 impl Default for Ui {
@@ -734,6 +748,9 @@ impl Default for Ui {
             emojis: false,
             text_scale: 1.6,
             side_panel_width: 340.0,
+            overlay_width: 470.0,
+            overlay_height: 170.0,
+            overlay_passthrough: false,
             keep_awake: true,
         }
     }

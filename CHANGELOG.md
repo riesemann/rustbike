@@ -5,6 +5,24 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **A compact HUD, for laying over a video.** `t` in the ride view — or the HUD's own
+  **Full view** button — switches the window between the full view and a small, borderless,
+  transparent HUD carrying the state, the speed, the gear in metres per crank turn, power,
+  cadence, heart rate, time, distance and the gradient; `--overlay` opens a ride that way
+  directly. The map, the profile and the side column are not drawn and no tiles are
+  fetched, while the ride, its recording and the gears run on. A value the ride does not
+  report stays *absent* instead of becoming zero (no strap, no heart-rate cell). Size from
+  `[ui] overlay_width`/`overlay_height`, mouse-through as an opt-in
+  (`--overlay-passthrough`), and the window title is its own (`rustbike overlay`) because
+  keeping a window above others on Wayland is a **window rule of the desktop** — `winit`'s
+  window-level call is an empty function body there — and a rule is matched by the title.
+  The README spells out what the rider has to set up, including why a fullscreen video
+  hides the HUD (KWin puts fullscreen in a layer above "above": run the video borderless).
+
 ## [0.2.0] - 2026-10-24
 
 ### Added

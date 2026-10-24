@@ -369,7 +369,15 @@ enum StatusPart {
 }
 
 /// The word the status line uses for a ride state.
-fn state_word(state: RideState) -> &'static str {
+/// The window's title in the full view.
+const WINDOW_TITLE: &str = "rustbike";
+/// Its title while the compact HUD is up. Its own title on purpose: keeping the HUD above
+/// other windows is a **window rule of the desktop** under Wayland (`winit`'s
+/// `set_window_level` is an empty body there), and a rule is matched by the title — so the
+/// HUD has to be recognisable to the compositor. See [`crate::ui::overlay`].
+const WINDOW_TITLE_OVERLAY: &str = "rustbike overlay";
+
+pub(crate) fn state_word(state: RideState) -> &'static str {
     match state {
         RideState::Idle => "idle",
         RideState::Running => "riding",
@@ -383,7 +391,7 @@ fn state_word(state: RideState) -> &'static str {
 /// `paused` its amber (a stopped ride wants a glance), and `finished` a calm cyan
 /// of its own — the palette's blue belongs to the map's position marker, and a state
 /// wearing it would say "here I am" instead of "done".
-fn state_color(state: RideState) -> egui::Color32 {
+pub(crate) fn state_color(state: RideState) -> egui::Color32 {
     match state {
         RideState::Idle => egui::Color32::from_gray(150),
         RideState::Running => STATUS_ONLINE,
@@ -561,6 +569,17 @@ pub struct RustbikeApp {
     /// the ride ends. `None` means the ride felt right as it was configured, and then the
     /// app has no business rewriting a file it did not change.
     tuned_surface_pct: Option<f64>,
+    /// The compact HUD is up: a small, borderless, transparent window that shows only the
+    /// few numbers ([`crate::ui::overlay`]). `T` toggles it.
+    overlay: bool,
+    /// Whether the HUD may swallow the mouse (`--overlay-passthrough`, else `[ui]`).
+    overlay_passthrough: bool,
+    /// Which window mode has actually been applied, so the viewport commands go out on a
+    /// change instead of every frame.
+    window_mode: Option<bool>,
+    /// The window's size before the HUD took it over: the full view comes back the size
+    /// the rider left it.
+    full_size: Option<egui::Vec2>,
     /// The route's stable id (a hash of its profile), so every ride recorded on
     /// this route can be recognised again later.
     route_id: String,
@@ -632,6 +651,10 @@ pub struct Launch {
     pub sim_speed_kmh: Option<f64>,
     /// `--scan`: how long the first scan for devices may take.
     pub scan_seconds: Option<u64>,
+    /// `--overlay`: start the ride in the compact HUD (small, borderless, transparent).
+    pub overlay: bool,
+    /// `--overlay-passthrough`: may the HUD take no mouse at all? `None` = `[ui]` decides.
+    pub overlay_passthrough: Option<bool>,
 }
 
 /// What the command line decided, before any route is known: the two overrides the
@@ -648,6 +671,10 @@ pub struct Options {
     pub route: Option<PathBuf>,
     /// The config file in use: what a value tuned by feel is written back to.
     pub config_path: PathBuf,
+    /// `--overlay`: start the ride in the compact HUD.
+    pub overlay: bool,
+    /// `--overlay-passthrough`: let the mouse through the HUD. `None` = `[ui]` decides.
+    pub overlay_passthrough: Option<bool>,
 }
 
 impl RustbikeApp {
@@ -669,6 +696,8 @@ impl RustbikeApp {
             config_path,
             sim_speed_kmh,
             scan_seconds,
+            overlay,
+            overlay_passthrough,
         } = launch;
         let min_zoom = config.tiles.min_zoom;
         let max_zoom = config.tiles.max_zoom;
@@ -730,6 +759,9 @@ impl RustbikeApp {
         }
 
         let keep_awake = config.ui.keep_awake;
+        // Taking the mouse away from the HUD is opt-in: with it on, the way back is a key
+        // rather than the button the rider can see.
+        let overlay_passthrough = overlay_passthrough.unwrap_or(config.ui.overlay_passthrough);
         let mut app = Self {
             config,
             route,
@@ -766,6 +798,10 @@ impl RustbikeApp {
             resistance,
             surface_kind,
             config_path,
+            overlay,
+            overlay_passthrough,
+            window_mode: None,
+            full_size: None,
             tuned_surface_pct: None,
             route_id,
             route_name,
@@ -1103,11 +1139,10 @@ impl RustbikeApp {
         }
     }
 
-    fn telemetry_bar(&self, ui: &mut egui::Ui) {
-        let units = Units::from_name(&self.config.ui.units);
-        let scale = self.config.ui.text_scale.clamp(0.6, 4.0);
-        let inputs = self
-            .session
+    /// What the ride is reporting this moment: the session's inputs, or — with `--no-ble` —
+    /// representative numbers so the window can be exercised end to end without hardware.
+    fn ride_inputs(&self) -> Inputs {
+        self.session
             .as_ref()
             .map(|session| session.inputs())
             .unwrap_or(Inputs {
@@ -1115,7 +1150,13 @@ impl RustbikeApp {
                 power_w: Some(180),
                 cadence_rpm: Some(85.0),
                 heart_rate_bpm: None,
-            });
+            })
+    }
+
+    fn telemetry_bar(&self, ui: &mut egui::Ui) {
+        let units = Units::from_name(&self.config.ui.units);
+        let scale = self.config.ui.text_scale.clamp(0.6, 4.0);
+        let inputs = self.ride_inputs();
         // A grid, so the values spread across the whole width instead of
         // huddling on the left (the canvas mock-up has them as tiles).
         let metrics: Vec<(&str, String, bool)> = vec![
@@ -2138,6 +2179,7 @@ impl RustbikeApp {
         let mut rescan = false;
         let mut scale_by: Option<f32> = None;
         let mut toggle_history = false;
+        let mut toggle_overlay = false;
         ctx.input(|input| {
             if input.key_pressed(egui::Key::Space) {
                 match self.engine.state() {
@@ -2209,7 +2251,15 @@ impl RustbikeApp {
             if input.key_pressed(egui::Key::D) {
                 tune = Some(if input.modifiers.shift { 0.1 } else { -0.1 });
             }
+            // `t`: the compact HUD and back. The key exists as well as the HUD's own
+            // button, because with `overlay_passthrough` the button is past the mouse.
+            if input.key_pressed(egui::Key::T) {
+                toggle_overlay = true;
+            }
         });
+        if toggle_overlay {
+            self.set_overlay(ctx, !self.overlay);
+        }
         if let Some(step) = tune
             && let Some(tuned) = tuned_resistance(self.resistance, step)
         {
@@ -2249,6 +2299,95 @@ impl RustbikeApp {
     }
 }
 
+impl RustbikeApp {
+    /// Enter or leave the compact HUD.
+    ///
+    /// Logged, because that is where the window's internals live — and the log line is the
+    /// only place that can say what the desktop has to do about it (`winit`'s Wayland
+    /// window level is an empty body, so "above other windows" is a window rule matched by
+    /// the title).
+    fn set_overlay(&mut self, ctx: &egui::Context, on: bool) {
+        if self.overlay == on {
+            return;
+        }
+        self.overlay = on;
+        self.sync_window(ctx);
+        if on {
+            self.note(format!(
+                "overlay: compact HUD on - the title is \"{WINDOW_TITLE_OVERLAY}\", so a window rule can keep it above other windows (t or the button goes back)"
+            ));
+        } else {
+            self.note("overlay: full view".into());
+        }
+    }
+
+    /// Put the window into the mode the ride is in.
+    ///
+    /// The window is created transparency-capable once ([`crate::main`]), so only what the
+    /// rider sees changes here: the size, the decorations, the level and the title. On
+    /// Wayland the level is a no-op in `winit` and the decorations are the compositor's
+    /// business — the README says which of the two the rider has to set up.
+    fn sync_window(&mut self, ctx: &egui::Context) {
+        if self.window_mode == Some(self.overlay) {
+            return;
+        }
+        let overlay = self.overlay;
+        let size = if overlay {
+            // Remember what to come back to: the rider's own window size, not a default.
+            self.full_size = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()));
+            egui::vec2(
+                self.config.ui.overlay_width.max(260.0),
+                self.config.ui.overlay_height.max(96.0),
+            )
+        } else {
+            self.full_size.unwrap_or(egui::vec2(1920.0, 1080.0))
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!overlay));
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if overlay {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        }));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(
+            if overlay {
+                WINDOW_TITLE_OVERLAY
+            } else {
+                WINDOW_TITLE
+            }
+            .to_owned(),
+        ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(
+            overlay && self.overlay_passthrough,
+        ));
+        self.window_mode = Some(overlay);
+    }
+
+    /// The compact HUD and nothing else: no map, no profile, no tile requests. The ride
+    /// (and its recording) runs on, and the button in its corner is the way back to the
+    /// full view.
+    fn hud(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let inputs = self.ride_inputs();
+        let hud = crate::ui::overlay::Hud {
+            state: self.engine.state(),
+            gear: self.session.as_ref().map(|session| session.gear()),
+            metres_per_turn: self.current_metres_per_turn(),
+            speed_kmh: inputs.speed_kmh,
+            power_w: inputs.power_w.map(|w| w as u32),
+            cadence_rpm: inputs.cadence_rpm.map(|c| c as u32),
+            heart_rate_bpm: inputs.heart_rate_bpm.map(|h| h as u32),
+            elapsed_s: self.engine.elapsed_s(),
+            distance_m: self.engine.position_m(),
+            grade_pct: self.engine.grade_sent_pct(),
+            units: Units::from_name(&self.config.ui.units),
+        };
+        if crate::ui::overlay::show(ui, &hud) {
+            self.set_overlay(&ctx, false);
+        }
+    }
+}
+
 impl eframe::App for RustbikeApp {
     /// Called once on shutdown: a ride that is still open (the route never
     /// ended, `space` was never pressed) is written out now — leaving only the
@@ -2264,6 +2403,15 @@ impl eframe::App for RustbikeApp {
         self.poll_session();
         self.advance(&ctx);
         self.handle_keys(&ctx);
+        self.sync_window(&ctx);
+
+        // The compact HUD is the whole window while it is up: the point of the mode is a few
+        // numbers over something else, and the map's tiles have no business being fetched
+        // for a window this size.
+        if self.overlay {
+            self.hud(ui);
+            return;
+        }
 
         egui::Panel::top("telemetry").show(ui, |ui| self.telemetry_bar(ui));
 
@@ -2409,6 +2557,8 @@ impl Root {
             config_path: self.options.config_path.clone(),
             sim_speed_kmh: self.options.sim_speed_kmh,
             scan_seconds: self.options.scan_seconds,
+            overlay: self.options.overlay,
+            overlay_passthrough: self.options.overlay_passthrough,
         };
         match crate::route::load::load(&path) {
             Ok(route) => {

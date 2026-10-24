@@ -55,6 +55,7 @@ cargo run -- --simulate route.gpx        # headless: write a TCX without hardwar
 cargo run -- --check route.gpx           # headless: route summary only
 cargo run -- --history                   # headless: list the recorded rides
 cargo run -- --no-ble --speed 60 route.gpx   # the ride view, no Bluetooth, driving itself
+cargo run -- --overlay route.gpx             # the ride opens as a small transparent HUD
 cargo run -- --probe --raw --scan 25         # headless: dump every frame, take 25 s to scan
 cargo run -- --probe --pucks right           # headless: talk to the right Click shell only
 ```
@@ -120,12 +121,50 @@ s        rescan for the shifter pucks (they only advertise once tapped)
 d  D     the ride's rolling resistance: d takes 0.1 % off, D (shift) puts 0.1 % on —
          the "this feels wrong" knob, see below. What felt right is written back to
          the config when the ride ends
+t        the compact HUD and back — a small, borderless, transparent window with the few
+         numbers, for laying over something else (see "A HUD over a video")
 ```
 
 Shifting from the keyboard needs a session (any BLE connection): the gears live
 in the app, so `+`/`-` work even without a puck, but `--no-ble` has no session
 and no gears. `.`/`,` are unshifted on a German keyboard; `[`/`]` need AltGr
 there, which is why they are only the fallback.
+
+### A HUD over a video
+
+```sh
+cargo run -- --overlay route.gpx          # the ride opens as the HUD
+```
+
+`t` in the ride view — or the HUD's own **Full view** button — switches between the two. In
+the HUD the map, the profile and the side column are not drawn and no tiles are fetched; the
+ride, its recording and the gears run on. What is left is the state, the speed, the gear in
+metres per crank turn, power, cadence, heart rate, time, distance and the gradient, and the
+size comes from `[ui] overlay_width` / `overlay_height` (470 x 170 by default). A value the
+ride does not report is *absent* rather than zero: a ride without a chest strap is one cell
+shorter instead of showing `0 bpm`.
+
+Three things about putting it over another window, and only the first is the app's own:
+
+- **Transparent** — the window is created transparency-capable, because on Wayland a
+  surface's alpha mode is decided when the surface is made, not later. The HUD paints its
+  own dark, translucent plate; bare transparency over a bright video cannot be read.
+- **Above other windows is a desktop setting, not a flag.** Under Wayland `winit`'s window
+  level call is an empty function body: the app asks for it and nothing happens. In KDE:
+  *System Settings → Window Management → Window Rules → New*, window title *is* `rustbike
+  overlay`, then *Keep above other windows* → *Force* → *Yes*. (Faster: right-click the HUD
+  in the task bar or use *Window-Specific Settings* from the title bar menu.) That is why
+  the HUD carries a window title of its own.
+- **A fullscreen video hides it.** KWin puts a fullscreen window in a layer *above* the
+  "above" layer, so the HUD ends up behind the video. Run the video **borderless/maximized**
+  instead of fullscreen — to the eye the same thing, one layer lower. A second monitor needs
+  none of this.
+
+`[ui] overlay_passthrough` (or `--overlay-passthrough`, which implies `--overlay`) lets the
+mouse through to whatever is underneath. That is **the whole window, not just the
+transparent parts**, and once it is on the HUD's own button cannot be clicked any more: `t`
+is then the way back, and the window needs the keyboard. Off by default for exactly that
+reason. The HUD has no title bar, so dragging it anywhere moves the window.
 
 The mouse: the wheel zooms the map, a drag pans it — and leaves the navigation
 view. On the end screen the two buttons export the ride and open the history.

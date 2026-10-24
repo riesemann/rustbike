@@ -52,6 +52,12 @@ pub struct Args {
     /// `--surface <street|gravel|mtb>`: override the surface (and with it the ride's
     /// rolling resistance) for this run.
     pub surface: Option<SurfaceKind>,
+    /// `--overlay`: start the ride in the compact HUD — a small, borderless, transparent
+    /// window that can float over a video.
+    pub overlay: bool,
+    /// `--overlay-passthrough`: let the mouse through the HUD. The whole window, and the
+    /// HUD's own way back becomes unclickable — `T` still leaves it.
+    pub overlay_passthrough: bool,
     /// `--out <DIR>`: output directory for a recorded ride.
     pub out: Option<PathBuf>,
     /// `--record <FILE>`: write the probe's input frames as JSONL.
@@ -84,6 +90,11 @@ impl Args {
                     })?);
                 }
                 "--simulate" => out.simulate = true,
+                "--overlay" => out.overlay = true,
+                "--overlay-passthrough" => {
+                    out.overlay = true;
+                    out.overlay_passthrough = true;
+                }
                 "-h" | "--help" => out.help = true,
                 "-V" | "--version" => out.version = true,
                 "--grade" => {
@@ -233,6 +244,8 @@ pub fn help() -> String {
          \x20   --speed <KMH>        speed for --simulate, and for --no-ble in the window\n\
          \x20   --difficulty <F>     override the difficulty scale (1.0 = original)\n\
          \x20   --surface <S>        street | gravel | mtb: what the ride rolls on\n\
+   --overlay            start in the compact HUD (small, borderless, transparent)\n\
+   --overlay-passthrough  HUD takes no mouse events; `T` is then the way back\n\
          \x20   --out <DIR>          output directory for a recorded ride\n\
          \x20   -c, --config <PATH>  configuration file (default: ~/.config/rustbike/config.toml)\n\
          \x20   -u, --units <SYS>    metric | imperial (display only; storage stays SI)\n\

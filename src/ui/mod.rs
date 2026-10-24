@@ -5,6 +5,7 @@
 //! proved the projection, the tile path and the tilted navigation view.
 
 pub mod map;
+pub mod overlay;
 pub mod profile;
 pub mod start;
 pub mod tiles;

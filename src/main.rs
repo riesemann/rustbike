@@ -75,6 +75,8 @@ fn run() -> Result<()> {
         scan_seconds: args.scan,
         route,
         config_path: config_path.clone(),
+        overlay: args.overlay,
+        overlay_passthrough: args.overlay_passthrough.then_some(true),
     };
 
     let Some(file) = args.file.clone() else {
@@ -136,11 +138,42 @@ fn run() -> Result<()> {
 /// Open the eframe window — on a route given on the command line, or on the start
 /// screen where one is chosen.
 fn run_gui(config: Config, options: rustbike::app::Options) -> Result<()> {
+    // The window is created transparency-capable either way: on Wayland a surface's alpha
+    // mode is decided when the surface is made, not later, so the compact HUD (which is
+    // transparent) has to be planned for at creation. In the full view the app paints an
+    // opaque background, so nothing looks different.
+    //
+    // Only a *route on the command line* opens in the HUD: with `--overlay` and no route
+    // the start screen is what is up, and a small transparent window is the wrong shape
+    // for picking a route.
+    let overlay = options.overlay && options.route.is_some();
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1920.0, 1080.0])
-            .with_min_inner_size([1280.0, 720.0])
-            .with_title("rustbike"),
+            .with_transparent(true)
+            .with_inner_size(if overlay {
+                [
+                    config.ui.overlay_width.max(260.0),
+                    config.ui.overlay_height.max(96.0),
+                ]
+            } else {
+                [1920.0, 1080.0]
+            })
+            .with_min_inner_size(if overlay {
+                [260.0, 96.0]
+            } else {
+                [1280.0, 720.0]
+            })
+            .with_decorations(!overlay)
+            .with_window_level(if overlay {
+                egui::WindowLevel::AlwaysOnTop
+            } else {
+                egui::WindowLevel::Normal
+            })
+            .with_title(if overlay {
+                "rustbike overlay"
+            } else {
+                "rustbike"
+            }),
         ..Default::default()
     };
     eframe::run_native(
