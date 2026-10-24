@@ -2558,11 +2558,20 @@ impl eframe::App for RustbikeApp {
             .default_size(panel_height)
             .show(ui, |ui| {
                 let playhead = Some(self.engine.position_m());
+                // A generated profile is defined by its stretches, so the strip answers "what is being
+                // asked of me" and draws the gradient on a fixed axis; a route from a file is a place,
+                // so it keeps the elevation shape.
+                let view = if self.profile_ride {
+                    profile_view::View::Gradient
+                } else {
+                    profile_view::View::Elevation
+                };
                 let _ = profile_view::show(
                     ui,
                     &self.profile,
                     self.config.profile.steep_max_pct,
                     playhead,
+                    view,
                 );
             });
 

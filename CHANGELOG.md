@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   turn) and where routes are imported from. It edits a draft and writes **only what changed**, in
   place and through the same writer a feel-tuned resistance uses, so the file keeps its comments and a
   page nobody touched writes nothing at all; Escape leaves the changes alone.
+- **The profile strip shows a virtual ride's gradient, not its elevation.** A route that came from a
+  file is a place, so its strip keeps the elevation shape, scaled to that route's own range; a generated
+  profile is a list of stretches, so its strip draws the **gradient** on a **fixed** axis (−2 % … +10 %)
+  with the flat line marked. `Flat 20 km` (20 km at 1 %) therefore runs level instead of filling the strip
+  like a mountain — the old view stretched whatever range the route had, so 1 % looked as steep as 10 % —
+  and the same gradient is the same height in every session, which makes two profiles comparable at a
+  glance.
 - **A training profile is ridden without a map.** Its track is a straight line with no place behind
   it, so the ride view draws the session as a line instead: the kilometres as ticks under it, an
   arrow standing **over** the line with its tip pointing down at the rider's position, the finish as a

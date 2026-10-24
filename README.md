@@ -353,6 +353,14 @@ the history and the TCX file call the ride), a distance, a gradient at every poi
 announce. What it has is no location: the track is a straight line east of a point in the fields
 north of Munich, so a map of it would be a picture of nothing.
 
+The strip at the bottom follows the same split: a route that came from a file is a place, so the strip
+draws its elevation scaled to that route's own lowest and highest point; a generated profile is a list of
+stretches, so the question the strip answers is "what is being asked of me" and it draws the **gradient**
+on a **fixed** axis (−2 % … +10 %), with the flat line marked. `Flat 20 km` therefore runs level along its
+own line at 1 % — the elevation view, stretched over the route's own 0…200 m, drew that same 1 % as a
+mountain — and the same gradient is the same height in every session, so two profiles can be compared at
+a glance (5 % stands five times as far above the flat line as 1 %).
+
 A profile ride therefore **shows no map**. The ride view draws the session as a line instead —
 the kilometres as ticks with their captions under the line — a gap below it and set big enough to be
 read off the bike — the finish as a heavier tick, and on a row of its own below the captions the two
