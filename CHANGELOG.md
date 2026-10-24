@@ -46,8 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (trainer, strap, shifter) with the device it is talking to and a **green tick**,
   or a **red cross** while it is missing — a dropped puck is visible in the window
   instead of only in the terminal log. The marks are painted, not typed: egui's
-  default font set has neither a check mark nor a cross. The gear left the line (the telemetry tiles carry it); the detail (firmware,
-  battery, packet counts, rescan counters) stays in the log.
+  default font set has neither a check mark nor a cross. The gear left the line
+  (the telemetry tiles carry it), and so did the tile count: how many tiles the map
+  has loaded is its own business and nothing a rider acts on — a tile that fails to
+  load shows on the map, and `r` retries it. The detail (firmware, battery, packet
+  counts, rescan counters) stays in the log.
 - The end screen dropped its footer (the directory the ride lives in and the key
   that starts the next one); the paths and the keys are in the README.
 - **The FINISHED banner is the headline only.** Its detail lines (distance and

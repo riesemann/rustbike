@@ -364,13 +364,11 @@ enum StatusPart {
 ///
 /// Built here rather than in the draw code because it is a line with a shape worth
 /// pinning in a test — a status line that quietly loses a role is worse than none.
-fn status_parts(
-    state: &str,
-    devices: &Devices,
-    climbs: usize,
-    tiles: usize,
-    scanning: bool,
-) -> Vec<StatusPart> {
+///
+/// No tile count: how many tiles are loaded is the map's own business, it changes
+/// with every pan, and it is not something a rider acts on. A tile that fails to
+/// load shows on the map, and `r` retries it (README).
+fn status_parts(state: &str, devices: &Devices, climbs: usize, scanning: bool) -> Vec<StatusPart> {
     let mut parts = vec![StatusPart::Text(format!("{state} · "))];
     for (role, device) in devices.roles() {
         parts.push(StatusPart::Role {
@@ -379,7 +377,7 @@ fn status_parts(
         });
         parts.push(StatusPart::Text(" · ".to_string()));
     }
-    let mut tail = format!("{climbs} climb(s) · {tiles} tiles");
+    let mut tail = format!("{climbs} climb(s)");
     if scanning {
         tail.push_str(" · scanning");
     }
@@ -991,9 +989,10 @@ impl RustbikeApp {
             RideState::Paused => "paused",
             RideState::Finished => "finished",
         };
-        // The gear is in the telemetry tiles, so the status line carries what only
-        // it can: which of the three BLE roles is connected (the terminal log has
-        // the detail — firmware, battery, rescan counters).
+        // The gear is in the telemetry tiles and the tile count is the map's own
+        // business, so the status line carries what only it can: which of the three
+        // BLE roles is connected (the terminal log has the detail — firmware,
+        // battery, rescan counters).
         // No "no Bluetooth: simulated drive at ..." and no "nav view" here: the
         // first repeats the SIMULATION line right below, the second is visible in
         // the tilted map itself. "scanning" stays — that one is feedback about the
@@ -1003,13 +1002,7 @@ impl RustbikeApp {
                 .session
                 .as_ref()
                 .is_some_and(|session| session.is_scanning());
-        let parts = status_parts(
-            state,
-            &self.devices,
-            self.climbs.climbs.len(),
-            self.tiles.loaded(),
-            scanning,
-        );
+        let parts = status_parts(state, &self.devices, self.climbs.climbs.len(), scanning);
         // One wrapped row so a long line (three devices, a route with climbs) still
         // breaks where the window is narrow; no item spacing, because the text
         // parts carry their own separators.
@@ -2364,16 +2357,16 @@ mod tests {
     fn the_status_line_names_the_devices_of_the_session() {
         let mut devices = Devices::default();
         assert_eq!(
-            status_line_text(&status_parts("riding", &devices, 0, 135, false)),
-            "riding · trainer x · strap x · shifter x · 0 climb(s) · 135 tiles"
+            status_line_text(&status_parts("riding", &devices, 0, false)),
+            "riding · trainer x · strap x · shifter x · 0 climb(s)"
         );
 
         devices.joined(Role::Trainer, "KICKR CORE 3684");
         devices.joined(Role::Strap, "H6M 23038");
         devices.joined(Role::Controller, "Zwift Click");
         assert_eq!(
-            status_line_text(&status_parts("riding", &devices, 12, 208, true)),
-            "riding · trainer KICKR CORE 3684 OK · strap H6M 23038 OK · shifter Zwift Click OK · 12 climb(s) · 208 tiles · scanning"
+            status_line_text(&status_parts("riding", &devices, 12, true)),
+            "riding · trainer KICKR CORE 3684 OK · strap H6M 23038 OK · shifter Zwift Click OK · 12 climb(s) · scanning"
         );
     }
 
@@ -2388,15 +2381,15 @@ mod tests {
         devices.joined(Role::Controller, "Zwift Click v2 (right shell)");
         devices.lost(Role::Strap);
         assert_eq!(
-            status_line_text(&status_parts("riding", &devices, 12, 208, false)),
-            "riding · trainer KICKR CORE 3684 OK · strap x · shifter Zwift Click v2 (right shell) OK · 12 climb(s) · 208 tiles"
+            status_line_text(&status_parts("riding", &devices, 12, false)),
+            "riding · trainer KICKR CORE 3684 OK · strap x · shifter Zwift Click v2 (right shell) OK · 12 climb(s)"
         );
 
         // A session that goes down takes all three with it.
         devices.clear();
         assert_eq!(
-            status_line_text(&status_parts("riding", &devices, 12, 208, false)),
-            "riding · trainer x · strap x · shifter x · 12 climb(s) · 208 tiles"
+            status_line_text(&status_parts("riding", &devices, 12, false)),
+            "riding · trainer x · strap x · shifter x · 12 climb(s)"
         );
     }
 
