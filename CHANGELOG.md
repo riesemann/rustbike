@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The end screen dropped its footer (the directory the ride lives in and the key
+  that starts the next one); the paths and the keys are in the README.
 - **The FINISHED banner is the headline only.** Its detail lines (distance and
   time, "saved as …", the summary) repeated what the end screen shows one moment
   later; the file name stays in the terminal log. A ride that could not be written

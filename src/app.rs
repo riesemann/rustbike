@@ -1510,15 +1510,6 @@ impl RustbikeApp {
                 ui.label(egui::RichText::new(line).size(15.0 * scale).weak());
             }
         });
-        ui.add_space(10.0);
-        ui.label(
-            egui::RichText::new(format!(
-                "the ride stays in {} - space starts a new one",
-                self.config.data_dir().join("rides").display()
-            ))
-            .size(14.0 * scale)
-            .weak(),
-        );
     }
 
     /// Open the recorder for the ride that has just started.
