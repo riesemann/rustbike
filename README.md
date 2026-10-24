@@ -132,7 +132,8 @@ that is still being written is not in it yet, and a sidecar that cannot be read 
 named rather than dropped.
 
 While a ride on such a route is running, the map also shows **where the best ride
-was at that moment**: an amber ring, drawn under your own blue arrow. It answers
+was at that moment**: a ring in the route's own colour (`[map] route_color`, red by
+default), drawn under your own blue arrow. It answers
 "am I faster than last time?" by position instead of by reading a number — the ring
 ahead of you is a ride that is ahead of you. The comparison is over moving time on
 both sides (`space` freezes the ring with you), the ring is interpolated inside the

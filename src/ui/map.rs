@@ -117,15 +117,12 @@ pub struct MapResponse {
 /// profile to the map.
 pub const MARKER_COLOR: Color32 = Color32::from_rgb(25, 70, 210);
 
-/// Colour of the **best ride's** marker — amber, deliberately nothing like the
-/// blue of the live one: two marks that mean different things must not look alike,
-/// and amber is the app's "this is something to notice" tone.
+/// Radius of the best ride's ring, and half the thickness of its casing.
 ///
-/// The tiles are mostly green, grey and beige, so an amber ring on a white casing
-/// reads on all of them.
-pub const GHOST_COLOR: Color32 = Color32::from_rgb(240, 205, 70);
-
-/// Radius of the ghost ring, and of the casing that goes around it.
+/// The ring wears the **route's own colour** (see [`route_color`]) — the user asked
+/// for it in the same red as the line, so the two read as one thing: this is the best
+/// time's line and this is where it was. The white casing is what keeps it legible
+/// where it sits on the line itself.
 const GHOST_RADIUS: f32 = 7.5;
 const GHOST_CASING: f32 = 2.0;
 
@@ -390,8 +387,8 @@ impl View {
 /// direction of travel there (the demo uses it for the point under the cursor in
 /// the elevation profile).
 ///
-/// `ghost` is the **best ride's** position at the same moment, drawn as a ring in
-/// [`GHOST_COLOR`] — see [`draw_ghost`] for why it is a different shape and not
+/// `ghost` is the **best ride's** position at the same moment, drawn as a ring in the
+/// route's own colour — see [`draw_ghost`] for why it is a different shape and not
 /// just a different colour. It is painted *under* the live marker, so the rider's
 /// own position is never hidden by the one they are chasing.
 pub fn show(
@@ -449,7 +446,7 @@ pub fn show(
     // Ghost first and arrow after, so the arrow is never behind the thing it is
     // being compared with.
     if let Some(ghost) = ghost {
-        draw_ghost(&painter, &view, ghost);
+        draw_ghost(&painter, &view, ghost, route_color(style));
     }
     if let Some(marker) = marker {
         draw_heading_arrow(&painter, &view, marker);
@@ -674,12 +671,18 @@ fn apply_zoom_steps(state: &mut MapState, rect: Rect, pointer: Option<Pos2>, ste
     }
 }
 
-fn draw_route(painter: &egui::Painter, view: &View, route: &Route, style: &MapStyle) {
-    let color = Color32::from_rgb(
+/// The colour the route line is drawn in — and the best ride's ring with it, so the
+/// two cannot drift apart when `[map] route_color` changes.
+fn route_color(style: &MapStyle) -> Color32 {
+    Color32::from_rgb(
         style.route_color[0],
         style.route_color[1],
         style.route_color[2],
-    );
+    )
+}
+
+fn draw_route(painter: &egui::Painter, view: &View, route: &Route, style: &MapStyle) {
+    let color = route_color(style);
     for seg in &route.segments {
         if seg.len() < 2 {
             continue;
@@ -746,18 +749,19 @@ fn draw_heading_arrow(painter: &egui::Painter, view: &View, marker: PositionMark
     painter.circle_filled(anchor, 2.0, Color32::WHITE);
 }
 
-/// The best ride's position: a **ring**, in [`GHOST_COLOR`].
+/// The best ride's position: a **ring**, in the route's own colour.
 ///
 /// A second arrow was the obvious choice and the wrong one: the arrow is *you*
 /// (it points where you are going, and it is the one mark on the map that moves
 /// with your legs). The best ride is a position and nothing else — no heading
 /// worth drawing, since it is where it *was*, not where it is going — so it gets a
-/// shape of its own. Two rings, one amber one blue, would still be told apart from
+/// shape of its own. Two rings, one red one blue, would still be told apart from
 /// the saddle; two arrows would not.
 ///
-/// The white casing is the arrow's, for the same reason: on a map with green,
-/// grey and beige under it, the ring has to stay a ring.
-fn draw_ghost(painter: &egui::Painter, view: &View, at: LatLon) {
+/// The colour is the route's (`route_color`), so the ring says "this is on the best
+/// ride's line" and follows `[map] route_color` with it; the white casing is the
+/// arrow's, and is what keeps the ring a ring where it sits on that line.
+fn draw_ghost(painter: &egui::Painter, view: &View, at: LatLon, color: Color32) {
     let anchor = view.to_screen(at);
     if !view.rect.expand(32.0).contains(anchor) {
         return; // panned away — nothing to paint
@@ -767,7 +771,7 @@ fn draw_ghost(painter: &egui::Painter, view: &View, at: LatLon) {
         GHOST_RADIUS,
         Stroke::new(GHOST_CASING * 2.0, Color32::from_white_alpha(215)),
     );
-    painter.circle_stroke(anchor, GHOST_RADIUS, Stroke::new(GHOST_CASING, GHOST_COLOR));
+    painter.circle_stroke(anchor, GHOST_RADIUS, Stroke::new(GHOST_CASING, color));
 }
 
 fn draw_attribution(painter: &egui::Painter, rect: Rect, text: &str) {

@@ -10,8 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **The best ride's position on the map.** While a ride runs on a route with an
-  archived best, the map draws where that ride was at this moment — an amber ring
-  under your own blue arrow, so "am I faster than last time?" is a glance instead of
+  archived best, the map draws where that ride was at this moment — a ring in the
+  **route's own colour** (red by default, following `[map] route_color`), under your
+  own blue arrow, so "am I faster than last time?" is a glance instead of
   a number: the ring ahead of you is a ride that is ahead of you. The comparison is
   over moving time on both sides, so a pause freezes the ring with you; inside a
   100 m bin the ring is interpolated (`RouteReference::distance_at`, the inverse of
