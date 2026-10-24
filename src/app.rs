@@ -347,6 +347,11 @@ impl Devices {
 enum StatusPart {
     /// Text as it stands, separators included.
     Text(String),
+    /// The ride's state, the line's first word — the only part that says whether the
+    /// ride is moving at all, so it is the only part that gets a colour: green while
+    /// it is actually `riding`, plain for `idle`, `paused` and `finished`. Green is a
+    /// signal here; three states wearing it would make it decoration.
+    State { text: &'static str, riding: bool },
     /// One BLE role with the device it is talking to — `None` while it is missing.
     ///
     /// The window paints a **green tick** or a **red cross** after it. Painted, not
@@ -359,29 +364,41 @@ enum StatusPart {
     },
 }
 
-/// The status line in parts: the ride's state, what each of the three BLE roles is
-/// connected to, and what the route offers.
+/// The word the status line uses for a ride state.
+fn state_word(state: RideState) -> &'static str {
+    match state {
+        RideState::Idle => "idle",
+        RideState::Running => "riding",
+        RideState::Paused => "paused",
+        RideState::Finished => "finished",
+    }
+}
+
+/// The status line in parts: the ride's state, then what each of the three BLE roles
+/// is connected to, then `scanning` while it is.
 ///
 /// Built here rather than in the draw code because it is a line with a shape worth
 /// pinning in a test — a status line that quietly loses a role is worse than none.
 ///
-/// No tile count: how many tiles are loaded is the map's own business, it changes
-/// with every pan, and it is not something a rider acts on. A tile that fails to
-/// load shows on the map, and `r` retries it (README).
-fn status_parts(state: &str, devices: &Devices, climbs: usize, scanning: bool) -> Vec<StatusPart> {
-    let mut parts = vec![StatusPart::Text(format!("{state} · "))];
+/// Nothing else belongs here. The gear is in the telemetry tiles, the tile count is
+/// the map's own business (it changes with every pan, and a tile that fails to load
+/// shows on the map — `r` retries it), and the climbs are what the AHEAD column is
+/// for; the terminal log has the detail (firmware, battery, rescan counters).
+fn status_parts(state: RideState, devices: &Devices, scanning: bool) -> Vec<StatusPart> {
+    let mut parts = vec![StatusPart::State {
+        text: state_word(state),
+        riding: state == RideState::Running,
+    }];
     for (role, device) in devices.roles() {
+        parts.push(StatusPart::Text(" · ".to_string()));
         parts.push(StatusPart::Role {
             role,
             device: device.clone(),
         });
-        parts.push(StatusPart::Text(" · ".to_string()));
     }
-    let mut tail = format!("{climbs} climb(s)");
     if scanning {
-        tail.push_str(" · scanning");
+        parts.push(StatusPart::Text(" · scanning".to_string()));
     }
-    parts.push(StatusPart::Text(tail));
     parts
 }
 
@@ -393,6 +410,7 @@ fn status_line_text(parts: &[StatusPart]) -> String {
         .iter()
         .map(|part| match part {
             StatusPart::Text(text) => text.clone(),
+            StatusPart::State { text, .. } => (*text).to_string(),
             StatusPart::Role { role, device } => match device {
                 Some(name) => format!("{role} {name} OK"),
                 None => format!("{role} x"),
@@ -983,28 +1001,21 @@ impl RustbikeApp {
         metrics_row(ui, scale, &metrics);
 
         // Status line, then the last few log lines.
-        let state = match self.engine.state() {
-            RideState::Idle => "idle",
-            RideState::Running => "riding",
-            RideState::Paused => "paused",
-            RideState::Finished => "finished",
-        };
-        // The gear is in the telemetry tiles and the tile count is the map's own
-        // business, so the status line carries what only it can: which of the three
-        // BLE roles is connected (the terminal log has the detail — firmware,
-        // battery, rescan counters).
-        // No "no Bluetooth: simulated drive at ..." and no "nav view" here: the
-        // first repeats the SIMULATION line right below, the second is visible in
-        // the tilted map itself. "scanning" stays — that one is feedback about the
-        // ride's own hardware.
+        //
+        // What it carries: the ride's state (green while riding) and which of the
+        // three BLE roles is connected — the two things a rider glances at from the
+        // saddle. Nothing else. No "no Bluetooth: simulated drive at ..." and no "nav
+        // view": the first repeats the SIMULATION line right below, the second is
+        // visible in the tilted map itself. "scanning" stays — that one is feedback
+        // about the ride's own hardware.
         let scanning = self.live()
             && self
                 .session
                 .as_ref()
                 .is_some_and(|session| session.is_scanning());
-        let parts = status_parts(state, &self.devices, self.climbs.climbs.len(), scanning);
-        // One wrapped row so a long line (three devices, a route with climbs) still
-        // breaks where the window is narrow; no item spacing, because the text
+        let parts = status_parts(self.engine.state(), &self.devices, scanning);
+        // One wrapped row so a long line (three devices) still breaks where the
+        // window is narrow; no item spacing, because the text
         // parts carry their own separators.
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -1012,6 +1023,13 @@ impl RustbikeApp {
                 match part {
                     StatusPart::Text(text) => {
                         ui.label(egui::RichText::new(text).size(15.0 * scale));
+                    }
+                    StatusPart::State { text, riding } => {
+                        let mut label = egui::RichText::new(*text).size(15.0 * scale);
+                        if *riding {
+                            label = label.color(STATUS_ONLINE);
+                        }
+                        ui.label(label);
                     }
                     StatusPart::Role { role, device } => match device {
                         Some(name) => {
@@ -2357,17 +2375,44 @@ mod tests {
     fn the_status_line_names_the_devices_of_the_session() {
         let mut devices = Devices::default();
         assert_eq!(
-            status_line_text(&status_parts("riding", &devices, 0, false)),
-            "riding · trainer x · strap x · shifter x · 0 climb(s)"
+            status_line_text(&status_parts(RideState::Running, &devices, false)),
+            "riding · trainer x · strap x · shifter x"
         );
 
         devices.joined(Role::Trainer, "KICKR CORE 3684");
         devices.joined(Role::Strap, "H6M 23038");
         devices.joined(Role::Controller, "Zwift Click");
         assert_eq!(
-            status_line_text(&status_parts("riding", &devices, 12, true)),
-            "riding · trainer KICKR CORE 3684 OK · strap H6M 23038 OK · shifter Zwift Click OK · 12 climb(s) · scanning"
+            status_line_text(&status_parts(RideState::Running, &devices, true)),
+            "riding · trainer KICKR CORE 3684 OK · strap H6M 23038 OK · shifter Zwift Click OK · scanning"
         );
+    }
+
+    /// The line's first word is the ride's state, and it is the one part the window
+    /// colours: green while the ride is running, plain in the three states that are
+    /// not a ride in progress.
+    #[test]
+    fn the_state_word_is_the_line_s_first_part_and_only_rides_in_green() {
+        let devices = Devices::default();
+        let parts = status_parts(RideState::Running, &devices, false);
+        match &parts[0] {
+            StatusPart::State { text, riding } => {
+                assert_eq!(*text, "riding");
+                assert!(riding, "a running ride is the green case");
+            }
+            other => panic!("the line must open with the state, got {other:?}"),
+        }
+
+        for state in [RideState::Idle, RideState::Paused, RideState::Finished] {
+            let parts = status_parts(state, &devices, false);
+            match &parts[0] {
+                StatusPart::State { text, riding } => {
+                    assert_eq!(*text, state_word(state));
+                    assert!(!riding, "{text} is not riding");
+                }
+                other => panic!("the line must open with the state, got {other:?}"),
+            }
+        }
     }
 
     /// One role dropping leaves the other two alone — the Click shell drops and
@@ -2381,15 +2426,15 @@ mod tests {
         devices.joined(Role::Controller, "Zwift Click v2 (right shell)");
         devices.lost(Role::Strap);
         assert_eq!(
-            status_line_text(&status_parts("riding", &devices, 12, false)),
-            "riding · trainer KICKR CORE 3684 OK · strap x · shifter Zwift Click v2 (right shell) OK · 12 climb(s)"
+            status_line_text(&status_parts(RideState::Running, &devices, false)),
+            "riding · trainer KICKR CORE 3684 OK · strap x · shifter Zwift Click v2 (right shell) OK"
         );
 
         // A session that goes down takes all three with it.
         devices.clear();
         assert_eq!(
-            status_line_text(&status_parts("riding", &devices, 12, false)),
-            "riding · trainer x · strap x · shifter x · 12 climb(s)"
+            status_line_text(&status_parts(RideState::Running, &devices, false)),
+            "riding · trainer x · strap x · shifter x"
         );
     }
 

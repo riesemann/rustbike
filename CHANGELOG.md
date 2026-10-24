@@ -42,15 +42,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The status line shows the BLE connection state**: each of the three roles
-  (trainer, strap, shifter) with the device it is talking to and a **green tick**,
-  or a **red cross** while it is missing — a dropped puck is visible in the window
-  instead of only in the terminal log. The marks are painted, not typed: egui's
-  default font set has neither a check mark nor a cross. The gear left the line
-  (the telemetry tiles carry it), and so did the tile count: how many tiles the map
-  has loaded is its own business and nothing a rider acts on — a tile that fails to
-  load shows on the map, and `r` retries it. The detail (firmware, battery, packet
-  counts, rescan counters) stays in the log.
+- **The status line shows the ride's state and the BLE connection state.** It opens
+  with the state — `riding` in **green** while the ride is actually running, plain
+  for `idle`, `paused` and `finished`; green is the signal, and four states wearing it
+  would make it decoration. Then each of the three roles (trainer, strap, shifter)
+  with the device it is talking to and a **green tick**, or a **red cross** while it
+  is missing — a dropped puck is visible in the window instead of only in the terminal
+  log. The marks are painted, not typed: egui's default font set has neither a check
+  mark nor a cross. Nothing else is on the line: the gear is in the telemetry tiles,
+  the climbs are what the AHEAD column is for, the tile count is the map's own
+  business (it changes with every pan, and a tile that fails to load shows on the map
+  — `r` retries it), and the detail (firmware, battery, packet counts, rescan
+  counters) stays in the log. `scanning` stays too — that one is feedback about the
+  ride's own hardware.
 - The end screen dropped its footer (the directory the ride lives in and the key
   that starts the next one); the paths and the keys are in the README.
 - **The FINISHED banner is the headline only.** Its detail lines (distance and
