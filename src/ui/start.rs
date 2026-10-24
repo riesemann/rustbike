@@ -16,6 +16,7 @@ use egui::{Color32, RichText, Ui};
 use crate::config::{Config, Profile as ProfileConfig, Surface, SurfaceKind, SurfaceMode};
 use crate::library::Library;
 use crate::ride::Resistance;
+use crate::training::{self, TrainingProfile};
 
 /// What the start screen wants the window to do next.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +26,8 @@ pub enum StartAction {
     Quit,
     /// Ride this file with this resistance.
     Ride(PathBuf, Resistance),
+    /// Ride a built-in training profile with this resistance.
+    Profile(&'static TrainingProfile, Resistance),
 }
 
 /// The start screen's state.
@@ -60,7 +63,10 @@ impl StartScreen {
         let library = Library::load(&config.data_dir().join("routes"), &config.profile);
         let difficulty = difficulty_override.unwrap_or(config.difficulty.scale);
         Self {
-            selected: library.first_usable().unwrap_or(0),
+            selected: library
+                .first_usable()
+                .map(|index| index + training::PROFILES.len())
+                .unwrap_or(0),
             library,
             surface: config.surface,
             // `--surface` pins one for this run; otherwise the config's is preselected
@@ -85,7 +91,7 @@ impl StartScreen {
     /// Re-read the library (the ride view can come back here after a ride).
     pub fn reload(&mut self) {
         self.library = Library::load(&self.library.dir.clone(), &self.profile_cfg);
-        self.selected = self.library.first_usable().unwrap_or(0);
+        self.selected = self.first_row();
         self.status = None;
     }
 
@@ -129,16 +135,46 @@ impl StartScreen {
         self.say(format!("cannot ride it: {text}"));
     }
 
-    /// The route the screen is pointing at.
-    fn selected_path(&self) -> Option<PathBuf> {
+    /// The rows of the screen: the built-in training profiles first, then the files in the
+    /// library. One selection runs through both, so up/down does not care where a row comes from.
+    fn row_count(&self) -> usize {
+        training::PROFILES.len() + self.library.routes.len()
+    }
+
+    /// The profile a row points at, when it points at one.
+    fn profile_at(&self, row: usize) -> Option<&'static TrainingProfile> {
+        training::PROFILES.get(row)
+    }
+
+    /// The file a row points at, when it points at one.
+    fn file_at(&self, row: usize) -> Option<&crate::library::RouteFile> {
         self.library
             .routes
-            .get(self.selected)
-            .map(|route| route.path.clone())
+            .get(row.checked_sub(training::PROFILES.len())?)
+    }
+
+    /// The row a fresh screen starts on: the first readable file if the rider has one — a file is
+    /// their own route, and that is what they came with — otherwise the first profile, which is
+    /// always there.
+    fn first_row(&self) -> usize {
+        match self.library.first_usable() {
+            Some(index) => index + training::PROFILES.len(),
+            None => 0,
+        }
+    }
+
+    /// The route the screen is pointing at.
+    fn selected_path(&self) -> Option<PathBuf> {
+        self.file_at(self.selected).map(|route| route.path.clone())
+    }
+
+    /// The profile the screen is pointing at.
+    fn selected_profile(&self) -> Option<&'static TrainingProfile> {
+        self.profile_at(self.selected)
     }
 
     fn move_selection(&mut self, step: isize) {
-        let count = self.library.routes.len();
+        let count = self.row_count();
         if count == 0 {
             return;
         }
@@ -147,14 +183,30 @@ impl StartScreen {
     }
 
     /// The resistance the ride is about to start with, and the line that explains it.
-    fn start(&mut self, path: PathBuf) -> StartAction {
-        if let Some(route) = self.library.routes.get(self.selected)
-            && route.error.is_some()
-        {
-            let name = route.name.clone();
-            self.say(format!("cannot ride {name}: it is unreadable"));
-            return StartAction::None;
+    ///
+    /// A built-in profile cannot fail: it owns its route and needs no file. A file is checked
+    /// first, so a broken one says why instead of closing the screen.
+    fn start(&mut self) -> StartAction {
+        let profile = self.selected_profile();
+        if profile.is_none() {
+            let unreadable = self
+                .file_at(self.selected)
+                .is_some_and(|route| route.error.is_some());
+            if unreadable {
+                let name = self
+                    .file_at(self.selected)
+                    .map(|route| route.name.clone())
+                    .unwrap_or_default();
+                self.say(format!("cannot ride {name}: it is unreadable"));
+                return StartAction::None;
+            }
         }
+        let path = if profile.is_none() {
+            self.selected_path()
+        } else {
+            None
+        };
+
         let resistance = self.resistance();
         let line = self.choice_line();
         println!("{line}");
@@ -163,7 +215,11 @@ impl StartScreen {
             Some(note) => format!("{line} - {note}"),
             None => line,
         });
-        StartAction::Ride(path, resistance)
+        match (profile, path) {
+            (Some(profile), _) => StartAction::Profile(profile, resistance),
+            (None, Some(path)) => StartAction::Ride(path, resistance),
+            (None, None) => StartAction::None,
+        }
     }
 
     /// Write a difficulty or surface the rider set here back into the config file, so
@@ -219,7 +275,7 @@ impl StartScreen {
         let summary = self
             .library
             .import(&self.import_dir.clone(), &self.profile_cfg);
-        self.selected = self.library.first_usable().unwrap_or(0);
+        self.selected = self.first_row();
         let line = summary.describe(&self.import_dir);
         self.say(line);
     }
@@ -257,10 +313,11 @@ impl StartScreen {
             if input.key_pressed(egui::Key::Minus) {
                 self.difficulty = (self.difficulty - 0.05).max(0.1);
             }
-            if (input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space))
-                && let Some(path) = self.selected_path()
-            {
-                action = self.start(path);
+            if input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space) {
+                // Whatever the selection is: a built-in profile or a file of the rider's.
+                if self.selected_profile().is_some() || self.selected_path().is_some() {
+                    action = self.start();
+                }
             }
         });
         action
@@ -295,6 +352,35 @@ impl StartScreen {
         ui.separator();
         ui.add_space(8.0 * scale);
 
+        // --- the training profiles -------------------------------------------
+        // First, because they are the sessions a rider picks by effort rather than by place - and
+        // the ones that can be ridden without shifting, which is what the compact HUD wants.
+        ui.label(RichText::new("TRAINING PROFILES").weak().size(13.0 * scale));
+        ui.add_space(4.0);
+        let mut clicked: Option<usize> = None;
+        for (index, profile) in training::PROFILES.iter().enumerate() {
+            let line = format!(
+                "{}  -  {:.1} km, +{:.0} m  -  {}",
+                profile.name,
+                profile.distance_m() / 1000.0,
+                profile.gain_m(),
+                profile.note
+            );
+            if ui
+                .selectable_label(
+                    index == self.selected,
+                    RichText::new(line).size(18.0 * scale),
+                )
+                .clicked()
+            {
+                clicked = Some(index);
+            }
+        }
+
+        ui.add_space(10.0 * scale);
+        ui.separator();
+        ui.add_space(8.0 * scale);
+
         // --- the routes ------------------------------------------------------
         ui.label(RichText::new("ROUTES").weak().size(13.0 * scale));
         ui.add_space(4.0);
@@ -308,8 +394,8 @@ impl StartScreen {
                 .size(15.0 * scale),
             );
         }
-        let mut clicked: Option<usize> = None;
         for (index, route) in self.library.routes.iter().enumerate() {
+            let row = index + training::PROFILES.len();
             let line = match (&route.error, route.distance_m) {
                 (Some(error), _) => format!("{}  -  unreadable: {error}", route.name),
                 (None, Some(distance_m)) => format!(
@@ -325,12 +411,12 @@ impl StartScreen {
             if route.error.is_some() {
                 text = text.color(Color32::from_rgb(235, 110, 110));
             }
-            if ui.selectable_label(index == self.selected, text).clicked() {
-                clicked = Some(index);
+            if ui.selectable_label(row == self.selected, text).clicked() {
+                clicked = Some(row);
             }
         }
-        if let Some(index) = clicked {
-            self.selected = index;
+        if let Some(row) = clicked {
+            self.selected = row;
         }
 
         ui.add_space(10.0 * scale);
@@ -368,7 +454,7 @@ impl StartScreen {
         ui.horizontal(|ui| {
             start_clicked = ui
                 .add_enabled(
-                    self.selected_path().is_some(),
+                    self.selected_path().is_some() || self.selected_profile().is_some(),
                     egui::Button::new(RichText::new("Ride (Enter)").size(18.0 * scale)),
                 )
                 .clicked();
@@ -381,8 +467,8 @@ impl StartScreen {
         }
         // The button takes the same path as the key, so a file that cannot be read
         // says why instead of closing the screen.
-        if start_clicked && let Some(path) = self.selected_path() {
-            action = self.start(path);
+        if start_clicked && (self.selected_path().is_some() || self.selected_profile().is_some()) {
+            action = self.start();
         }
 
         ui.add_space(4.0);
@@ -486,6 +572,54 @@ mod tests {
         output.textures_delta.clear();
     }
 
+    /// The rows are the built-in profiles first, then the files: one selection runs through both,
+    /// and neither kind of row answers for the other.
+    #[test]
+    fn the_rows_are_the_profiles_then_the_files() {
+        let (config, config_path, library, _) = scratch("rows");
+        std::fs::write(library.join("loop.gpx"), gpx("Loop")).unwrap();
+        let screen = StartScreen::new(&config, &config_path, None, None);
+
+        assert_eq!(screen.row_count(), training::PROFILES.len() + 1);
+        assert_eq!(
+            screen.profile_at(0).map(|profile| profile.name),
+            Some(training::PROFILES[0].name),
+            "the profiles come first"
+        );
+        assert!(screen.file_at(0).is_none(), "a profile row is not a file");
+        assert!(
+            screen.profile_at(training::PROFILES.len()).is_none(),
+            "a file row is not a profile"
+        );
+        assert_eq!(
+            screen
+                .file_at(training::PROFILES.len())
+                .map(|file| file.name.as_str()),
+            Some("Loop")
+        );
+    }
+
+    /// A built-in profile is a row like any other, and Enter on it starts a ride on the profile —
+    /// no file, no path, nothing that can be unreadable.
+    #[test]
+    fn a_training_profile_starts_a_profile_ride() {
+        let (config, config_path, _library, _shelf) = scratch("profile");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        assert_eq!(
+            screen.selected, 0,
+            "an empty library opens on the first profile"
+        );
+        assert!(screen.selected_path().is_none());
+
+        match screen.start() {
+            StartAction::Profile(profile, resistance) => {
+                assert_eq!(profile.name, training::PROFILES[0].name);
+                assert!((resistance.surface_pct - 1.2).abs() < 1e-9);
+            }
+            other => panic!("expected a profile ride, got {other:?}"),
+        }
+    }
+
     /// The screen is empty until something is imported, import copies what is new, and
     /// the numbers come with it.
     #[test]
@@ -501,12 +635,15 @@ mod tests {
         let entry = &screen.library.routes[0];
         assert_eq!(entry.name, "Loop");
         assert!(entry.distance_m.unwrap() > 2000.0);
-        assert_eq!(screen.selected, 0);
+        // The import leaves the selection on the file it brought in - which is a row *below* the
+        // built-in profiles.
+        let path = entry.path.clone();
+        assert_eq!(screen.selected_path().as_deref(), Some(path.as_path()));
         let status = screen.status.clone().expect("a line about the import");
         assert!(status.contains("imported 1 route(s): loop.gpx"), "{status}");
 
         // Enter: the ride starts on that file, with the surface's resistance.
-        let action = screen.start(entry.path.clone());
+        let action = screen.start();
         match action {
             StartAction::Ride(path, resistance) => {
                 assert!(path.ends_with("loop.gpx"));
@@ -563,12 +700,16 @@ mod tests {
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         assert_eq!(screen.library.routes.len(), 2);
         // The screen opens on the one that can be used.
-        assert_eq!(screen.selected, 1, "the readable route is preselected");
+        assert_eq!(
+            screen.selected,
+            1 + training::PROFILES.len(),
+            "the readable route is preselected"
+        );
 
         // Point it at the broken one and try to ride it.
-        screen.selected = 0;
+        screen.selected = training::PROFILES.len();
         assert!(screen.library.routes[0].error.is_some());
-        let action = screen.start(screen.library.routes[0].path.clone());
+        let action = screen.start();
         assert_eq!(action, StartAction::None);
         assert!(
             screen
@@ -580,13 +721,18 @@ mod tests {
             screen.status
         );
 
-        // Moving the selection wraps nowhere: the ends stay where they are.
+        // Moving the selection wraps nowhere: the ends stay where they are. The first row is a
+        // built-in profile, and the last row is the second file.
+        screen.selected = 0;
         screen.move_selection(-1);
         assert_eq!(screen.selected, 0);
+        screen.selected = screen.row_count() - 1;
         screen.move_selection(1);
-        assert_eq!(screen.selected, 1);
-        screen.move_selection(1);
-        assert_eq!(screen.selected, 1, "the last row is the last row");
+        assert_eq!(
+            screen.selected,
+            screen.row_count() - 1,
+            "the last row is the last row"
+        );
     }
 
     /// Setting the difficulty or the surface "by feel" is written back to the config —
@@ -596,17 +742,17 @@ mod tests {
         let (config, config_path, library, _) = scratch("save-feel");
         std::fs::write(library.join("loop.gpx"), gpx("Loop")).unwrap();
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        assert_eq!(screen.selected, 0);
+        assert!(screen.selected_path().is_some(), "the file is selected");
 
         // Nothing touched: the screen must not write the config at all.
-        let action = screen.start(screen.library.routes[0].path.clone());
+        let action = screen.start();
         assert!(matches!(action, StartAction::Ride(_, _)));
         assert!(!config_path.exists(), "no file, no write");
 
         // Now tune it: harder, and on an mtb.
         screen.difficulty = 1.25;
         screen.kind = SurfaceKind::Mtb;
-        let action = screen.start(screen.library.routes[0].path.clone());
+        let action = screen.start();
         let StartAction::Ride(_, resistance) = action else {
             panic!("expected a ride");
         };
@@ -628,7 +774,7 @@ mod tests {
 
         // And it is not written twice for the same choice.
         let before = std::fs::read_to_string(&config_path).unwrap();
-        screen.start(screen.library.routes[0].path.clone());
+        screen.start();
         assert_eq!(std::fs::read_to_string(&config_path).unwrap(), before);
     }
 

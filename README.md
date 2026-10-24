@@ -316,7 +316,7 @@ decisions belong before a ride rather than inside it — **which route**, and **
 are riding it on** — and this is where both are made.
 
 ```
-up/down  choose a route (j/k work too)   enter  ride it
+up/down  choose a row (j/k work too)     enter  ride it
 1/2/3    street | gravel | mtb           +/-    difficulty, in steps of 0.05
 i        import route files              esc    quit
 ```
@@ -328,6 +328,27 @@ says why rather than opening a ride over it. `i` copies every route file out of
 `[paths] import_dir` (`~/Dokumente/GPX-Data` by default) that the library does not have
 yet — never overwriting what is there, because the rider's own copy wins. No file dialog:
 one key, no new dependency, and the originals stay where they are.
+
+### Training profiles
+
+Above your own files the list carries **built-in sessions** — no file, no place, just a shape:
+
+    Flat 20 km            20 km at 1 % - one gradient, no shifting
+    Rolling 40 km         10 x (3 km at 0.5 % + 1 km at 2.5 %)
+    Climb 10 km           1 km at 1 %, 8 km at 5 %, 1 km at 1 %
+    Intervals 3 x 2 km    5 km at 1 %, then 3 x (2 km at 5 % / 2 km at 1 %), 4 km at 1 % out
+
+They are the rides for **not shifting**: the gradient is chosen rather than found, so the gear
+stays where it is and the effort is the thing you set. That is also what makes them the thing to
+ride in the compact HUD, where there is no map to watch — the profile panel and the five numbers
+are the whole ride. The rows carry a name, the distance, the metres climbed and what the session is;
+`enter` rides one, exactly like a file.
+
+A profile **is** a route as far as the rest of the app is concerned: it has a name (which is what
+the history and the TCX file call the ride), a distance, a gradient at every point and climbs to
+announce. What it has no location, though: the track is a straight line east of a point in the
+fields north of Munich, so the map draws a line that means nothing. The elevation profile — the
+shape of the session — is the real part.
 
 ### What the surface is for
 

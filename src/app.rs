@@ -2651,7 +2651,37 @@ impl Root {
     /// Everything the ride needs is derived here — profile, climbs, resistance — so the
     /// ride view never has to know how it was chosen.
     fn begin(&mut self, path: PathBuf) {
-        let launch = Launch {
+        let launch = self.launch();
+        match crate::route::load::load(&path) {
+            Ok(route) => {
+                println!(
+                    "ride: {} ({})",
+                    route.name.as_deref().unwrap_or("(unnamed route)"),
+                    path.display()
+                );
+                self.ride_this(route, launch);
+            }
+            Err(err) => self.start.fail(format!("{err:#}")),
+        }
+    }
+
+    /// Start a built-in training profile: the same ride as a file gives, with its route generated
+    /// from the stretches instead of read from a track.
+    fn begin_profile(&mut self, profile: &'static crate::training::TrainingProfile) {
+        println!(
+            "ride: {} (training profile, {:.1} km, +{:.0} m)",
+            profile.name,
+            profile.distance_m() / 1000.0,
+            profile.gain_m()
+        );
+        let launch = self.launch();
+        self.ride_this(crate::training::route(profile), launch);
+    }
+
+    /// What every ride starts with: the flags from the command line and the surface the start
+    /// screen is showing.
+    fn launch(&self) -> Launch {
+        Launch {
             resistance: self.start.resistance(),
             surface_crr: self.start.crr_for_trainer(),
             surface_kind: self.start.kind(),
@@ -2660,31 +2690,28 @@ impl Root {
             scan_seconds: self.options.scan_seconds,
             overlay: self.options.overlay,
             overlay_passthrough: self.options.overlay_passthrough,
-        };
-        match crate::route::load::load(&path) {
-            Ok(route) => {
-                let profile = ElevationProfile::from_route(&route, &self.config.profile);
-                if profile.is_empty() {
-                    self.start
-                        .fail(format!("{} carries no elevation data", path.display()));
-                    return;
-                }
-                let climbs = ClimbList::from_profile(&profile, &self.config.profile);
-                println!(
-                    "ride: {} ({})",
-                    route.name.as_deref().unwrap_or("(unnamed route)"),
-                    path.display()
-                );
-                self.ride = Some(RustbikeApp::new(
-                    self.config.clone(),
-                    route,
-                    profile,
-                    climbs,
-                    launch,
-                ));
-            }
-            Err(err) => self.start.fail(format!("{err:#}")),
         }
+    }
+
+    /// Build the ride view for a route, wherever it came from — a file of the rider's, or a
+    /// training profile's generated line.
+    fn ride_this(&mut self, route: Route, launch: Launch) {
+        let profile = ElevationProfile::from_route(&route, &self.config.profile);
+        if profile.is_empty() {
+            self.start.fail(format!(
+                "{} carries no elevation data",
+                route.name.as_deref().unwrap_or("the route")
+            ));
+            return;
+        }
+        let climbs = ClimbList::from_profile(&profile, &self.config.profile);
+        self.ride = Some(RustbikeApp::new(
+            self.config.clone(),
+            route,
+            profile,
+            climbs,
+            launch,
+        ));
     }
 }
 
@@ -2721,6 +2748,9 @@ impl eframe::App for Root {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
             crate::ui::start::StartAction::Ride(path, _resistance) => self.begin(path),
+            crate::ui::start::StartAction::Profile(profile, _resistance) => {
+                self.begin_profile(profile)
+            }
         }
     }
 }
@@ -3056,6 +3086,41 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures")
             .join(name)
+    }
+
+    /// A built-in training profile starts a ride like any route does: its track is generated from
+    /// the stretches, so there is no file to read and nothing that can be unreadable.
+    #[test]
+    fn a_training_profile_starts_a_ride() {
+        for profile in crate::training::PROFILES {
+            let mut root = Root::new(
+                test_config(&format!(
+                    "training-{}",
+                    profile.name.replace([' ', '/'], "-")
+                )),
+                Options {
+                    sim_speed_kmh: Some(25.0),
+                    ..Options::default()
+                },
+            );
+            assert!(root.ride.is_none(), "the start screen is up");
+
+            root.begin_profile(profile);
+
+            let ride = root
+                .ride
+                .as_ref()
+                .unwrap_or_else(|| panic!("{} did not start a ride", profile.name));
+            assert_eq!(ride.route_name.as_deref(), Some(profile.name));
+            assert!(
+                (ride.profile.total_distance_m - profile.distance_m()).abs()
+                    < profile.distance_m() * 0.01,
+                "{}: the ride is {:.0} m, the profile says {:.0} m",
+                profile.name,
+                ride.profile.total_distance_m,
+                profile.distance_m()
+            );
+        }
     }
 
     /// The two faces of the window: a route on the command line rides straight away,

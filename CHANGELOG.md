@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Training profiles on the start screen.** Four built-in sessions above the rider's own files —
+  `Flat 20 km`, `Rolling 40 km`, `Climb 10 km` and `Intervals 3 x 2 km` — each a list of stretches
+  (this far, at this gradient) from which the ride's track is generated: a straight line with the
+  elevation the stretches climb to. They are the rides for **not shifting**, which is what makes
+  them the thing to ride in the compact HUD, and they are routes in every way the rest of the app
+  cares about: a name for the history and the TCX file, a distance, a gradient at every point,
+  climbs to announce. What they have no location: the map draws a line through fields that mean
+  nothing, and the elevation profile is the real part. One selection runs through the profiles and
+  the files, `enter` rides whichever row is chosen, and an empty library now opens on a profile
+  instead of on nothing.
+
 ## [0.3.0] - 2026-10-24
 
 ### Added
