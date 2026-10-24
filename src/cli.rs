@@ -15,6 +15,8 @@ pub struct Args {
     pub file: Option<PathBuf>,
     /// `--check`: headless summary, no window.
     pub check: bool,
+    /// `--history`: list the recorded rides and exit.
+    pub history: bool,
     /// `--probe`: run the headless BLE probe.
     pub probe: bool,
     /// `--grade <pct>`: slope the probe sends.
@@ -67,6 +69,7 @@ impl Args {
         while let Some(arg) = it.next() {
             match arg.as_str() {
                 "--check" => out.check = true,
+                "--history" => out.history = true,
                 "--probe" => out.probe = true,
                 "--no-hr" => out.no_hr = true,
                 "--no-ble" => out.no_ble = true,
@@ -203,6 +206,7 @@ pub fn help() -> String {
          \n\
          OPTIONS:\n\
          \x20   --check              load the route and print a headless summary\n\
+         \x20   --history            list the recorded rides and exit\n\
          \x20   --probe              scan and connect the trainer, send a slope, print telemetry\n\
          \x20   --grade <PCT>        slope the probe sends in percent (default 0)\n\
         \x20   --gear <N>           start gear for virtual shifting (1..24, default 12)\n\

@@ -12,6 +12,7 @@ use eframe::egui;
 use rustbike::ble::probe::ProbeOptions;
 use rustbike::cli::Args;
 use rustbike::config::Config;
+use rustbike::history;
 use rustbike::record;
 use rustbike::ride::InputFrame;
 use rustbike::route::Route;
@@ -47,6 +48,16 @@ fn run() -> Result<()> {
         Some(path) => Config::load(path)?,
         None => Config::load(&Config::default_path())?,
     };
+
+    // `--history` needs no route: the ride directory is the index.
+    if args.history {
+        let units = args
+            .units
+            .as_deref()
+            .map(Units::from_name)
+            .unwrap_or_else(|| Units::from_name(&config.ui.units));
+        return print_history(&config, units);
+    }
 
     let Some(file) = args.file.clone() else {
         if args.probe {
@@ -180,6 +191,56 @@ fn run_recording(
         Units::format_duration(finished.meta.duration_s),
         finished.meta.route_id,
     );
+    Ok(())
+}
+
+/// List the recorded rides — the same list the window shows with `h`, for the
+/// shell. Every ride writes a sidecar next to its TCX, so this reads the ride
+/// directory and needs no route file.
+fn print_history(config: &Config, units: Units) -> Result<()> {
+    let dir = config.data_dir().join("rides");
+    let history = history::list_rides(&dir)?;
+    if history.rides.is_empty() {
+        println!("no rides in {}", dir.display());
+        return Ok(());
+    }
+    let offset = history::local_offset();
+    println!(
+        "{} ride(s) in {} - {} in total",
+        history.rides.len(),
+        dir.display(),
+        units.format_distance(history.total_distance_m())
+    );
+    for ride in &history.rides {
+        let meta = &ride.meta;
+        let summary = &meta.summary;
+        let mut line = format!(
+            "  {}  {}  {}  {}",
+            history::format_started(meta.started_at_unix, offset),
+            meta.route_name.as_deref().unwrap_or("(unnamed route)"),
+            units.format_distance(meta.distance_m),
+            Units::format_duration(meta.duration_s)
+        );
+        if let Some(avg) = summary.avg_power_w {
+            line.push_str(&format!("  avg {avg:.0} W"));
+        }
+        if let Some(max) = summary.max_power_w {
+            line.push_str(&format!("  max {max} W"));
+        }
+        if let Some(avg) = summary.avg_heart_rate_bpm {
+            line.push_str(&format!("  avg {avg:.0} bpm"));
+        }
+        if summary.ascent_m > 0.5 {
+            line.push_str(&format!(
+                "  {} up",
+                units.format_elevation(summary.ascent_m)
+            ));
+        }
+        println!("{line}");
+    }
+    for broken in &history.unreadable {
+        println!("  unreadable: {broken}");
+    }
     Ok(())
 }
 

@@ -9,6 +9,7 @@ pub mod ble;
 pub mod cli;
 pub mod config;
 pub mod geo;
+pub mod history;
 pub mod record;
 pub mod ride;
 pub mod route;

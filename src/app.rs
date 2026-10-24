@@ -365,6 +365,10 @@ pub struct RustbikeApp {
     save_failed: bool,
     /// What the export button did — the directory it wrote to, or why it failed.
     exported: Option<String>,
+    /// The ride list, loaded when it is opened (a directory scan, newest first).
+    history: Option<crate::history::History>,
+    /// Whether the history is in the place of the map / end screen right now.
+    history_open: bool,
     /// Recording failed (a full disk, no permission): say it once and keep
     /// riding instead of retrying on every frame.
     record_failed: bool,
@@ -504,6 +508,8 @@ impl RustbikeApp {
             finished: None,
             save_failed: false,
             exported: None,
+            history: None,
+            history_open: false,
             record_failed: false,
             nav_enabled,
             nav_zoom,
@@ -1452,6 +1458,12 @@ impl RustbikeApp {
             if ui.add_enabled(can_export, button).clicked() {
                 self.export_ride();
             }
+            if ui
+                .button(egui::RichText::new("History (h)").size(17.0 * scale))
+                .clicked()
+            {
+                self.toggle_history();
+            }
             if let Some(line) = &self.exported {
                 ui.label(egui::RichText::new(line).size(15.0 * scale).weak());
             }
@@ -1570,10 +1582,135 @@ impl RustbikeApp {
         }
     }
 
+    /// Show or hide the ride list.
+    ///
+    /// Read fresh on every open, never cached: a ride that was finished a moment
+    /// ago is in the directory, and a stale list is the one thing this screen must
+    /// not be.
+    fn toggle_history(&mut self) {
+        if self.history_open {
+            self.history_open = false;
+            return;
+        }
+        self.history_open = true;
+        let dir = self.config.data_dir().join("rides");
+        match crate::history::list_rides(&dir) {
+            Ok(history) => {
+                let broken = history.unreadable.len();
+                self.note(format!(
+                    "history: {} ride(s) in {}{}",
+                    history.rides.len(),
+                    dir.display(),
+                    if broken > 0 {
+                        format!(", {broken} unreadable")
+                    } else {
+                        String::new()
+                    }
+                ));
+                self.history = Some(history);
+            }
+            Err(err) => {
+                let text = format!("cannot read the history: {err:#}");
+                self.note(format!("error: {text}"));
+                self.last_error = Some(text);
+                self.history = None;
+            }
+        }
+    }
+
+    /// The ride list: one line per archived ride, newest first.
+    fn history_screen(&mut self, ui: &mut egui::Ui) {
+        let scale = self.config.ui.text_scale.clamp(0.6, 4.0);
+        let units = Units::from_name(&self.config.ui.units);
+        let offset = crate::history::local_offset();
+
+        ui.add_space(18.0);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("History").size(30.0 * scale).strong());
+            if let Some(history) = &self.history {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} rides - {} in total",
+                        history.rides.len(),
+                        units.format_distance(history.total_distance_m())
+                    ))
+                    .size(16.0 * scale)
+                    .weak(),
+                );
+            }
+        });
+        ui.add_space(12.0);
+        ui.separator();
+        ui.add_space(8.0);
+
+        let Some(history) = &self.history else {
+            ui.label(
+                egui::RichText::new("the ride directory could not be read").size(17.0 * scale),
+            );
+            return;
+        };
+        if history.rides.is_empty() {
+            ui.label(
+                egui::RichText::new("no rides yet - a finished ride lands here")
+                    .size(18.0 * scale)
+                    .weak(),
+            );
+        }
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for ride in &history.rides {
+                let meta = &ride.meta;
+                let summary = &meta.summary;
+                let mut line = format!(
+                    "{}   {}   {}   {}",
+                    crate::history::format_started(meta.started_at_unix, offset),
+                    meta.route_name.as_deref().unwrap_or("(unnamed route)"),
+                    units.format_distance(meta.distance_m),
+                    Units::format_duration(meta.duration_s)
+                );
+                if let Some(avg) = summary.avg_power_w {
+                    line.push_str(&format!("   avg {avg:.0} W"));
+                }
+                if let Some(max) = summary.max_power_w {
+                    line.push_str(&format!("   max {max} W"));
+                }
+                if let Some(avg) = summary.avg_heart_rate_bpm {
+                    line.push_str(&format!("   avg {avg:.0} bpm"));
+                }
+                if summary.ascent_m > 0.5 {
+                    line.push_str(&format!(
+                        "   {} up",
+                        units.format_elevation(summary.ascent_m)
+                    ));
+                }
+                ui.label(egui::RichText::new(line).size(17.0 * scale));
+                ui.add_space(4.0);
+            }
+            // A ride that cannot be read is named, not hidden: the file is on
+            // disk, so a rider who sees the count and not the ride would ask.
+            for broken in &history.unreadable {
+                ui.label(
+                    egui::RichText::new(format!("unreadable: {broken}"))
+                        .size(15.0 * scale)
+                        .color(egui::Color32::from_rgb(235, 110, 100)),
+                );
+            }
+        });
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "h closes this - the files live in {}",
+                self.config.data_dir().join("rides").display()
+            ))
+            .size(14.0 * scale)
+            .weak(),
+        );
+    }
+
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let mut shift: Option<i32> = None;
         let mut rescan = false;
         let mut scale_by: Option<f32> = None;
+        let mut toggle_history = false;
         ctx.input(|input| {
             if input.key_pressed(egui::Key::Space) {
                 match self.engine.state() {
@@ -1608,6 +1745,13 @@ impl RustbikeApp {
             if input.key_pressed(egui::Key::S) {
                 rescan = true;
             }
+            // The ride list: `h` (like "history"), and Escape gets out of it —
+            // a screen the rider opened by accident must always have a way back.
+            if input.key_pressed(egui::Key::H)
+                || (self.history_open && input.key_pressed(egui::Key::Escape))
+            {
+                toggle_history = true;
+            }
             // Magnify the whole map, so it stays readable from the saddle — no
             // zoom, so the tiles (and what the map shows) stay the same. `.` and
             // `,` are unshifted on a German keyboard; `[`/`]` need AltGr there,
@@ -1629,6 +1773,9 @@ impl RustbikeApp {
             let scale = (self.map.scale * factor).clamp(map::MIN_SCALE, map::MAX_SCALE);
             self.map.scale = scale;
             self.note(format!("map scale {scale:.2}x (press f to fit)"));
+        }
+        if toggle_history {
+            self.toggle_history();
         }
         if rescan {
             // The pucks only advertise once they are tapped, so a rescan is the
@@ -1695,6 +1842,13 @@ impl eframe::App for RustbikeApp {
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
+            // The ride list takes the place of everything else while it is open
+            // (it is what the rider asked for), and the ride behind it keeps
+            // running - `h` closes it again.
+            if self.history_open {
+                self.history_screen(ui);
+                return;
+            }
             // The ride is over: the end screen takes the map's place (nothing is
             // moving any more, and this is what the rider wants to read).
             if self.engine.state() == RideState::Finished {
