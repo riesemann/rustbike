@@ -1543,6 +1543,10 @@ impl RustbikeApp {
     /// The knob a rider presses to hand the file to another program. It stays a
     /// copy: the ride in `rides/` is the history.
     fn export_ride(&mut self) {
+        // The click itself gets a line: a click that arrives and does nothing and
+        // a click that never arrived look identical afterwards, and one of them
+        // is a fault in the UI while the other is the rider's aim.
+        self.note("export requested".into());
         let Some(finished) = self.finished.clone() else {
             return;
         };
