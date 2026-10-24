@@ -253,6 +253,29 @@ impl Recorder {
     }
 }
 
+/// Copy a finished ride — the TCX and its sidecar — into `dir`, and report where
+/// the copies landed.
+///
+/// A **copy**, not a move: the ride in `rides/` is the history, and the export
+/// exists for the programs that want a file somewhere else (Strava's web upload,
+/// Garmin, a USB stick). Overwriting an earlier export of the same ride is
+/// intended — the file name carries the ride's start time.
+pub fn export(finished: &Finalized, dir: &Path) -> Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(dir)
+        .with_context(|| format!("cannot create the export directory {}", dir.display()))?;
+    let mut written = Vec::new();
+    for source in [&finished.tcx, &finished.sidecar] {
+        let name = source
+            .file_name()
+            .with_context(|| format!("{} has no file name", source.display()))?;
+        let target = dir.join(name);
+        std::fs::copy(source, &target)
+            .with_context(|| format!("cannot copy {} to {}", source.display(), target.display()))?;
+        written.push(target);
+    }
+    Ok(written)
+}
+
 /// Replay recorded input frames through the engine, recording a ride.
 ///
 /// Deterministic: the only clock is the `t` in the frames. This is how the M0

@@ -356,12 +356,15 @@ pub struct RustbikeApp {
     /// The ride being written, while one is running. The journal is appended at
     /// 1 Hz and flushed, so a crash costs the last second, not the ride.
     recorder: Option<Recorder>,
-    /// Where the finished ride went (or why it could not be written), for the
-    /// finish banner and the log.
-    saved_ride: Option<String>,
-    /// What the finished ride came to (averages, maxima, metres climbed) — the
-    /// banner's second line. `None` until a ride ends or while it runs.
-    ride_summary: Option<RideSummary>,
+    /// The finished ride: where it was written and what it came to. `Some` from
+    /// the moment the files are on disk — the end screen and the export button
+    /// both work from it.
+    finished: Option<crate::record::Finalized>,
+    /// Whether writing the ride out failed (the reason is in `last_error`), so
+    /// the end screen can say so instead of showing an empty summary.
+    save_failed: bool,
+    /// What the export button did — the directory it wrote to, or why it failed.
+    exported: Option<String>,
     /// Recording failed (a full disk, no permission): say it once and keep
     /// riding instead of retrying on every frame.
     record_failed: bool,
@@ -498,8 +501,9 @@ impl RustbikeApp {
             route_id,
             route_name,
             recorder: None,
-            saved_ride: None,
-            ride_summary: None,
+            finished: None,
+            save_failed: false,
+            exported: None,
             record_failed: false,
             nav_enabled,
             nav_zoom,
@@ -1305,10 +1309,34 @@ impl RustbikeApp {
         );
         // Whether the ride is on disk is part of "the ride is over" — a banner
         // that stays silent about it would leave the rider guessing.
-        if let Some(line) = &self.saved_ride {
-            ui.label(egui::RichText::new(line).size(15.0 * scale).weak());
+        match (&self.finished, self.save_failed) {
+            (Some(finished), _) => {
+                let name = finished
+                    .tcx
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| finished.tcx.display().to_string());
+                ui.label(
+                    egui::RichText::new(format!("saved as {name}"))
+                        .size(15.0 * scale)
+                        .weak(),
+                );
+            }
+            (None, true) => {
+                ui.label(
+                    egui::RichText::new("not saved - see the error below")
+                        .size(15.0 * scale)
+                        .color(egui::Color32::from_rgb(235, 110, 100)),
+                );
+            }
+            (None, false) => {}
         }
-        if let Some(summary) = &self.ride_summary {
+        if let Some(summary) = self
+            .finished
+            .as_ref()
+            .map(|finished| &finished.meta.summary)
+        {
             let line = summary_line(Units::from_name(&self.config.ui.units), summary);
             if !line.is_empty() {
                 ui.label(
@@ -1318,6 +1346,125 @@ impl RustbikeApp {
                 );
             }
         }
+    }
+
+    /// The end screen: what the ride came to, and what can be done with it.
+    ///
+    /// It takes the place of the map while it is up — the ride is over, so the
+    /// map has nothing left to show — and it goes away with `space`, which starts
+    /// the next ride. A **proper end screen, not a dialog**: the rider is still on
+    /// the bike and reads this from the saddle, hence the same tile grid as the
+    /// telemetry bar.
+    fn end_screen(&mut self, ui: &mut egui::Ui) {
+        let scale = self.config.ui.text_scale.clamp(0.6, 4.0);
+        let units = Units::from_name(&self.config.ui.units);
+        let na = "n/a".to_string();
+
+        ui.add_space(26.0);
+        ui.vertical_centered(|ui| {
+            ui.label(
+                egui::RichText::new("Ride finished")
+                    .size(30.0 * scale)
+                    .strong(),
+            );
+        });
+        ui.add_space(20.0);
+
+        let (duration, distance, ascent, samples) = match &self.finished {
+            Some(finished) => (
+                Units::format_duration(finished.meta.duration_s),
+                units.format_distance(finished.meta.distance_m),
+                units.format_elevation(finished.meta.summary.ascent_m),
+                finished.meta.summary.samples,
+            ),
+            // The ride could not be written: the engine still knows how far it
+            // got, and hiding that behind "n/a" would be worse.
+            None => (
+                Units::format_duration(self.engine.elapsed_s()),
+                units.format_distance(self.engine.position_m()),
+                na.clone(),
+                0,
+            ),
+        };
+        let summary = self
+            .finished
+            .as_ref()
+            .map(|finished| &finished.meta.summary);
+        let power = |value: Option<f64>, unit: &str| match value {
+            Some(value) => format!("{value:.0} {unit}"),
+            None => "n/a".to_string(),
+        };
+        let max_power = match summary.and_then(|s| s.max_power_w) {
+            Some(max) => format!("{max} W"),
+            None => na.clone(),
+        };
+        let max_hr = match summary.and_then(|s| s.max_heart_rate_bpm) {
+            Some(max) => format!("{max} bpm"),
+            None => na.clone(),
+        };
+
+        metrics_row(
+            ui,
+            scale,
+            &[
+                ("Time", duration, false),
+                ("Distance", distance, false),
+                ("Climbed", ascent, false),
+                (
+                    "Samples",
+                    if samples > 0 {
+                        samples.to_string()
+                    } else {
+                        na.clone()
+                    },
+                    false,
+                ),
+            ],
+        );
+        ui.add_space(16.0);
+        metrics_row(
+            ui,
+            scale,
+            &[
+                (
+                    "Avg power",
+                    power(summary.and_then(|s| s.avg_power_w), "W"),
+                    false,
+                ),
+                ("Max power", max_power, false),
+                (
+                    "Avg heart rate",
+                    power(summary.and_then(|s| s.avg_heart_rate_bpm), "bpm"),
+                    false,
+                ),
+                ("Max heart rate", max_hr, false),
+            ],
+        );
+
+        ui.add_space(24.0);
+        ui.separator();
+        ui.add_space(14.0);
+        let can_export = self.finished.is_some();
+        ui.horizontal(|ui| {
+            let button = egui::Button::new(
+                egui::RichText::new("Export ride (TCX + sidecar)").size(17.0 * scale),
+            );
+            if ui.add_enabled(can_export, button).clicked() {
+                self.export_ride();
+            }
+            if let Some(line) = &self.exported {
+                ui.label(egui::RichText::new(line).size(15.0 * scale).weak());
+            }
+        });
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "the ride stays in {} - space starts a new one",
+                self.config.data_dir().join("rides").display()
+            ))
+            .size(14.0 * scale)
+            .weak(),
+        );
     }
 
     /// Open the recorder for the ride that has just started.
@@ -1376,14 +1523,7 @@ impl RustbikeApp {
                 if !summary.is_empty() {
                     self.note(summary);
                 }
-                self.ride_summary = Some(done.meta.summary.clone());
-                let name = done
-                    .tcx
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| done.tcx.display().to_string());
-                self.saved_ride = Some(format!("saved as {name}"));
+                self.finished = Some(done);
             }
             Err(err) => {
                 let text = format!(
@@ -1392,7 +1532,36 @@ impl RustbikeApp {
                 );
                 self.note(format!("error: {text}"));
                 self.last_error = Some(text);
-                self.saved_ride = Some("not saved - see the error above".into());
+                self.save_failed = true;
+            }
+        }
+    }
+
+    /// Copy the finished ride (TCX + sidecar) into the export directory —
+    /// `[paths] export_dir`, else `<data_dir>/exports`.
+    ///
+    /// The knob a rider presses to hand the file to another program. It stays a
+    /// copy: the ride in `rides/` is the history.
+    fn export_ride(&mut self) {
+        let Some(finished) = self.finished.clone() else {
+            return;
+        };
+        let dir = self.config.export_dir();
+        match crate::record::export(&finished, &dir) {
+            Ok(written) => {
+                let paths = written
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.note(format!("exported: {paths}"));
+                self.exported = Some(format!("exported to {}", dir.display()));
+            }
+            Err(err) => {
+                let text = format!("the export failed: {err:#}");
+                self.note(format!("error: {text}"));
+                self.last_error = Some(text);
+                self.exported = Some("the export failed - see the error above".into());
             }
         }
     }
@@ -1412,8 +1581,9 @@ impl RustbikeApp {
                         // it down (and gets a fresh log line at its own end) and
                         // starts a new ride file.
                         self.finish_noted = false;
-                        self.saved_ride = None;
-                        self.ride_summary = None;
+                        self.finished = None;
+                        self.save_failed = false;
+                        self.exported = None;
                         self.record_failed = false;
                     }
                 }
@@ -1518,6 +1688,12 @@ impl eframe::App for RustbikeApp {
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
+            // The ride is over: the end screen takes the map's place (nothing is
+            // moving any more, and this is what the rider wants to read).
+            if self.engine.state() == RideState::Finished {
+                self.end_screen(ui);
+                return;
+            }
             if self.fit_pending {
                 if let Some(bounds) = self.route.bounds() {
                     self.map.fit_bounds(bounds, ui.available_size(), 40.0);

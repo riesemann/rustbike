@@ -81,6 +81,59 @@ fn the_route_id_is_stable_and_discriminating() {
     assert_ne!(record::route_id(&alps), record::route_id(&flat));
 }
 
+/// The end screen's export: the ride is copied out, and the ride itself stays in
+/// the history. A move would empty `rides/` — the export is a convenience, not a
+/// relocation, and losing the original to a failed copy is not a trade a rider
+/// would accept.
+#[test]
+fn exporting_a_ride_copies_it_and_leaves_the_history_alone() {
+    let route = fixture("flat.gpx");
+    let profile = ElevationProfile::from_route(&route, &ProfileConfig::default());
+    let frames = record::simulate_frames(&profile, 25.0);
+    let cfg = Config::default();
+    let dir = out_dir("ride-export");
+    let finished = record::replay(
+        profile,
+        &cfg.ride,
+        cfg.difficulty.scale,
+        cfg.record.record_gps,
+        cfg.profile.bin_size_m,
+        route.name.clone(),
+        1_700_000_000.0,
+        &frames,
+        &dir,
+    )
+    .expect("replay");
+
+    let into = dir.join("target");
+    assert!(
+        !into.exists(),
+        "the export directory is created by the export"
+    );
+    let written = record::export(&finished, &into).expect("export");
+    assert_eq!(written.len(), 2, "TCX + sidecar: {written:?}");
+    for (source, target) in [
+        (&finished.tcx, &written[0]),
+        (&finished.sidecar, &written[1]),
+    ] {
+        assert_eq!(
+            std::fs::read_to_string(source).unwrap(),
+            std::fs::read_to_string(target).unwrap(),
+            "the copy must be identical to {}",
+            source.display()
+        );
+        assert!(source.exists(), "the history keeps the ride");
+    }
+    // Exporting twice into the same place is fine (the file name has the start
+    // time in it), which is what the button does if it is pressed twice.
+    assert_eq!(
+        record::export(&finished, &into)
+            .expect("export again")
+            .len(),
+        2
+    );
+}
+
 #[test]
 fn replaying_the_same_frames_twice_is_deterministic() {
     let route = fixture("alps.gpx");

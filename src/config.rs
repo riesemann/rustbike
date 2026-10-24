@@ -57,6 +57,16 @@ impl Config {
         expand_tilde(&self.paths.data_dir)
     }
 
+    /// Resolved export directory: `[paths] export_dir` when it is set, else
+    /// `<data_dir>/exports` — the standard target for the end screen's export.
+    pub fn export_dir(&self) -> PathBuf {
+        if self.paths.export_dir.trim().is_empty() {
+            self.data_dir().join("exports")
+        } else {
+            expand_tilde(&self.paths.export_dir)
+        }
+    }
+
     /// A commented template of the defaults, for the first start.
     pub fn template() -> String {
         let d = Config::default();
@@ -105,6 +115,7 @@ impl Config {
              \n\
              [paths]\n\
              data_dir = \"{}\"\n\
+             export_dir = \"{}\"   # empty = <data_dir>/exports (the end screen copies there)\n\
              \n\
              [strava]\n\
              client_id = \"{}\"\n\
@@ -180,6 +191,7 @@ impl Config {
             d.ui.side_panel_width,
             d.ui.keep_awake,
             d.paths.data_dir,
+            d.paths.export_dir,
             d.strava.client_id,
             d.profile.smoothing_m,
             d.profile.gradient_window_m,
@@ -464,12 +476,16 @@ impl Default for Ui {
 #[serde(default)]
 pub struct Paths {
     pub data_dir: String,
+    /// Where the end screen copies a finished ride to (TCX + sidecar). Empty
+    /// means `<data_dir>/exports`, which is the documented default.
+    pub export_dir: String,
 }
 
 impl Default for Paths {
     fn default() -> Self {
         Self {
             data_dir: "~/.local/share/rustbike".into(),
+            export_dir: String::new(),
         }
     }
 }
@@ -666,6 +682,27 @@ mod tests {
         let text = Config::template();
         let back: Config = toml::from_str(&text).expect("template must parse");
         assert_eq!(back, Config::default());
+    }
+
+    /// The export button writes where `[paths]` says: the documented default is
+    /// `<data_dir>/exports`, and a directory of one's own wins (with `~` expanded,
+    /// because a config file says `~/…`, not `/home/…`).
+    #[test]
+    fn the_export_directory_follows_the_config() {
+        let mut config = Config::default();
+        assert_eq!(config.export_dir(), config.data_dir().join("exports"));
+
+        config.paths.export_dir = "~/rides-out".into();
+        assert!(
+            config.export_dir().ends_with("rides-out"),
+            "{}",
+            config.export_dir().display()
+        );
+        assert!(config.export_dir().is_absolute(), "the tilde is expanded");
+
+        // Whitespace is a typo, not a directory.
+        config.paths.export_dir = "   ".into();
+        assert_eq!(config.export_dir(), config.data_dir().join("exports"));
     }
 
     #[test]
