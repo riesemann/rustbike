@@ -144,7 +144,12 @@ impl Session {
             // `connect_group` confirms or clears it.
             shell_missing: true,
             rescans: 0,
-            last_rescan: None,
+            // The first scan is a scan: the automatic retry has to wait its
+            // turn after it, not fire on the very next frame. Without this the
+            // retry tore down a connect group that had just been started — the
+            // shells were in the scan and connecting, and the session was
+            // thrown away before they ever reported in.
+            last_rescan: Some(Instant::now()),
             trainer_name: None,
             peers: Vec::new(),
             packets: 0,
@@ -223,7 +228,11 @@ impl Session {
         self.phase = Phase::Scanning;
         self.last_grade = None;
         self.shifter.set_controllers(Vec::new());
-        self.shell_missing = !self.controllers.is_empty() || self.shell_missing;
+        // Whether a shell is still missing is decided by the next
+        // `connect_group`, from what the new scan actually found — an
+        // assignment here would only be a guess and used to read backwards
+        // (`!controllers.is_empty()`), which kept the retry alive even when a
+        // shell had been in the scan all along.
         self.last_rescan = Some(Instant::now());
         self.ble.send_now(Command::Disconnect);
         self.ble.send_now(Command::Scan);
@@ -423,6 +432,14 @@ impl Session {
                         }
                         (ftms::OP_START_RESUME, true) => {
                             self.phase = Phase::Ready;
+                            // The slope is only sent from here on (see
+                            // `set_grade`), so the log has to say that the
+                            // trainer took control — otherwise "the slope never
+                            // arrived" has no line to point at.
+                            out.push(SessionEvent::Note(
+                                "trainer ready - control point accepted, the slope goes out now"
+                                    .into(),
+                            ));
                         }
                         (_, false) => out.push(SessionEvent::Error(format!(
                             "control point 0x{:02X}: {}",
@@ -495,6 +512,14 @@ impl Session {
             Event::Disconnected { reason, packets } => {
                 self.packets = packets;
                 self.phase = Phase::Scanning;
+                // An attempt that ended without a shell ever reporting is the
+                // case the automatic retry exists for — a Click that was asleep
+                // when the scan ran, or a connect BlueZ refused. A session that
+                // ends *with* shells on it (the rider stopped, the trainer went
+                // away) is not a reason to go looking for one.
+                if !self.shifter.has_controllers() {
+                    self.shell_missing = true;
+                }
                 out.push(SessionEvent::Disconnected { reason, packets });
             }
         }
@@ -522,9 +547,13 @@ impl Session {
             targets.push(Target::new(strap.id.clone(), Role::Strap));
         }
         let controllers = pick_shifter(pick_controllers(&self.devices, &trainer.id), self.pucks);
-        // Until a shell reports in, this session is missing one — and will scan
-        // again for it while nobody is pedalling.
-        self.shell_missing = true;
+        // A shell that **is** in the scan is being connected, not missing: the
+        // retry is for the shell that never advertised (a Click sleeps until a
+        // paddle is tapped), and tearing a running connect group down to look
+        // again costs the whole session — a Click connect can easily take half a
+        // minute. An attempt that ends *without* a shell reporting re-arms the
+        // flag (see the `Disconnected` handler), so the repair is still there.
+        self.shell_missing = controllers.is_empty();
         self.controllers = controllers
             .iter()
             .map(|device| (device.id.clone(), device.zwift_controller()))
@@ -609,8 +638,10 @@ const RESCAN_MAX_KMH: f64 = 0.5;
 /// Never while the rider is turning the pedals: a rescan drops the trainer for a
 /// few seconds, which is nothing while the rider waits at the start and
 /// unacceptable once he is riding — and that decision belongs to the rider then
-/// (`s`). `since_last` is `None` before any scan has been started, so the first
-/// retry goes out immediately.
+/// (`s`). `since_last` is the age of the last scan that was *started*; an
+/// unknown age counts as "too soon", because a retry that fires before the scan
+/// it is waiting for has finished tears down the connect group that scan just
+/// produced.
 fn should_rescan(
     shell_missing: bool,
     rider_moving: bool,
@@ -620,7 +651,7 @@ fn should_rescan(
     shell_missing
         && !rider_moving
         && rescans < RESCAN_ATTEMPTS
-        && since_last.is_none_or(|since| since >= RESCAN_AFTER)
+        && since_last.is_some_and(|since| since >= RESCAN_AFTER)
 }
 
 #[cfg(test)]
@@ -634,8 +665,14 @@ mod tests {
     fn a_missing_shell_is_scanned_for_again_but_never_while_riding() {
         let waited = Some(RESCAN_AFTER);
         assert!(
-            should_rescan(true, false, 0, None),
-            "the first retry is due"
+            !should_rescan(true, false, 0, None),
+            "a retry without a scan age to measure from is not due — the first \
+             scan is itself a scan, and tearing down the group it just started \
+             is how the ride lost its trainer"
+        );
+        assert!(
+            should_rescan(true, false, 0, waited),
+            "the first retry is due once the scan has had its time"
         );
         assert!(should_rescan(true, false, 1, waited));
         assert!(

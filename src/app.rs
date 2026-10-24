@@ -302,6 +302,11 @@ pub struct RustbikeApp {
     checklist: Vec<Step>,
     /// When the ride became ready (the slope was accepted).
     ready_at: Option<Instant>,
+    /// Whether the "slope is being held back" line has been said for the current
+    /// session. The FTMS handshake takes a few seconds and the slope is withheld
+    /// until it is done — a state the log used to be silent about, which is what
+    /// makes "the slope never arrived" undiagnosable after the fact.
+    slope_held_noted: bool,
 
     nav_enabled: bool,
     nav_zoom: u8,
@@ -424,6 +429,7 @@ impl RustbikeApp {
                 },
             ],
             ready_at: None,
+            slope_held_noted: false,
             nav_enabled,
             nav_zoom,
             fit_pending: true,
@@ -535,6 +541,9 @@ impl RustbikeApp {
                     notes.push(format!("error: {text}"));
                 }
                 SessionEvent::Disconnected { reason, packets } => {
+                    // A new session starts from scratch: the slope has not gone
+                    // out yet, and the log may say so once again.
+                    self.slope_held_noted = false;
                     notes.push(format!("disconnected: {reason} ({packets} packets)"));
                 }
             }
@@ -625,6 +634,16 @@ impl RustbikeApp {
                         self.ready_at = Some(now);
                         self.mark_done(STEP_SLOPE);
                     }
+                } else if self.session.is_some() && !self.slope_held_noted {
+                    // Say it once, and say why: on the fifth ride test the
+                    // trainer never got a slope and the log said nothing at all
+                    // about it — "holding the slope back" and "the slope is
+                    // fine" looked exactly alike afterwards.
+                    self.slope_held_noted = true;
+                    self.note(
+                        "slope held back - the trainer has not taken control yet (FTMS handshake)"
+                            .into(),
+                    );
                 }
             }
         }

@@ -428,14 +428,18 @@ impl Worker {
                     self.session(vec![Target::new(id, role)]).await?
                 }
                 Command::ConnectGroup { targets } => self.session(targets).await?,
-                Command::Disconnect => {
-                    self.emit(Event::Error("no session to disconnect".into()))
-                        .await;
-                }
-                Command::Write { .. } | Command::WritePeer { .. } => {
-                    self.emit(Event::Error("no session to write to".into()))
-                        .await;
-                }
+                // No session, nothing to disconnect — and no fault either: the
+                // app sends `Disconnect` before every `Scan` (a rescan, a stop),
+                // and whether the worker still has a session at that moment is a
+                // race it cannot lose gracefully by shouting.
+                Command::Disconnect => {}
+                // Writes are best-effort by nature: the slope, the shell's
+                // keep-alive and the gear frames all have the app's own clock,
+                // so during a rescan the app is always a moment ahead of the
+                // worker. Reporting that as an error put a red "no session to
+                // write to" in the rider's window which meant nothing and stayed
+                // there for the rest of the ride.
+                Command::Write { .. } | Command::WritePeer { .. } => {}
                 Command::Shutdown => break,
             }
         }
@@ -646,7 +650,11 @@ impl Worker {
             tokio::select! {
                 command = self.commands.recv() => match command {
                     Some(Command::Disconnect) | None => {
-                        reason = "disconnected by user".into();
+                        // The app asked for this: a rescan (a shell that never
+                        // came in) or the end of the ride. "by user" blamed the
+                        // rider for our own teardown and sent a log reader
+                        // looking for a click that never happened.
+                        reason = "session ended by the app (stop or rescan)".into();
                         break;
                     }
                     Some(Command::Shutdown) => {
