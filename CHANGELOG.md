@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sidecar (route id and the 100 m distance-bin splits — TCX has no field for
   either) are written to `<data_dir>/rides/`. The finish banner names the file it
   went to, and the log keeps the paths.
+- **What the ride came to**, on the finish banner and in the sidecar: average and
+  maximum power, average and maximum heart rate, and the metres climbed. Averages
+  are over the values the ride actually reported, so a ride without a chest strap
+  gets a shorter line instead of "avg 0 bpm".
 
 ### Changed
 
