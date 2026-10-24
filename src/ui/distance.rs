@@ -40,6 +40,16 @@ const _: () = assert!(
     LABEL_SIZE >= 15.0,
     "the kilometre captions have to be readable from the bike"
 );
+/// The two numbers at the sides — what is ridden of what total on the left, what is left on the
+/// right. They share the captions' baseline under the line and are the biggest thing on the bar
+/// after the arrow, because they are what a rider reads with one glance down.
+const SIDE_SIZE: f32 = 20.0;
+/// A caption smaller than this is not worth reading off the bike, and this number has drifted down
+/// before — so it is checked where it is written rather than in a test that has to be remembered.
+const _: () = assert!(
+    SIDE_SIZE >= 18.0,
+    "the side numbers have to be readable from the bike"
+);
 /// Two labels closer than this run into each other, so every other one is dropped. Kept in step with
 /// the caption size: bigger numbers need more room between them.
 const LABEL_GAP_PX: f32 = LABEL_SIZE * 3.2;
@@ -99,7 +109,12 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
 
     let left = area.min.x + SIDE_M;
     let right = area.max.x - SIDE_M;
-    let y = area.center().y;
+    // The line sits where it puts what is drawn *around* its middle: the marker's height above it,
+    // and the road with the captions below it. Worked out from the pieces rather than nudged by eye,
+    // so it stays centred in whatever space the ride view hands over if any of them changes.
+    let above = MARK_H;
+    let below = BAR_H + LABEL_GAP + SIDE_SIZE;
+    let y = area.center().y - (below - above) / 2.0 + BAR_H / 2.0;
     if right - left < 80.0 {
         return; // no room for a line, let alone the numbers
     }
@@ -182,18 +197,20 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
     let left_to_ride = bar
         .units
         .format_distance((bar.total_m - bar.position_m).max(0.0));
+    // Under the line with the kilometre captions, on the same baseline: the line and the space above
+    // it belong to the marker, everything a rider reads sits together below it.
     painter.text(
-        egui::pos2(area.min.x, y),
-        Align2::LEFT_CENTER,
+        egui::pos2(area.min.x, track.max.y + LABEL_GAP),
+        Align2::LEFT_TOP,
         format!("{ridden} / {total}"),
-        FontId::proportional(15.0),
+        FontId::proportional(SIDE_SIZE),
         Color32::from_gray(225),
     );
     painter.text(
-        egui::pos2(area.max.x, y),
-        Align2::RIGHT_CENTER,
+        egui::pos2(area.max.x, track.max.y + LABEL_GAP),
+        Align2::RIGHT_TOP,
         left_to_ride,
-        FontId::proportional(15.0),
+        FontId::proportional(SIDE_SIZE),
         Color32::from_gray(225),
     );
 }
@@ -342,37 +359,67 @@ mod tests {
         );
     }
 
-    /// The captions hang under the line with a gap — placed against the *drawn* road, not against the
-    /// constant, so a caption creeping back up to the line fails here. (The size is checked where the
-    /// constant is written.)
+    /// **Every** word on the bar sits under the line — the kilometre captions and the two numbers at
+    /// the sides alike. The space over the line belongs to the marker, and this is an invariant, not a
+    /// check of the captions that happened to exist when it was written: it walks all the text the
+    /// bar paints, against the *drawn* road rather than the constant, so anything added above the
+    /// line fails here.
     #[test]
-    fn the_kilometres_hang_under_the_line_big_enough_to_read() {
-        let output = draw(&bar(None));
+    fn nothing_textual_sits_on_or_above_the_line() {
+        let output = draw(&bar(Some(3_000.0)));
         let road = road_rect(&output);
-        let captions: Vec<Rect> = output
+        let lines: Vec<(f32, Rect)> = output
             .shapes
             .iter()
             .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text)
-                    if text.galley.job.sections[0].format.font_id.size == LABEL_SIZE =>
-                {
-                    Some(text.visual_bounding_rect())
-                }
+                egui::Shape::Text(text) => Some((
+                    text.galley.job.sections[0].format.font_id.size,
+                    text.visual_bounding_rect(),
+                )),
                 _ => None,
             })
             .collect();
 
-        assert!(
-            captions.len() >= 3,
-            "the kilometres and the finish are painted: {captions:?}"
-        );
-        for drawn in captions {
+        assert!(lines.len() >= 4, "the bar writes its numbers: {lines:?}");
+        for (size, drawn) in &lines {
             assert!(
                 drawn.min.y >= road.max.y + 8.0,
-                "a caption at {drawn:?} crowds the line (its bottom is {})",
+                "text at {drawn:?} ({size} px) crowds the line (its bottom is {})",
                 road.max.y
             );
         }
+        // The two families are the ones the code says, and both are readable from the bike.
+        assert!(
+            lines.iter().any(|(size, _)| *size == LABEL_SIZE),
+            "the kilometre captions: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|(size, _)| *size == SIDE_SIZE),
+            "the side numbers: {lines:?}"
+        );
+    }
+
+    /// What the bar draws hangs around the middle of the space it was given — the marker above the
+    /// line, the road and the captions below it — so it does not read as having slid off the centre.
+    /// The check is on everything the bar painted, so it follows the drawing rather than the sum I
+    /// did in my head when I placed the line.
+    #[test]
+    fn the_whole_bar_sits_in_the_middle_of_its_space() {
+        let output = draw(&bar(None));
+        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 400.0));
+        let drawn = output
+            .shapes
+            .iter()
+            .map(|clipped| clipped.shape.visual_bounding_rect())
+            .filter(|rect| rect.is_positive())
+            .fold(Rect::NOTHING, |all, rect| all.union(rect));
+
+        let centre = drawn.center().y;
+        assert!(
+            (centre - area.center().y).abs() < 3.0,
+            "the bar's middle is at {centre}, the space's at {}",
+            area.center().y
+        );
     }
 
     /// The bar paints its road and its ticks, and the ghost appears exactly when there is one — the
