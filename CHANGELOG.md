@@ -1,0 +1,82 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-10-24
+
+First version: the ride path of the prototype (M1–M3 of the plan). A GPX route is
+ridden on a KICKR CORE 2 — the slope of the route goes to the trainer in real
+time, the gears come from a Zwift Click v2 — with map, elevation profile and
+telemetry in one window.
+
+### Added
+
+- Route import: GPX and TCX into one route model (multiple `<trkseg>`/`<trk>`
+  kept apart, trackpoints without a position tolerated), then a smoothed
+  elevation profile, the gradient over a distance window instead of
+  point-to-point, a 100 m distance-bin raster and a climb/summit list.
+- Unit layer: SI everywhere internally, conversion only at the display boundary
+  (`[ui] units = metric | imperial`), so no domain value is ever stored imperial.
+- BLE worker with the roles trainer, strap and controller: FTMS Indoor Bike Data
+  (`0x2AD2`), Cycling Power (`0x2A63`) and Heart Rate Measurement (`0x2A37`)
+  decoding, plus the FTMS control-point write path — `0x00` request control,
+  `0x07` start/resume, `0x08` stop/pause and **`0x11` Set Indoor Bike Simulation
+  Parameters**, which is the slope.
+- Virtual shifting from a Zwift Click v2 (RideOn handshake, gear frames; a press
+  is an edge, so one tap is one gear), chosen with
+  `[shifting] pucks = "right" | "left" | "both"`; `+` shifts up, `B` shifts down,
+  and the keyboard works as well.
+- Ride engine: position is the integral of the trainer's speed, the slope is
+  looked up by distance, ramped (max 0.5 % per second) and scaled by
+  `[difficulty] scale`; autopause below 3 km/h and 0 W. Deterministic over
+  `tick(dt, inputs)`, so a recorded ride replays byte-identically.
+- Recorder (headless): a crash-safe JSONL journal written during the ride, then a
+  TCX plus a sidecar JSON carrying `route_id` and the 100 m bin splits (TCX has
+  no field for them). `--replay` feeds recorded input frames back through the
+  engine.
+- Ride view (egui/eframe): XYZ raster tiles with a disk cache, route overlay,
+  position marker, a navigation view (course up, tilted), the elevation profile
+  with a playhead, the telemetry bar, an "AHEAD" column with the next climb, and
+  a shifting hint that shows an excerpt of the real profile around the wheels.
+- Start-up checklist that ticks the trainer, strap and pucks off as they come in,
+  a "READY - GO!" banner once the handshake is through, and a "FINISHED" banner
+  with distance and time when the route ends (the log keeps the same line).
+- Screen-awake guard: the desktop's idle timer is held off while a ride runs and
+  released when it ends (`[ui] keep_awake = false` switches it off).
+- Configuration in `~/.config/rustbike/config.toml` (rider, physics, difficulty,
+  trainer, shifting, heart rate, record, map, nav, tiles, ui, ble, paths), with a
+  commented template written on first run.
+- Command line: `--check`, `--probe` (`--grade`, `--gear`, `--seconds`, `--raw`,
+  `--record`), `--simulate`, `--replay`, `--no-ble --speed`, `--scan`, `--pucks`,
+  `--difficulty`, `--out`, `--units`, `--config`.
+
+### Known limitations
+
+- **The Click v2 shell drops its link every few minutes.** Measured over one ride
+  of 35 minutes: seven drops, 21–114 seconds each before the shell was back.
+  Two causes, neither of them in this app: a shell that Zwift never unlocked
+  disconnects itself by design (its LED keeps flashing "ready to pair"), and
+  BlueZ answers `In Progress` for a while before it lets the link be
+  re-established. Connecting the shell once in the Zwift app unlocks it for about
+  a day.
+- **The first minute of a ride can be flat.** The FTMS handshake of the trainer is
+  only sent once the whole device group is connected, so a sleeping shell (whose
+  connect can take a minute) delays the slope. Seen in the measurements: trainer
+  connected at 00:20, slope accepted at 01:13.
+- **Only the right Click shell is used.** The left one delivers its paddle events
+  only for about a day after Zwift "unlocked" it, so it is treated as a bonus.
+- **The window does not record yet.** Rides are written only by the headless
+  paths (`--simulate`, or `--probe --record` and then `--replay`); the recorder is
+  not wired into the ride view.
+- **Grade is capped by the trainer:** +16 % / −10 %, which is what
+  `[difficulty] scale` exists for.
+- **Map tiles come from raster tile servers** (OpenStreetMap/OpenTopoMap) with a
+  disk cache. PMTiles — one regional file, offline, no key — is the planned route;
+  OSM's tile policy forbids bulk download.
+- **Measured against one device and one firmware:** KICKR CORE 2 fw 3.0.23,
+  Zwift Click v2 fw 1.1.0, H6M chest strap fw V5.0.18, on Linux/KDE Wayland.
+- **Linux only for now.** Windows and macOS share the code but have not been built
+  or tested; mobile is out of scope for v1.

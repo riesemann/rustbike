@@ -10,7 +10,13 @@ code and only need a build/test pass.
 
 ## Status
 
-Early development. The project is assembled from three proven prototypes:
+**0.1.0** — first release; the prototype's ride path (M1–M3) is complete. Verified
+on one bike: a full ride of 33:46 over the whole route, 1358 accepted slope
+updates, shifting used all the way through. M4–M6 (start/detail/end screens,
+history, Strava upload, Windows/macOS) are still ahead; what this version does
+*not* deliver is listed under *Known limitations* in [CHANGELOG.md](CHANGELOG.md).
+
+The project is assembled from three proven prototypes:
 
 * `rustbike_kickr` — BLE worker, FTMS telemetry, Zwift virtual shifting.
 * `rustbike_egui_map` — map projection/tiles, elevation profile, GPX/TCX parsing.
@@ -19,9 +25,9 @@ Early development. The project is assembled from three proven prototypes:
 Milestones (see the project notes in the Obsidian wiki):
 
 * **M0** BLE probe (done in the prototypes)
-* **M1** route profile (GPX → smoothed profile, distance bins, climb list)
-* **M2** ride engine + recorder (headless, TCX output)
-* **M3** GUI ride view (map, profile, telemetry)
+* **M1** route profile (GPX → smoothed profile, distance bins, climb list) — done
+* **M2** ride engine + recorder (headless, TCX output) — done, headless only
+* **M3** GUI ride view (map, profile, telemetry) — done
 * **M4** start/detail/end screens, history, config
 * **M5** Strava upload
 * **M6** Windows/macOS builds
@@ -59,7 +65,9 @@ retry never runs once the pedals are turning. Give the scan more room with
 otherwise uses `[ble] scan_timeout_secs`). A shell that BlueZ is already
 connecting to on its own answers our connect with `In Progress`; that is waited
 out rather than reported, so one slow connection does not cost the ride its
-gears.
+gears. A shell that **is** in the scan is being connected, not searched for
+again — the retry is for the one that never advertised, so it cannot tear down a
+connect group that is still coming up.
 
 The probe writes every notification it sees with the **device it came from** and
 a timestamp, greets each controller with the handshake its kind expects, and
@@ -84,6 +92,12 @@ shifter pucks (they only advertise once tapped), `+`/`-` shift a gear, `.`/`,`
 magnify/shrink the whole map (no zoom, so the tiles stay as they are). A drag
 pans and leaves the navigation view; the wheel zooms.
 
+At the end of the route the ride stops itself and a **`FINISHED`** banner shows
+the distance and the time; the log keeps the same line (`finish - 5.18 km in
+33:46`). `space` starts a new ride. What is still missing there is the recording:
+the window does not write a file yet — the rides are only written by the headless
+paths (`--simulate`, or `--probe --record` plus `--replay`).
+
 While a ride is running the app asks the desktop to hold its idle timer, so the
 screen does not go black in the middle of one (measured on KDE with a 5-minute
 blank timeout — recovering it means getting off the bike). The request is taken
@@ -107,10 +121,12 @@ flashes blue ("ready to pair") for the whole ride, and after a while the link
 goes. That is the device, not this app: BikeControl's troubleshooting puts it as
 "if you don't [connect it once in the Zwift app] BikeControl will need to
 reconnect every minute". So the app treats a dropped shell as routine and brings
-it back in a second or two (the log says which path and how long it took).
-Connecting the shell in the Zwift app for a few seconds unlocks it for about a
-day, after which it stays up — that is the only way to avoid the reconnect
-entirely.
+it back on its own — the log says which path and how long it took. Measured over
+one ride of 35 minutes: seven drops, and 21 to 114 seconds until the shell was
+back, because BlueZ answers `In Progress` for a while before it lets the link be
+re-established. Connecting the shell in the Zwift app for a few seconds unlocks
+it for about a day, after which it stays up — that is the only way to avoid the
+reconnect entirely.
 
 The right-hand column carries the shifting hint: an arrow and a green-to-red
 colour for what the next 150 m do to the gradient, how many gears that is worth,
