@@ -2595,7 +2595,6 @@ impl RustbikeApp {
             heart_rate_bpm: inputs.heart_rate_bpm.map(|h| h as u32),
             elapsed_s: self.engine.elapsed_s(),
             distance_m: self.engine.position_m(),
-            grade_pct: self.engine.grade_sent_pct(),
             units: Units::from_name(&self.config.ui.units),
         };
         if crate::ui::overlay::show(ui, &hud) {

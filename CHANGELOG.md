@@ -231,6 +231,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `units::format_duration` is the one place a duration is formatted (the
   headless path had its own copy).
 
+### Changed
+
+- **The compact HUD no longer shows a gradient.** The number the app has is the grade it *sent the
+  trainer* — the route's gradient after the surface's constant offset (gravel is +3.2 %) — so on a flat
+  route in gravel the HUD read `grade +3.5 %`, which is exactly what it is not. The full view's `Grade`
+  cell in the telemetry row keeps it, where there is room to know what the number is, and the log prints
+  it as before; the HUD's small line now carries only the heart rate, when a strap reports one.
+
 ### Fixed
 
 - **The window kept the compact HUD's size when it was the rider who had resized the HUD.** The app

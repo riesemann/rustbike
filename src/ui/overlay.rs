@@ -101,8 +101,6 @@ pub struct Hud {
     pub heart_rate_bpm: Option<u32>,
     pub elapsed_s: f64,
     pub distance_m: f64,
-    /// The gradient that was sent to the trainer, in percent.
-    pub grade_pct: f64,
     pub units: Units,
 }
 
@@ -157,12 +155,18 @@ impl Hud {
 
     /// The line under the big ones, in reading order: only what the ride really reports, so a ride
     /// without a strap is one entry shorter instead of showing a heart rate of zero.
+    ///
+    /// The gradient is deliberately **not** here, and not anywhere in the HUD. The number the app has
+    /// is the grade it *sent to the trainer* — the route's gradient after the surface's constant offset
+    /// (gravel is +3.2 %) — so on a flat route in gravel it reads "+3.5 %", which is a lie the moment
+    /// it is read as "the route's gradient", which is what a gradient next to a video is read as. The
+    /// value did not stop existing: the full view's `Grade` cell in the telemetry row still carries it,
+    /// where there is room to know what it is, and the log says it too.
     pub fn rest(&self) -> Vec<(&'static str, String)> {
         let mut rest = Vec::new();
         if let Some(hr) = self.heart_rate_bpm {
             rest.push(("HR", format!("{hr} bpm")));
         }
-        rest.push(("grade", format!("{:+.1} %", self.grade_pct)));
         rest
     }
 }
@@ -396,7 +400,6 @@ mod tests {
             heart_rate_bpm: None,
             elapsed_s: 754.0,
             distance_m: 4123.0,
-            grade_pct: 1.2,
             units: Units::Metric,
         }
     }
@@ -455,8 +458,8 @@ mod tests {
         assert_eq!(cells[5].value, "-", "gear without a shifter");
         assert_eq!(
             empty.rest().iter().map(|(l, _)| *l).collect::<Vec<_>>(),
-            ["grade"],
-            "no strap, no cadence, no heart rate"
+            [] as [&str; 0],
+            "nothing but the big row: no strap, and the gradient is not in the HUD at all"
         );
 
         let with_strap = Hud {
@@ -524,7 +527,12 @@ mod tests {
             .into_iter()
             .map(|(label, value)| format!("{label} {value}"))
             .collect();
-        assert_eq!(line, ["HR 141 bpm", "grade +1.2 %"]);
+        assert_eq!(line, ["HR 141 bpm"]);
+        assert!(
+            !with_strap.rest().iter().any(|(label, _)| *label == "grade"),
+            "no gradient in the HUD: the sent grade carries the surface's offset, so on a flat route \
+             it reads as a climb"
+        );
         assert!(
             !hud().rest().iter().any(|(label, _)| *label == "cadence"),
             "the cadence is a big number now, not a small one"

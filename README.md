@@ -148,8 +148,12 @@ side_panel_width`): a frame laid out while the window is still the HUD's size ca
 so the profile strip returns at its height instead of as an empty sliver or a token few pixels. Drag a
 panel if you want it bigger; smaller than the config it does not go. Six numbers carry the HUD, across the middle and in
 large type: **speed, watts, cadence, time, distance, gear** (the unit is the label, the number the
-value; only the speed is emphasised). Under them, small, the rest: heart rate and the gradient —
-plus the gear's metres per crank turn, which rides along in its label. The six are sized to sit in
+value; only the speed is emphasised). Under them, small, the rest: the heart rate, when a strap is
+reporting one — and nothing else. The gradient is deliberately **not** in the HUD: the number the app
+has is the grade it *sent the trainer*, i.e. the route's gradient after the surface's constant offset
+(gravel is +3.2 %), so on a flat route in gravel a gradient in the HUD reads as a climb. The full
+view's `Grade` cell in the telemetry row keeps it, where there is room to know what it is; the log
+prints it too. The gear's metres per crank turn ride along in the gear cell's label. The six are sized to sit in
 one row in the default window; make it narrower and they wrap. The plate
 fills the window edge to edge and the white edge is drawn inside it, so nothing of the window
 is left empty.
