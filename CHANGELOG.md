@@ -24,6 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   into the export directory — `[paths] export_dir`, default `<data_dir>/exports`.
   The ride itself stays in the history.
 - `[paths] export_dir` in the configuration (empty means `<data_dir>/exports`).
+- **A best-time comparison.** Every ride is measured against the fastest
+  complete ride on the same route, over distance rather than time (the 100 m bins
+  in the sidecar), so a pause does not push the rider back; inside a bin the
+  reference is interpolated so the number runs instead of stepping every 100 m.
+  The end screen says how the ride ended ("new best - 0:07 faster" / "+0:14 vs
+  your best"), the ride view shows the best time with its date and the live gap,
+  and the history list marks the best ride and gives every other complete ride its
+  gap — a ride that stopped early gets nothing, because a shorter ride is not a
+  faster one. The reference is one ride, not a composite that nobody rode, and a
+  ride that just became the best takes over immediately.
 - **A history list.** `h` in the window (and `--history` in the shell) shows every
   archived ride, newest first, with date and local time, route, distance, duration
   and the summary numbers. The sidecars in `rides/` **are** the index, so there is

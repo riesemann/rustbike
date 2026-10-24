@@ -12,9 +12,12 @@ code and only need a build/test pass.
 
 **0.1.0** — first release; the prototype's ride path (M1–M3) is complete. Verified
 on one bike: a full ride of 33:46 over the whole route, 1358 accepted slope
-updates, shifting used all the way through. M4–M6 (start/detail/end screens,
-history, Strava upload, Windows/macOS) are still ahead; what this version does
-*not* deliver is listed under *Known limitations* in [CHANGELOG.md](CHANGELOG.md).
+updates, shifting used all the way through. Since then `main` has grown the
+recorder, the ride summary, the end screen with its export button, a history list
+and the best-time comparison — all inside M4, which is not released yet. The rest
+of M4 (start screen), M5 (Strava upload) and M6 (Windows/macOS) are still ahead;
+what this version does *not* deliver is listed under *Known limitations* in
+[CHANGELOG.md](CHANGELOG.md).
 
 The project is assembled from three proven prototypes:
 
@@ -94,7 +97,13 @@ for the shifter pucks (they only advertise once tapped), `+`/`-` shift a gear,
 drag pans and leaves the navigation view; the wheel zooms.
 
 `h` (and `--history` on the command line) lists the archived rides, newest first:
-date and local time, route, distance, duration and the summary numbers. The list is
+date and local time, route, distance, duration and the summary numbers. Each ride
+is measured against the fastest complete ride on the same route: the best one is
+marked, every other complete ride carries its gap (`+0:21`, `-0:07`). The
+comparison runs over distance, not clock time, so a pause does not push you back,
+and a ride that stopped early gets no gap at all — a shorter ride is not a faster
+one. The side panel of the ride view shows the reference's best time with its date
+and how you stand against it right now. The list is
 read from the sidecars in `rides/` — no second index to keep in sync — so a ride
 that is still being written is not in it yet, and a sidecar that cannot be read is
 named rather than dropped.
@@ -105,8 +114,8 @@ ride's numbers (time, distance, climbed, samples, average and maximum power,
 average and maximum heart rate) plus a button that **exports** the ride — the TCX
 and its sidecar are copied to `<data_dir>/exports` (or `[paths] export_dir`, if
 you set one) and stay in the history as well. The log keeps the same lines
-(`finish - 5.18 km in 33:46`, `ride written: .../ride-<unix>.tcx`, then the
-summary). Values the ride never reported are left out rather than shown as zero,
+(`finish - 5.18 km in 33:46 (+0:14 vs best)`, `ride written: .../ride-<unix>.tcx`,
+then the summary). Values the ride never reported are left out rather than shown as zero,
 so a ride without a chest strap simply has no heart-rate part.
 `space` starts a new ride. Every ride is written to `<data_dir>/rides/`: a
 crash-safe journal at 1 Hz while it runs, then the TCX and a sidecar JSON with the
