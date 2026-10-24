@@ -16,7 +16,7 @@ use std::time::Instant;
 use crate::ble::Role;
 use crate::ble::session::{Session, SessionEvent};
 use crate::config::Config;
-use crate::record::{Recorder, RideMeta};
+use crate::record::{Recorder, RideMeta, RideSummary};
 use crate::ride::{Inputs, RideEngine, RideState};
 use crate::route::Route;
 use crate::route::climb::ClimbList;
@@ -24,6 +24,7 @@ use crate::route::profile::{ElevationProfile, ProfileReading, ProfileSample};
 use crate::ui::map::{self, MapState, PositionMarker};
 use crate::ui::profile as profile_view;
 use crate::ui::tiles::TileStore;
+use crate::units::Units;
 
 /// Where the map sits before a route is loaded.
 const FALLBACK_CENTER: crate::geo::LatLon = crate::geo::LatLon::new(48.1374, 11.5755);
@@ -265,6 +266,34 @@ fn now_unix() -> f64 {
     time::OffsetDateTime::now_utc().unix_timestamp() as f64
 }
 
+/// One line for the finish banner: what the ride came to.
+///
+/// A piece a ride cannot know is **left out** rather than shown as zero: without
+/// a chest strap "avg 0 bpm · max 0 bpm" would read as a measurement, and the
+/// rider would believe his heart had stopped. Empty when there is nothing to
+/// say (a ride that ended before the first sample).
+fn summary_line(units: Units, summary: &RideSummary) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(avg) = summary.avg_power_w {
+        let max = summary
+            .max_power_w
+            .map(|max| format!(" · max {max} W"))
+            .unwrap_or_default();
+        parts.push(format!("avg {avg:.0} W{max}"));
+    }
+    if let Some(avg) = summary.avg_heart_rate_bpm {
+        let max = summary
+            .max_heart_rate_bpm
+            .map(|max| format!(" · max {max} bpm"))
+            .unwrap_or_default();
+        parts.push(format!("avg {avg:.0} bpm{max}"));
+    }
+    if summary.ascent_m > 0.5 {
+        parts.push(format!("{} up", units.format_elevation(summary.ascent_m)));
+    }
+    parts.join(" · ")
+}
+
 /// How many log lines the status area keeps.
 const LOG_LINES: usize = 6;
 
@@ -330,6 +359,9 @@ pub struct RustbikeApp {
     /// Where the finished ride went (or why it could not be written), for the
     /// finish banner and the log.
     saved_ride: Option<String>,
+    /// What the finished ride came to (averages, maxima, metres climbed) — the
+    /// banner's second line. `None` until a ride ends or while it runs.
+    ride_summary: Option<RideSummary>,
     /// Recording failed (a full disk, no permission): say it once and keep
     /// riding instead of retrying on every frame.
     record_failed: bool,
@@ -467,6 +499,7 @@ impl RustbikeApp {
             route_name,
             recorder: None,
             saved_ride: None,
+            ride_summary: None,
             record_failed: false,
             nav_enabled,
             nav_zoom,
@@ -711,11 +744,11 @@ impl RustbikeApp {
         // they come with the end screen in M4).
         if self.engine.state() == RideState::Finished && !self.finish_noted {
             self.finish_noted = true;
-            let units = crate::units::Units::from_name(&self.config.ui.units);
+            let units = Units::from_name(&self.config.ui.units);
             self.note(format!(
                 "finish - {} in {}",
                 units.format_distance(self.engine.position_m()),
-                crate::units::Units::format_duration(self.engine.elapsed_s())
+                Units::format_duration(self.engine.elapsed_s())
             ));
             self.finish_recording();
             // One more frame: a finished ride repaints for no other reason, and
@@ -743,7 +776,7 @@ impl RustbikeApp {
     }
 
     fn telemetry_bar(&self, ui: &mut egui::Ui) {
-        let units = crate::units::Units::from_name(&self.config.ui.units);
+        let units = Units::from_name(&self.config.ui.units);
         let scale = self.config.ui.text_scale.clamp(0.6, 4.0);
         let inputs = self
             .session
@@ -860,7 +893,7 @@ impl RustbikeApp {
     /// comparison joins it once rides are archived.
     fn side_panel(&self, ui: &mut egui::Ui) {
         let scale = self.config.ui.text_scale.clamp(0.6, 4.0);
-        let units = crate::units::Units::from_name(&self.config.ui.units);
+        let units = Units::from_name(&self.config.ui.units);
         self.shift_hint_ui(ui, scale);
         ui.add_space(16.0);
         ui.separator();
@@ -1254,7 +1287,7 @@ impl RustbikeApp {
         if self.engine.state() != RideState::Finished {
             return;
         }
-        let units = crate::units::Units::from_name(&self.config.ui.units);
+        let units = Units::from_name(&self.config.ui.units);
         ui.label(
             egui::RichText::new("FINISHED")
                 .size(46.0 * scale)
@@ -1265,7 +1298,7 @@ impl RustbikeApp {
             egui::RichText::new(format!(
                 "{} in {} - the route is done",
                 units.format_distance(self.engine.position_m()),
-                crate::units::Units::format_duration(self.engine.elapsed_s())
+                Units::format_duration(self.engine.elapsed_s())
             ))
             .size(18.0 * scale)
             .color(egui::Color32::from_gray(205)),
@@ -1274,6 +1307,16 @@ impl RustbikeApp {
         // that stays silent about it would leave the rider guessing.
         if let Some(line) = &self.saved_ride {
             ui.label(egui::RichText::new(line).size(15.0 * scale).weak());
+        }
+        if let Some(summary) = &self.ride_summary {
+            let line = summary_line(Units::from_name(&self.config.ui.units), summary);
+            if !line.is_empty() {
+                ui.label(
+                    egui::RichText::new(line)
+                        .size(17.0 * scale)
+                        .color(egui::Color32::from_gray(205)),
+                );
+            }
         }
     }
 
@@ -1322,13 +1365,18 @@ impl RustbikeApp {
         let journal = recorder.journal_path().to_path_buf();
         match recorder.finalize() {
             Ok(done) => {
-                let units = crate::units::Units::from_name(&self.config.ui.units);
+                let units = Units::from_name(&self.config.ui.units);
                 self.note(format!(
                     "ride written: {} ({samples} samples, {} in {})",
                     done.tcx.display(),
                     units.format_distance(done.meta.distance_m),
-                    crate::units::Units::format_duration(done.meta.duration_s)
+                    Units::format_duration(done.meta.duration_s)
                 ));
+                let summary = summary_line(units, &done.meta.summary);
+                if !summary.is_empty() {
+                    self.note(summary);
+                }
+                self.ride_summary = Some(done.meta.summary.clone());
                 let name = done
                     .tcx
                     .file_name()
@@ -1365,6 +1413,7 @@ impl RustbikeApp {
                         // starts a new ride file.
                         self.finish_noted = false;
                         self.saved_ride = None;
+                        self.ride_summary = None;
                         self.record_failed = false;
                     }
                 }
@@ -1975,5 +2024,42 @@ mod tests {
         // Off the ends it clamps instead of wrapping round.
         assert_eq!(grade_colour(99.0), hard);
         assert_eq!(grade_colour(-99.0), easy);
+    }
+
+    /// The finish line: what the ride came to, and nothing that pretends to be a
+    /// measurement. A ride without a strap or without a power meter gets a
+    /// shorter line, not zeroes.
+    #[test]
+    fn the_finish_line_leaves_out_what_the_ride_never_had() {
+        let full = RideSummary {
+            samples: 1200,
+            avg_power_w: Some(199.6),
+            max_power_w: Some(310),
+            avg_cadence_rpm: Some(85.0),
+            avg_heart_rate_bpm: Some(142.4),
+            max_heart_rate_bpm: Some(158),
+            ascent_m: 120.4,
+        };
+        assert_eq!(
+            summary_line(Units::Metric, &full),
+            "avg 200 W · max 310 W · avg 142 bpm · max 158 bpm · 120 m up"
+        );
+        assert_eq!(
+            summary_line(Units::Imperial, &full),
+            "avg 200 W · max 310 W · avg 142 bpm · max 158 bpm · 395 ft up"
+        );
+
+        let no_strap = RideSummary {
+            avg_heart_rate_bpm: None,
+            max_heart_rate_bpm: None,
+            ..full.clone()
+        };
+        assert_eq!(
+            summary_line(Units::Metric, &no_strap),
+            "avg 200 W · max 310 W · 120 m up"
+        );
+
+        let nothing = RideSummary::default();
+        assert_eq!(summary_line(Units::Metric, &nothing), "");
     }
 }

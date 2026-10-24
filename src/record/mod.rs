@@ -37,6 +37,10 @@ pub struct RideMeta {
     /// Moving time in seconds.
     pub duration_s: f64,
     pub bins: BinSplits,
+    /// What the ride came to (averages, maxima, metres climbed). `default` so a
+    /// sidecar written before the summary existed still parses.
+    #[serde(default)]
+    pub summary: RideSummary,
 }
 
 /// What `finalize` produced.
@@ -77,6 +81,7 @@ impl RideMeta {
                 count: 1,
                 split_s: vec![None],
             },
+            summary: RideSummary::default(),
         }
     }
 }
@@ -95,6 +100,79 @@ pub fn route_id(profile: &ElevationProfile) -> String {
         }
     }
     format!("{hash:016x}")
+}
+
+/// What a ride came to — the numbers a rider looks for when it is over.
+///
+/// Averages are over the samples that **carry** the value: a ride without a
+/// chest strap must not have its power average dragged down by a heart rate of
+/// zero, and an interval at 300 W must not be averaged away by coasting. Maxima
+/// come from the same subset, so "max 0 W" can never mean "no power reported".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct RideSummary {
+    pub samples: usize,
+    pub avg_power_w: Option<f64>,
+    pub max_power_w: Option<i16>,
+    pub avg_cadence_rpm: Option<f64>,
+    pub avg_heart_rate_bpm: Option<f64>,
+    pub max_heart_rate_bpm: Option<u16>,
+    /// Metres climbed: the integral of the *positive* route gradient over the
+    /// recorded distance. Taken from the gradient rather than from elevation
+    /// differences because GPS height wobbles by metres — summing those deltas
+    /// invents climbs that were never ridden — and the route's own gradient is
+    /// independent of the difficulty scaling.
+    pub ascent_m: f64,
+}
+
+impl RideSummary {
+    /// Fold the recorded samples into the summary.
+    pub fn from_samples(samples: &[Sample]) -> Self {
+        let mut summary = Self {
+            samples: samples.len(),
+            ..Self::default()
+        };
+        let mut power_sum = 0.0;
+        let mut power_count = 0usize;
+        let mut cadence_sum = 0.0;
+        let mut cadence_count = 0usize;
+        let mut hr_sum = 0.0;
+        let mut hr_count = 0usize;
+        let mut previous: Option<&Sample> = None;
+        for sample in samples {
+            if let Some(power) = sample.power_w {
+                power_sum += power as f64;
+                power_count += 1;
+                summary.max_power_w = Some(summary.max_power_w.map_or(power, |max| max.max(power)));
+            }
+            if let Some(cadence) = sample.cadence_rpm {
+                cadence_sum += cadence;
+                cadence_count += 1;
+            }
+            if let Some(hr) = sample.heart_rate_bpm {
+                hr_sum += hr as f64;
+                hr_count += 1;
+                summary.max_heart_rate_bpm =
+                    Some(summary.max_heart_rate_bpm.map_or(hr, |max| max.max(hr)));
+            }
+            if let Some(previous) = previous {
+                let step_m = (sample.distance_m - previous.distance_m).max(0.0);
+                if sample.gradient_real_pct > 0.0 {
+                    summary.ascent_m += step_m * sample.gradient_real_pct / 100.0;
+                }
+            }
+            previous = Some(sample);
+        }
+        if power_count > 0 {
+            summary.avg_power_w = Some(power_sum / power_count as f64);
+        }
+        if cadence_count > 0 {
+            summary.avg_cadence_rpm = Some(cadence_sum / cadence_count as f64);
+        }
+        if hr_count > 0 {
+            summary.avg_heart_rate_bpm = Some(hr_sum / hr_count as f64);
+        }
+        summary
+    }
 }
 
 /// The recorder.
@@ -155,6 +233,7 @@ impl Recorder {
         }
         self.meta.bins =
             BinSplits::from_samples(&self.samples, self.meta.total_distance_m, self.bin_size_m);
+        self.meta.summary = RideSummary::from_samples(&self.samples);
 
         let tcx_path = self.dir.join(format!("{}.tcx", self.stem));
         std::fs::write(&tcx_path, tcx::write(&self.samples, &self.meta))
@@ -270,5 +349,60 @@ mod tests {
         assert_eq!(meta.difficulty, 0.5);
         assert_eq!(meta.bins.size_m, 100.0);
         assert_eq!(meta.bins.count, 1, "one open bin until the samples arrive");
+        assert_eq!(meta.summary.samples, 0, "nothing ridden yet");
+    }
+
+    fn sample(
+        distance_m: f64,
+        power_w: Option<i16>,
+        gradient_real_pct: f64,
+        heart_rate_bpm: Option<u16>,
+    ) -> Sample {
+        Sample {
+            wall_s: distance_m / 10.0,
+            elapsed_s: distance_m / 10.0,
+            distance_m,
+            lat: None,
+            lon: None,
+            elevation_m: None,
+            gradient_real_pct,
+            gradient_ridden_pct: gradient_real_pct,
+            speed_kmh: 36.0,
+            power_w,
+            cadence_rpm: None,
+            heart_rate_bpm,
+            paused: false,
+        }
+    }
+
+    /// The summary says what a rider reads: averages over the values that were
+    /// there, maxima from the same ones, and metres climbed only where the road
+    /// went up. A missing chest strap must not become "avg 0 bpm".
+    #[test]
+    fn a_summary_ignores_what_a_ride_did_not_report() {
+        let samples = vec![
+            sample(0.0, Some(100), 0.0, None),
+            sample(10.0, Some(200), 5.0, Some(120)),
+            sample(20.0, Some(300), -5.0, Some(150)),
+            sample(30.0, None, 0.0, Some(150)),
+        ];
+        let summary = RideSummary::from_samples(&samples);
+        assert_eq!(summary.samples, 4);
+        assert_eq!(summary.avg_power_w, Some(200.0), "the gap is not a zero");
+        assert_eq!(summary.max_power_w, Some(300));
+        assert_eq!(summary.avg_heart_rate_bpm, Some(140.0));
+        assert_eq!(summary.max_heart_rate_bpm, Some(150));
+        assert_eq!(summary.avg_cadence_rpm, None, "nothing reported a cadence");
+        assert!(
+            (summary.ascent_m - 0.5).abs() < 1e-9,
+            "10 m at 5 % up is 0.5 m, and the descent and the flat step add \
+             nothing: ascent = {}",
+            summary.ascent_m
+        );
+
+        let empty = RideSummary::from_samples(&[]);
+        assert_eq!(empty.samples, 0);
+        assert_eq!(empty.avg_power_w, None);
+        assert_eq!(empty.ascent_m, 0.0);
     }
 }

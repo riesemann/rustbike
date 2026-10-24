@@ -164,6 +164,7 @@ mod tests {
                 count: 2,
                 split_s: vec![Some(0.0), Some(5.0)],
             },
+            summary: crate::record::RideSummary::default(),
         }
     }
 
