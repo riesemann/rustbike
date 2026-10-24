@@ -1287,14 +1287,6 @@ impl RustbikeApp {
             }
         };
         ui.label(egui::RichText::new(advice).size(17.0 * scale));
-        ui.label(
-            egui::RichText::new(format!(
-                "{:+.1} % now, {:+.1} % over the next {:.0}-{:.0} m",
-                hint.now_pct, hint.ahead_pct, SHIFT_LOOKAHEAD_NEAR_M, SHIFT_LOOKAHEAD_FAR_M
-            ))
-            .weak()
-            .size(13.0 * scale),
-        );
         ui.add_space(8.0);
         self.profile_excerpt_ui(ui, scale);
     }

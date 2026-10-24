@@ -55,6 +55,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows on the map — `r` retries it), and the detail (firmware, battery, packet counts,
   rescan counters) stays in the log. `scanning` stays too — that one is feedback about
   the ride's own hardware.
+- **The shifting hint dropped its numbers line.** "-0.6 % now, -0.5 % over the next
+  100-300 m" sat under the verdict in the right-hand column: two gradients for the
+  rider to compare against the arrow they were already looking at. The stretch it
+  was talking about is *drawn* — the excerpt below it shades exactly those 100-300 m —
+  so the numbers repeated the picture, in percentages instead of a shape.
 - **The elevation strip's caption moved to the middle.** "climbed … · descended … ·
   steepest …" sat at the bottom left, right under the strip's own minimum-elevation
   label (two labels one above the other in the corner); as a caption for the whole
