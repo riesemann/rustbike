@@ -354,8 +354,9 @@ announce. What it has is no location: the track is a straight line east of a poi
 north of Munich, so a map of it would be a picture of nothing.
 
 A profile ride therefore **shows no map**. The ride view draws the session as a line instead —
-the kilometres as ticks under it, the finish as a heavier tick carrying its word, `x km / y km` on
-the left and `y km to go` on the right — and where you are is an arrow **over** the line with its tip
+the kilometres as ticks with their captions under the line — a gap below it and set big enough to be
+read off the bike — the finish as a heavier tick carrying its word, `x km / y km` on the left and what
+is left to ride on the right, no words — and where you are is an arrow **over** the line with its tip
 pointing down at it, so the line and its kilometre numbers stay the readable part and the one thing
 poking out over the top is you. Once a reference ride exists on that profile, a ring in
 the route's own colour where *it* was at this moment, hanging over the line the way the arrow does:

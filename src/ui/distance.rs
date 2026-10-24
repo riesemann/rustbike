@@ -30,8 +30,19 @@ const MARK_H: f32 = 14.0;
 const MARK_W: f32 = 7.0;
 /// The ghost's ring, standing on the line the way the arrow does.
 const RING_R: f32 = 7.0;
-/// Two labels closer than this run into each other, so every other one is dropped.
-const LABEL_GAP_PX: f32 = 46.0;
+/// The kilometre captions hang under the line with this much air, at a size meant to be read off the
+/// bike rather than from the screen's edge — the bar's job is to be legible while pedalling.
+const LABEL_GAP: f32 = 10.0;
+const LABEL_SIZE: f32 = 17.0;
+/// A caption smaller than this is not worth reading off the bike, and this number has drifted down
+/// before — so it is checked where it is written rather than in a test that has to be remembered.
+const _: () = assert!(
+    LABEL_SIZE >= 15.0,
+    "the kilometre captions have to be readable from the bike"
+);
+/// Two labels closer than this run into each other, so every other one is dropped. Kept in step with
+/// the caption size: bigger numbers need more room between them.
+const LABEL_GAP_PX: f32 = LABEL_SIZE * 3.2;
 
 /// What the bar draws.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -113,10 +124,10 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
         );
         if index.is_multiple_of(every) && at > 0.0 && at < bar.total_m {
             painter.text(
-                egui::pos2(x, track.max.y + 4.0),
+                egui::pos2(x, track.max.y + LABEL_GAP),
                 Align2::CENTER_TOP,
                 format!("{:.0}", at / 1000.0),
-                FontId::proportional(12.0),
+                FontId::proportional(LABEL_SIZE),
                 TICK,
             );
         }
@@ -134,10 +145,10 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
         Stroke::new(2.0, TICK),
     );
     painter.text(
-        egui::pos2(right, track.max.y + 4.0),
+        egui::pos2(right, track.max.y + LABEL_GAP),
         Align2::CENTER_TOP,
         "finish",
-        FontId::proportional(12.0),
+        FontId::proportional(LABEL_SIZE),
         TICK,
     );
 
@@ -166,7 +177,9 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
     ));
     let ridden = bar.units.format_distance(bar.position_m);
     let total = bar.units.format_distance(bar.total_m);
-    let to_go = bar
+    // What is left, without the words: the numbers are the bar's own language, and "to go" was one
+    // more thing to read while pedalling.
+    let left_to_ride = bar
         .units
         .format_distance((bar.total_m - bar.position_m).max(0.0));
     painter.text(
@@ -179,7 +192,7 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
     painter.text(
         egui::pos2(area.max.x, y),
         Align2::RIGHT_CENTER,
-        format!("{to_go} to go"),
+        left_to_ride,
         FontId::proportional(15.0),
         Color32::from_gray(225),
     );
@@ -327,6 +340,39 @@ mod tests {
             "and it stands on it, not floating: bottom at {bottom}, line at {}",
             road.min.y
         );
+    }
+
+    /// The captions hang under the line with a gap — placed against the *drawn* road, not against the
+    /// constant, so a caption creeping back up to the line fails here. (The size is checked where the
+    /// constant is written.)
+    #[test]
+    fn the_kilometres_hang_under_the_line_big_enough_to_read() {
+        let output = draw(&bar(None));
+        let road = road_rect(&output);
+        let captions: Vec<Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text)
+                    if text.galley.job.sections[0].format.font_id.size == LABEL_SIZE =>
+                {
+                    Some(text.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .collect();
+
+        assert!(
+            captions.len() >= 3,
+            "the kilometres and the finish are painted: {captions:?}"
+        );
+        for drawn in captions {
+            assert!(
+                drawn.min.y >= road.max.y + 8.0,
+                "a caption at {drawn:?} crowds the line (its bottom is {})",
+                road.max.y
+            );
+        }
     }
 
     /// The bar paints its road and its ticks, and the ghost appears exactly when there is one — the
