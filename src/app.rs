@@ -1329,11 +1329,13 @@ impl RustbikeApp {
 
     /// The finish banner: the ride reached the end of the route.
     ///
-    /// Same shape as "READY - GO!" at the start, because this is the moment that
-    /// answers it — a rider who has just spent half an hour on the bike looks up
-    /// and has to see at a glance that the route is done and what he rode. It
+    /// The moment itself, in the same shape as "READY - GO!" at the start, because
+    /// this is the moment that answers it — a rider who has just spent half an hour
+    /// on the bike looks up and has to see at a glance that the route is done. It
     /// stays up (space starts a new ride) instead of fading: unlike the start
-    /// banner there is nothing to wait for after it, only something to read.
+    /// banner there is nothing to wait for after it. What he rode, where it was
+    /// saved and how it compares are on the **end screen** that takes the map's
+    /// place at the same moment, and in the terminal log.
     ///
     /// Text only, in ASCII: egui's default font set has no check mark and no
     /// arrows (pitfall no. 1 in the notes), and this line must never arrive as a
@@ -1342,60 +1344,22 @@ impl RustbikeApp {
         if self.engine.state() != RideState::Finished {
             return;
         }
-        let units = Units::from_name(&self.config.ui.units);
         ui.label(
             egui::RichText::new("FINISHED")
                 .size(46.0 * scale)
                 .strong()
                 .color(egui::Color32::from_rgb(240, 205, 70)),
         );
-        ui.label(
-            egui::RichText::new(format!(
-                "{} in {} - the route is done",
-                units.format_distance(self.engine.position_m()),
-                Units::format_duration(self.engine.elapsed_s())
-            ))
-            .size(18.0 * scale)
-            .color(egui::Color32::from_gray(205)),
-        );
-        // Whether the ride is on disk is part of "the ride is over" — a banner
-        // that stays silent about it would leave the rider guessing.
-        match (&self.finished, self.save_failed) {
-            (Some(finished), _) => {
-                let name = finished
-                    .tcx
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| finished.tcx.display().to_string());
-                ui.label(
-                    egui::RichText::new(format!("saved as {name}"))
-                        .size(15.0 * scale)
-                        .weak(),
-                );
-            }
-            (None, true) => {
-                ui.label(
-                    egui::RichText::new("not saved - see the error below")
-                        .size(15.0 * scale)
-                        .color(egui::Color32::from_rgb(235, 110, 100)),
-                );
-            }
-            (None, false) => {}
-        }
-        if let Some(summary) = self
-            .finished
-            .as_ref()
-            .map(|finished| &finished.meta.summary)
-        {
-            let line = summary_line(Units::from_name(&self.config.ui.units), summary);
-            if !line.is_empty() {
-                ui.label(
-                    egui::RichText::new(line)
-                        .size(17.0 * scale)
-                        .color(egui::Color32::from_gray(205)),
-                );
-            }
+        // The headline only: the numbers, the file and the comparison are on the end
+        // screen that replaces the map in the same moment (and in the terminal log),
+        // so a banner repeating them is noise on the rider's own screen. A save
+        // failure is the exception - it has no other home.
+        if self.finished.is_none() && self.save_failed {
+            ui.label(
+                egui::RichText::new("not saved - see the error below")
+                    .size(15.0 * scale)
+                    .color(egui::Color32::from_rgb(235, 110, 100)),
+            );
         }
     }
 

@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The FINISHED banner is the headline only.** Its detail lines (distance and
+  time, "saved as …", the summary) repeated what the end screen shows one moment
+  later; the file name stays in the terminal log. A ride that could not be written
+  still says so on the banner, in red — that is the one part with no other home.
 - **The debug commentary stays out of the window.** The ride log — the journal
   and TCX paths, the screen-awake notes, the BLE conversation — goes to the
   terminal only, where it can be piped and searched; the window keeps the ride's
