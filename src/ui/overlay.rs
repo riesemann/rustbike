@@ -4,11 +4,11 @@
 //! Three capabilities are involved and none of them is the app's own doing on Wayland, so
 //! the honest split looks like this:
 //!
-//! - **Transparent, borderless, small** — the app does ask for it
-//!   ([`egui::ViewportCommand::Transparent`] and `Decorations`), and the compositor has to
-//!   have compositing on. The window is *created* transparency-capable
-//!   ([`crate::main`]'s viewport), because a Wayland surface's alpha cannot always be
-//!   turned on after the fact.
+//! - **Transparent, borderless, small** — the app does ask for it (the window is created
+//!   transparency-capable in [`crate::main`] and switched by
+//!   [`egui::ViewportCommand::Decorations`] and `InnerSize`), and the compositor has to
+//!   have compositing on. The window is created that way because on Wayland a surface's
+//!   alpha mode is decided when the surface is made, not later.
 //! - **Above other windows** — under Wayland `winit`'s `set_window_level` is an empty
 //!   function body: the call succeeds and does nothing. What keeps the HUD on top is a
 //!   **window rule of the desktop** (KDE: matched by the title `rustbike overlay`), which
@@ -22,7 +22,7 @@
 //! clicked and the rider needs the keyboard (`T`). That is why it defaults to off, and
 //! why the HUD always carries a visible way back to the full view.
 
-use egui::Color32;
+use egui::{Color32, Rect};
 
 use crate::ride::RideState;
 use crate::units::Units;
@@ -34,6 +34,12 @@ const BACKDROP: Color32 = Color32::from_rgba_premultiplied(18, 18, 20, 210);
 const SPEED_COLOR: Color32 = Color32::from_rgb(255, 205, 80);
 /// The hairline that separates the plate from the video behind it.
 const EDGE: Color32 = Color32::from_rgba_premultiplied(255, 255, 255, 40);
+
+/// The drag handle's id and the latch's, as constants: a widget is only recognised as the
+/// one being dragged while its id survives from one pass to the next, and the root `Ui`'s
+/// own id is not this module's to depend on.
+const DRAG_ID: &str = "rustbike-overlay-drag";
+const DRAG_SENT_ID: &str = "rustbike-overlay-drag-sent";
 
 const SPEED_SIZE: f32 = 44.0;
 const VALUE_SIZE: f32 = 18.0;
@@ -100,11 +106,59 @@ impl Hud {
     }
 }
 
+/// The plate as grab handles: all of `area` except `hole`.
+///
+/// The window has no title bar, so the plate is what the rider grabs. Everything has to drag
+/// — including a press that lands on a label, which egui counts as an interactive widget and
+/// would otherwise keep for itself — while the way back keeps its own clicks. Hence: the
+/// handle goes *over* the content (registered later) and is cut around the button.
+fn handle_rects(area: Rect, hole: Rect) -> Vec<Rect> {
+    if !area.intersects(hole) {
+        return vec![area];
+    }
+    let hole = hole.intersect(area);
+    let mut rects = Vec::new();
+    // Above and below it, full width.
+    if hole.min.y > area.min.y {
+        rects.push(Rect::from_min_max(
+            area.min,
+            egui::pos2(area.max.x, hole.min.y),
+        ));
+    }
+    if hole.max.y < area.max.y {
+        rects.push(Rect::from_min_max(
+            egui::pos2(area.min.x, hole.max.y),
+            area.max,
+        ));
+    }
+    // Its own band, left and right of it.
+    let band = Rect::from_min_max(
+        egui::pos2(area.min.x, hole.min.y),
+        egui::pos2(area.max.x, hole.max.y),
+    );
+    if hole.min.x > band.min.x {
+        rects.push(Rect::from_min_max(
+            band.min,
+            egui::pos2(hole.min.x, band.max.y),
+        ));
+    }
+    if hole.max.x < band.max.x {
+        rects.push(Rect::from_min_max(
+            egui::pos2(hole.max.x, band.min.y),
+            band.max,
+        ));
+    }
+    rects
+}
+
 /// Draw the HUD into the whole window. Returns `true` when the rider asked for the full
 /// view back — the small button in the corner is the escape hatch that has to exist,
 /// because a click-through window cannot be left by clicking on it.
 pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
     let mut leave = false;
+    let area = ui.available_rect_before_wrap();
+    // Where the way back ended up, so the drag handle can leave it alone.
+    let mut way_back = Rect::NOTHING;
 
     // The plate fills the window, margin and all.
     let plate = egui::Frame::new()
@@ -112,11 +166,6 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
         .stroke(egui::Stroke::new(1.0, EDGE))
         .corner_radius(10.0)
         .inner_margin(egui::Margin::symmetric(12, 8));
-
-    let area = ui.available_rect_before_wrap();
-    // The window has no title bar to grab, so the whole plate is the handle. Registered
-    // *before* the way back below: a widget added later sits above it and keeps its click.
-    let drag = ui.interact(area, ui.id().with("overlay-drag"), egui::Sense::drag());
 
     plate.show(ui, |ui| {
         ui.set_width(area.width() - 24.0);
@@ -127,7 +176,9 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
                     .color(crate::app::state_color(hud.state)),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Full view").clicked() {
+                let button = ui.small_button("Full view");
+                way_back = button.rect;
+                if button.clicked() {
                     leave = true;
                 }
             });
@@ -153,9 +204,37 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
         });
     });
 
-    if drag.dragged() {
+    // The handles come *after* the plate: a widget registered later sits on top, and only then
+    // does a press on the state word or on a cell drag the window instead of being swallowed
+    // by that label.
+    let grabbed = handle_rects(area, way_back)
+        .into_iter()
+        .enumerate()
+        .any(|(index, rect)| {
+            ui.interact(rect, egui::Id::new((DRAG_ID, index)), egui::Sense::drag())
+                .drag_started()
+        });
+
+    // And the move goes to the compositor - **once per press**. `StartDrag` hands the pointer
+    // to an interactive move (`xdg_toplevel.move`), and the compositor keeps it until the
+    // button is released: asking again on every frame of the same drag re-grabs the pointer,
+    // and the window ends up glued to the cursor with nothing able to put it down again. So
+    // the latch holds one command until the pointer is really up (a compositor's grab can
+    // swallow the release event).
+    let latch = egui::Id::new(DRAG_SENT_ID);
+    if !ui.input(|input| input.pointer.any_down()) {
+        ui.ctx()
+            .memory_mut(|memory| memory.data.insert_temp(latch, false));
+    }
+    let already_sent = ui
+        .ctx()
+        .memory(|memory| memory.data.get_temp::<bool>(latch).unwrap_or(false));
+    if grabbed && !already_sent {
+        ui.ctx()
+            .memory_mut(|memory| memory.data.insert_temp(latch, true));
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
+
     leave
 }
 
@@ -258,6 +337,92 @@ mod tests {
                 "+1.2 %"
             ]
         );
+    }
+
+    /// The handles cover the plate and leave exactly the way back alone: none of them overlaps
+    /// it (its clicks stay its own) and together they add up to the plate minus the button.
+    #[test]
+    fn the_handles_cover_everything_but_the_way_back() {
+        let area = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(470.0, 170.0));
+        let button = Rect::from_min_max(egui::pos2(380.0, 8.0), egui::pos2(460.0, 28.0));
+        let handles = handle_rects(area, button);
+
+        // Touching edges are fine (the bands around the button share them); an overlap with
+        // area would swallow its clicks.
+        assert!(
+            handles
+                .iter()
+                .all(|handle| handle.intersect(button).area() == 0.0),
+            "a handle would take the button's clicks: {handles:?}"
+        );
+        let covered: f32 = handles.iter().map(|handle| handle.area()).sum();
+        assert!(
+            (covered - (area.area() - button.area())).abs() < 1.0,
+            "handles cover {covered}, expected {}",
+            area.area() - button.area()
+        );
+
+        // No button drawn yet (or one outside the plate): the whole plate is one handle.
+        assert_eq!(handle_rects(area, Rect::NOTHING), vec![area]);
+    }
+
+    /// One drag is one `StartDrag`, not one per frame — and a press on a label drags too.
+    /// Both were bugs: a repeated `StartDrag` re-grabs the pointer and the window cannot be put
+    /// down again, and a handle registered *before* the content is not hit where the text is.
+    #[test]
+    fn dragging_asks_the_compositor_once_per_press_and_from_anywhere_on_the_plate() {
+        let ctx = egui::Context::default();
+        let hud = hud();
+        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(470.0, 170.0));
+        let button = |pressed: bool, at: egui::Pos2| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let sent = std::cell::Cell::new(0usize);
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                assert!(!show(ui, &hud), "the way back was not clicked");
+            });
+            let asked = output
+                .viewport_output
+                .values()
+                .flat_map(|viewport| viewport.commands.iter())
+                .filter(|command| matches!(command, egui::ViewportCommand::StartDrag))
+                .count();
+            sent.set(sent.get() + asked);
+            output.textures_delta.clear();
+        };
+
+        // A first pass with no input: egui hit-tests against the previous frame's widgets, so
+        // the press has to have something to land on.
+        frame(vec![]);
+        // Pressed on the state word — a label, and exactly where a handle registered before the
+        // content would fail to be hit.
+        frame(vec![
+            egui::Event::PointerMoved(egui::pos2(18.0, 16.0)),
+            button(true, egui::pos2(18.0, 16.0)),
+        ]);
+        assert_eq!(sent.get(), 1, "the drag starts and asks once");
+        // The same drag, still held: the window must not be handed over again.
+        frame(vec![egui::Event::PointerMoved(egui::pos2(120.0, 16.0))]);
+        frame(vec![egui::Event::PointerMoved(egui::pos2(260.0, 20.0))]);
+        assert_eq!(sent.get(), 1, "the same drag stays one command");
+
+        // Released, then a new drag: the latch has to re-arm.
+        frame(vec![button(false, egui::pos2(260.0, 20.0))]);
+        frame(vec![
+            egui::Event::PointerMoved(egui::pos2(300.0, 120.0)),
+            button(true, egui::pos2(300.0, 120.0)),
+        ]);
+        frame(vec![egui::Event::PointerMoved(egui::pos2(360.0, 140.0))]);
+        assert_eq!(sent.get(), 2, "a second drag is a second move");
     }
 
     /// The HUD draws through a bare `egui::Context` — no window, no GPU. What this pins is

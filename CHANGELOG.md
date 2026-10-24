@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   window-level call is an empty function body there — and a rule is matched by the title.
   The README spells out what the rider has to set up, including why a fullscreen video
   hides the HUD (KWin puts fullscreen in a layer above "above": run the video borderless).
+  With no title bar the plate itself is the drag handle (a press on any of the numbers drags
+  too), and it hands the move to the compositor **once per press**: repeating it on every
+  frame of the same drag re-grabs the pointer and leaves the window glued to the cursor.
 
 ## [0.2.0] - 2026-10-24
 
