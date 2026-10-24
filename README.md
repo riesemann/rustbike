@@ -92,12 +92,15 @@ shifter pucks (they only advertise once tapped), `+`/`-` shift a gear, `.`/`,`
 magnify/shrink the whole map (no zoom, so the tiles stay as they are). A drag
 pans and leaves the navigation view; the wheel zooms.
 
-At the end of the route the ride stops itself and a **`FINISHED`** banner shows
-the distance, the time, what the ride came to (average and maximum power, average
-and maximum heart rate, metres climbed) and the file it went to; the log keeps the
-same lines (`finish - 5.18 km in 33:46`, `ride written: .../ride-<unix>.tcx`, then
-the summary). Values the ride never reported are left out rather than shown as
-zero, so a ride without a chest strap simply has no heart-rate part.
+At the end of the route the ride stops itself: a **`FINISHED`** banner names what
+happened and the file it went to, and the **end screen** replaces the map with the
+ride's numbers (time, distance, climbed, samples, average and maximum power,
+average and maximum heart rate) plus a button that **exports** the ride — the TCX
+and its sidecar are copied to `<data_dir>/exports` (or `[paths] export_dir`, if
+you set one) and stay in the history as well. The log keeps the same lines
+(`finish - 5.18 km in 33:46`, `ride written: .../ride-<unix>.tcx`, then the
+summary). Values the ride never reported are left out rather than shown as zero,
+so a ride without a chest strap simply has no heart-rate part.
 `space` starts a new ride. Every ride is written to `<data_dir>/rides/`: a
 crash-safe journal at 1 Hz while it runs, then the TCX and a sidecar JSON with the
 route id and the 100 m distance-bin splits — the two things a TCX has no field

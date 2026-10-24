@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   maximum power, average and maximum heart rate, and the metres climbed. Averages
   are over the values the ride actually reported, so a ride without a chest strap
   gets a shorter line instead of "avg 0 bpm".
+- **An end screen** when the route is done: the ride's numbers as the telemetry
+  bar's tile grid (time, distance, climbed, samples, average/maximum power,
+  average/maximum heart rate), and a button that copies the ride (TCX + sidecar)
+  into the export directory — `[paths] export_dir`, default `<data_dir>/exports`.
+  The ride itself stays in the history.
+- `[paths] export_dir` in the configuration (empty means `<data_dir>/exports`).
 
 ### Changed
 
