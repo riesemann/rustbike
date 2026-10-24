@@ -26,7 +26,7 @@ Milestones (see the project notes in the Obsidian wiki):
 
 * **M0** BLE probe (done in the prototypes)
 * **M1** route profile (GPX → smoothed profile, distance bins, climb list) — done
-* **M2** ride engine + recorder (headless, TCX output) — done, headless only
+* **M2** ride engine + recorder (TCX output) — done
 * **M3** GUI ride view (map, profile, telemetry) — done
 * **M4** start/detail/end screens, history, config
 * **M5** Strava upload
@@ -93,10 +93,14 @@ magnify/shrink the whole map (no zoom, so the tiles stay as they are). A drag
 pans and leaves the navigation view; the wheel zooms.
 
 At the end of the route the ride stops itself and a **`FINISHED`** banner shows
-the distance and the time; the log keeps the same line (`finish - 5.18 km in
-33:46`). `space` starts a new ride. What is still missing there is the recording:
-the window does not write a file yet — the rides are only written by the headless
-paths (`--simulate`, or `--probe --record` plus `--replay`).
+the distance, the time and the file the ride went to; the log keeps the same
+lines (`finish - 5.18 km in 33:46`, then `ride written: .../ride-<unix>.tcx`).
+`space` starts a new ride. Every ride is written to `<data_dir>/rides/`: a
+crash-safe journal at 1 Hz while it runs, then the TCX and a sidecar JSON with the
+route id and the 100 m distance-bin splits — the two things a TCX has no field
+for, and which cannot be re-derived from a file written without them. A window
+closed in the middle of a ride writes out what was ridden, so a ride that is
+stopped early is kept too.
 
 While a ride is running the app asks the desktop to hold its idle timer, so the
 screen does not go black in the middle of one (measured on KDE with a 5-minute

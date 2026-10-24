@@ -5,6 +5,24 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **The ride view records the ride.** A crash-safe journal is appended and
+  flushed at 1 Hz while the ride runs, and when the ride ends the TCX plus its
+  sidecar (route id and the 100 m distance-bin splits — TCX has no field for
+  either) are written to `<data_dir>/rides/`. The finish banner names the file it
+  went to, and the log keeps the paths.
+
+### Changed
+
+- Closing the window in the middle of a ride writes out what was ridden instead
+  of leaving only the journal behind: a ride that is stopped early is still a
+  ride, and only a journal is a file nobody reads back.
+- `units::format_duration` is the one place a duration is formatted (the
+  headless path had its own copy).
+
 ## [0.1.0] - 2026-10-24
 
 First version: the ride path of the prototype (M1–M3 of the plan). A GPX route is
