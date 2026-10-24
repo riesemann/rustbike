@@ -42,7 +42,7 @@ fn write_ride(dir: &Path, route: &Route, kmh: f64) -> (ElevationProfile, record:
     let finished = record::replay(
         profile.clone(),
         &cfg.ride,
-        cfg.difficulty.scale,
+        rustbike::ride::Resistance::of(cfg.difficulty.scale),
         cfg.record.record_gps,
         cfg.profile.bin_size_m,
         route.name.clone(),

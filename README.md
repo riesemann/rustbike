@@ -13,10 +13,11 @@ code and only need a build/test pass.
 **0.1.0** — first release; the prototype's ride path (M1–M3) is complete. Verified
 on one bike: a full ride of 33:46 over the whole route, 1358 accepted slope
 updates, shifting used all the way through. Since then `main` has grown the
-recorder, the ride summary, the end screen with its export button, a history list
-and the best-time comparison — all inside M4, which is not released yet. The rest
-of M4 (start screen), M5 (Strava upload) and M6 (Windows/macOS) are still ahead;
-what this version does *not* deliver is listed under *Known limitations* in
+recorder, the ride summary, the end screen with its export button, a history list,
+the best-time comparison with the reference marker on the map, and the start screen
+(route library, import, and the surface the ride is ridden on) — all inside M4,
+which is not released yet. M5 (Strava upload) and M6 (Windows/macOS) are still
+ahead; what this version does *not* deliver is listed under *Known limitations* in
 [CHANGELOG.md](CHANGELOG.md).
 
 The project is assembled from three proven prototypes:
@@ -46,7 +47,9 @@ cargo clippy --all-targets -- -D warnings
 ## Running
 
 ```sh
+cargo run                                # the start screen: pick a route and a surface
 cargo run -- /path/to/route.gpx          # the ride view (map, profile, telemetry)
+cargo run -- --surface mtb route.gpx     # ... with the ride costing what an mtb costs
 cargo run -- --probe --grade 3 --gear 8  # headless: connect the trainer, ride, shift
 cargo run -- --simulate route.gpx        # headless: write a TCX without hardware
 cargo run -- --check route.gpx           # headless: route summary only
@@ -55,6 +58,12 @@ cargo run -- --no-ble --speed 60 route.gpx   # the ride view, no Bluetooth, driv
 cargo run -- --probe --raw --scan 25         # headless: dump every frame, take 25 s to scan
 cargo run -- --probe --pucks right           # headless: talk to the right Click shell only
 ```
+
+Without a route file the window opens on the **start screen** (below); with one it goes
+straight into the ride, which is what every other note here assumes. The config file
+(`~/.config/rustbike/config.toml`) is written as a commented template on first start, so
+there is a file to edit for the weight, the surface and the paths — every key may be
+deleted, the defaults apply either way.
 
 The Click v2 shells are chosen by `[shifting] pucks = "right" | "left" | "both"`
 in the config (`right` is the default and the reliable one, see below); the
@@ -98,6 +107,7 @@ the window opens, so there is no "go" key:
 ```
 space    pause / resume. Idle or finished, it starts a new ride (with a fresh
          ride file); a finished ride's banner goes with it
+b        on the end screen: back to the route list (the next thing a rider wants)
 h        the ride history, newest first — and Escape gets back out of it
 f        fit the route into the map (leaves the navigation view)
 n        the navigation view: course up, tilted
@@ -213,6 +223,50 @@ than the last one". The window's height is auto-fitted to the stretch it shows,
 which is what keeps the small waves readable. Riding outdoors the rider sees all
 of this for free; on the trainer the hint puts it back, so the small waves are
 shifted for before they arrive rather than ground out a gear too hard.
+
+## The start screen
+
+Run the window without a route and it opens on a list of yours to choose from. Two
+decisions belong before a ride rather than inside it — **which route**, and **what you
+are riding it on** — and this is where both are made.
+
+```
+up/down  choose a route (j/k work too)   enter  ride it
+1/2/3    street | gravel | mtb           +/-    difficulty, in steps of 0.05
+i        import route files              esc    quit
+```
+
+The list is the **library**: every `.gpx`/`.tcx` in `<data_dir>/routes`, parsed so a row
+shows what tells two routes apart (`17.8 km, +75 m, 2 climbs`). A file that cannot be read
+is listed *with the reason* instead of silently going missing, and pressing enter on it
+says why rather than opening a ride over it. `i` copies every route file out of
+`[paths] import_dir` (`~/Dokumente/GPX-Data` by default) that the library does not have
+yet — never overwriting what is there, because the rider's own copy wins. No file dialog:
+one key, no new dependency, and the originals stay where they are.
+
+### What the surface is for
+
+The surface is not decoration, it is **what the ride costs**. A route file says
+`<type>gravel_biking</type>`, but the file is not always right; the ride's own rolling
+resistance is the rider's call, and `[surface]` in the config holds one crr per surface —
+`0.005` asphalt, `0.012` gravel, `0.020` knobbly off-road.
+
+That resistance reaches the trainer as a **constant extra gradient** (`crr = 0.012` →
+`+1.2 %`), not by scaling the route's climbs: rolling resistance is a force,
+`crr · m · g`, which is the same on the flat and on a descent — and on a nearly flat
+route a difficulty multiplier does nothing at all (`×1.3` of a 0.1 % gradient is still
+flat), while this is what makes the speed realistic. `[surface] mode = "crr"` sends it in
+FTMS's own Crr field instead, as the specification says; the gradient is the channel this
+app has *seen* the trainer obey, which is why it is the default. Both at once would count
+the same resistance twice, so it is one or the other.
+
+The number in the config is the honest knob, and it is calibrated by measurement, not by
+faith: ride five minutes at the pace you would hold outdoors, read the speed and the
+watts off the telemetry, and raise or lower that surface's crr until the simulated speed
+at that power is the one you ride. This ride's own numbers, for reference: the test route
+(17.8 km, +75 m) was ridden outdoors at **22.8 km/h** and in the app at **31.6 km/h** —
+with the app's old fixed coefficients that is ~163 W against ~71 W at the same speed, so
+the old simulation was charging about half of what the road does.
 
 ## Headless check (no hardware, no window)
 

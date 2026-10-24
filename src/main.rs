@@ -4,6 +4,7 @@
 //! prints its profile, climbs and distance-bin raster. The egui window is
 //! added in M3.
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
@@ -47,7 +48,13 @@ fn run() -> Result<()> {
 
     let config = match &args.config {
         Some(path) => Config::load(path)?,
-        None => Config::load(&Config::default_path())?,
+        None => {
+            // First start: leave the commented template behind, so there is a file to
+            // edit (weight, surface, paths) instead of one to write from scratch.
+            let path = Config::default_path();
+            Config::ensure_file(&path)?;
+            Config::load(&path)?
+        }
     };
 
     // `--history` needs no route: the ride directory is the index.
@@ -59,6 +66,17 @@ fn run() -> Result<()> {
             .unwrap_or_else(|| Units::from_name(&config.ui.units));
         return print_history(&config, units);
     }
+
+    // The window's flags, resolved once: `--no-ble` drives the ride synthetically, so
+    // the window can be exercised without a trainer and without getting on the bike.
+    let sim_speed_kmh = args.no_ble.then(|| args.speed.unwrap_or(25.0));
+    let gui_options = |route: Option<PathBuf>| rustbike::app::Options {
+        difficulty: args.difficulty,
+        surface: args.surface,
+        sim_speed_kmh,
+        scan_seconds: args.scan,
+        route,
+    };
 
     let Some(file) = args.file.clone() else {
         if args.probe {
@@ -78,9 +96,13 @@ fn run() -> Result<()> {
             let runtime = tokio::runtime::Runtime::new().context("building the tokio runtime")?;
             return runtime.block_on(rustbike::ble::probe::run(&config, opts));
         }
-        // No route and no window yet: show the help.
-        print!("{}", rustbike::cli::help());
-        return Ok(());
+        // These read a route and nothing else; say so rather than opening a window on
+        // nothing. (`--help` is what the shell wants, not a screen with no route.)
+        if args.check || args.simulate || args.replay.is_some() {
+            anyhow::bail!("--check, --simulate and --replay need a route file");
+        }
+        // No route given: the window opens on the start screen, where one is picked.
+        return run_gui(config, gui_options(None));
     };
 
     let units = args
@@ -91,10 +113,14 @@ fn run() -> Result<()> {
 
     let route = load::load(&file).with_context(|| format!("loading {}", file.display()))?;
     let profile = ElevationProfile::from_route(&route, &config.profile);
+    // What this ride is scaled with: the surface's rolling resistance and the
+    // difficulty, with the command line's overrides on top of the config's.
+    let kind = args.surface.unwrap_or(config.surface.kind);
     let difficulty = args.difficulty.unwrap_or(config.difficulty.scale);
+    let resistance = config.surface.resistance(kind, difficulty);
 
     if args.replay.is_some() || args.simulate {
-        return run_recording(&config, &args, &route, profile, difficulty, units);
+        return run_recording(&config, &args, &route, profile, resistance, units);
     }
 
     if args.check {
@@ -104,24 +130,14 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
-    // No mode flag: open the window on the route.
-    // `--no-ble` drives it synthetically, so the window can be exercised without
-    // a trainer and without getting on the bike.
-    let sim_speed_kmh = args.no_ble.then(|| args.speed.unwrap_or(25.0));
-    run_gui(config, route, profile, difficulty, sim_speed_kmh, args.scan)
+    // A route on the command line: into the ride with it, no start screen.
+    run_gui(config, gui_options(Some(file)))
 }
 
-/// Open the eframe window on a loaded route.
-fn run_gui(
-    config: Config,
-    route: Route,
-    profile: ElevationProfile,
-    difficulty: f64,
-    sim_speed_kmh: Option<f64>,
-    scan_seconds: Option<u64>,
-) -> Result<()> {
-    let climbs = ClimbList::from_profile(&profile, &config.profile);
-    let options = eframe::NativeOptions {
+/// Open the eframe window — on a route given on the command line, or on the start
+/// screen where one is chosen.
+fn run_gui(config: Config, options: rustbike::app::Options) -> Result<()> {
+    let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1920.0, 1080.0])
             .with_min_inner_size([1280.0, 720.0])
@@ -130,21 +146,8 @@ fn run_gui(
     };
     eframe::run_native(
         "rustbike",
-        options,
-        Box::new(move |cc| {
-            Ok(Box::new(rustbike::app::RustbikeApp::new(
-                cc,
-                config,
-                route,
-                profile,
-                climbs,
-                rustbike::app::Launch {
-                    difficulty,
-                    sim_speed_kmh,
-                    scan_seconds,
-                },
-            )))
-        }),
+        native,
+        Box::new(move |_cc| Ok(Box::new(rustbike::app::Root::new(config, options)))),
     )
     .map_err(|err| anyhow::anyhow!("failed to start the window: {err}"))
 }
@@ -156,7 +159,7 @@ fn run_recording(
     args: &Args,
     route: &Route,
     profile: ElevationProfile,
-    difficulty: f64,
+    resistance: rustbike::ride::Resistance,
     units: Units,
 ) -> Result<()> {
     let frames = match &args.replay {
@@ -173,7 +176,7 @@ fn run_recording(
     let finished = record::replay(
         profile,
         &config.ride,
-        difficulty,
+        resistance,
         config.record.record_gps,
         config.profile.bin_size_m,
         route.name.clone(),

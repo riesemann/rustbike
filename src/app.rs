@@ -17,7 +17,7 @@ use crate::ble::session::{Session, SessionEvent};
 use crate::compare::RouteReference;
 use crate::config::Config;
 use crate::record::{Recorder, RideMeta, RideSummary};
-use crate::ride::{Inputs, RideEngine, RideState};
+use crate::ride::{Inputs, Resistance, RideEngine, RideState};
 use crate::route::Route;
 use crate::route::climb::ClimbList;
 use crate::route::profile::{ElevationProfile, ProfileReading, ProfileSample};
@@ -504,9 +504,13 @@ pub struct RustbikeApp {
     /// Whether the end of the route has been announced (once, in the log; the
     /// banner itself follows the engine's state).
     finish_noted: bool,
-    /// The difficulty this ride is scaled with (`--difficulty`, already resolved
-    /// against the config) — the ride's metadata records it.
-    difficulty: f64,
+    /// The rider pressed `b` on the end screen: this ride is over and the next route
+    /// is to be chosen. The window ([`Root`]) reads it and swaps the screens — a ride
+    /// cannot unload itself, and the route it ran on belongs to it until it is gone.
+    leave_to_routes: bool,
+    /// What this ride is scaled with (difficulty and the surface's rolling
+    /// resistance) — the ride's metadata records the difficulty.
+    resistance: Resistance,
     /// The route's stable id (a hash of its profile), so every ride recorded on
     /// this route can be recognised again later.
     route_id: String,
@@ -555,26 +559,47 @@ pub struct RustbikeApp {
     last_frame: Option<Instant>,
 }
 
-/// What the command line decides for this run, kept together so the window's
-/// constructor does not grow one parameter per flag.
+/// What a ride starts with — decided on the command line and, when nothing was given
+/// there, on the start screen.
 ///
-/// Every mode flag has to reach the GUI (a flag honoured only by the headless
-/// paths silently does nothing exactly where the rider needs it), so they are
-/// threaded through here rather than read from the config inside the window.
+/// Every mode flag has to reach the GUI (a flag honoured only by the headless paths
+/// silently does nothing exactly where the rider needs it), so they are threaded
+/// through here rather than read from the config inside the window.
 #[derive(Debug, Clone, Copy)]
 pub struct Launch {
-    /// `--difficulty`, already resolved against the config.
-    pub difficulty: f64,
-    /// `--no-ble`: drive the ride synthetically at this speed instead of
-    /// touching the radio.
+    /// What the ride is scaled with: the route's difficulty and the surface's rolling
+    /// resistance.
+    pub resistance: Resistance,
+    /// The rolling resistance the FTMS frame carries. Which of the two carries the
+    /// surface is `[surface] mode`'s business, not the ride's.
+    pub surface_crr: f64,
+    /// `--no-ble`: drive the ride synthetically at this speed instead of touching the
+    /// radio.
     pub sim_speed_kmh: Option<f64>,
     /// `--scan`: how long the first scan for devices may take.
     pub scan_seconds: Option<u64>,
 }
 
+/// What the command line decided, before any route is known: the two overrides the
+/// start screen offers, the headless flags, and whether a route was given at all.
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// `--difficulty`: pins the difficulty for this run.
+    pub difficulty: Option<f64>,
+    /// `--surface`: pins the surface for this run.
+    pub surface: Option<crate::config::SurfaceKind>,
+    pub sim_speed_kmh: Option<f64>,
+    pub scan_seconds: Option<u64>,
+    /// A route file on the command line: ride it straight away, no start screen.
+    pub route: Option<PathBuf>,
+}
+
 impl RustbikeApp {
+    /// Build the ride view for a loaded route.
+    ///
+    /// No `CreationContext`: nothing here needs the window, which is what lets the
+    /// start screen create a ride the moment a route is picked.
     pub fn new(
-        _cc: &eframe::CreationContext<'_>,
         config: Config,
         route: Route,
         profile: ElevationProfile,
@@ -582,7 +607,8 @@ impl RustbikeApp {
         launch: Launch,
     ) -> Self {
         let Launch {
-            difficulty,
+            resistance,
+            surface_crr,
             sim_speed_kmh,
             scan_seconds,
         } = launch;
@@ -602,7 +628,7 @@ impl RustbikeApp {
         let mut engine = RideEngine::new(
             profile.clone(),
             &config.ride,
-            difficulty,
+            resistance,
             config.record.record_gps,
         );
         // Ride from the start: with no trainer the fallback speed moves the
@@ -619,7 +645,7 @@ impl RustbikeApp {
         // window can then be exercised end to end — map, profile, the shifting
         // hint walking through the route — without a trainer and without getting
         // on the bike.
-        let session = match sim_speed_kmh {
+        let mut session = match sim_speed_kmh {
             Some(_) => None,
             None => match Session::start(&config, scan_seconds) {
                 Ok(session) => {
@@ -638,6 +664,12 @@ impl RustbikeApp {
                 }
             },
         };
+
+        // The surface rides in the frame the trainer's resistance comes from, so it is
+        // set before the first grade goes out.
+        if let Some(session) = session.as_mut() {
+            session.set_sim_crr(surface_crr);
+        }
 
         let keep_awake = config.ui.keep_awake;
         let mut app = Self {
@@ -672,7 +704,8 @@ impl RustbikeApp {
             ready_at: None,
             slope_held_noted: false,
             finish_noted: false,
-            difficulty,
+            leave_to_routes: false,
+            resistance,
             route_id,
             route_name,
             recorder: None,
@@ -702,6 +735,10 @@ impl RustbikeApp {
         if let Some(hint) = app.shift_hint() {
             app.shift = ShiftMemory::new(hint.delta_pct());
         }
+        app.note(format!(
+            "ride scaled: difficulty {:.2}, surface {:+.1} % constant (crr {:.3} in the frame)",
+            resistance.difficulty, resistance.surface_pct, surface_crr
+        ));
         if let Some(speed) = sim_speed_kmh {
             // Through `note`, so it also reaches the terminal: "is it really not
             // touching the radio?" should be answerable from the log.
@@ -1685,6 +1722,13 @@ impl RustbikeApp {
             {
                 self.toggle_history();
             }
+            // The ride is over: the next thing a rider wants is the next route.
+            if ui
+                .button(egui::RichText::new("Routes (b)").size(17.0 * scale))
+                .clicked()
+            {
+                self.leave_to_routes = true;
+            }
             if let Some(line) = &self.exported {
                 ui.label(egui::RichText::new(line).size(15.0 * scale).weak());
             }
@@ -1702,7 +1746,7 @@ impl RustbikeApp {
             self.route_id.clone(),
             self.route_name.clone(),
             now_unix(),
-            self.difficulty,
+            self.resistance.difficulty,
             self.config.record.record_gps,
             self.profile.total_distance_m,
             self.config.profile.bin_size_m,
@@ -2019,6 +2063,12 @@ impl RustbikeApp {
             {
                 toggle_history = true;
             }
+            // `b` on the end screen: back to the route list. Only when the ride is
+            // over — a key that threw away a ride in progress would be a trap, and
+            // there is nothing to go back for while it is still running.
+            if input.key_pressed(egui::Key::B) && self.engine.state() == RideState::Finished {
+                self.leave_to_routes = true;
+            }
             // Magnify the whole map, so it stays readable from the saddle — no
             // zoom, so the tiles (and what the map shows) stay the same. `.` and
             // `,` are unshifted on a German keyboard; `[`/`]` need AltGr there,
@@ -2170,6 +2220,111 @@ impl Drop for RustbikeApp {
         // Stop the trainer and end the session on the way out.
         if let Some(session) = self.session.as_mut() {
             session.stop();
+        }
+    }
+}
+
+/// The window's two faces: the **start screen** (no route yet) and the **ride**.
+///
+/// A separate type rather than a flag inside [`RustbikeApp`], because a ride without a
+/// route cannot exist: the ride view keeps its invariant (a route is always loaded),
+/// and picking one here is what creates it. It also means the radio is left alone until
+/// a route is chosen — the scan then runs while the rider is still clipping in, instead
+/// of during the time the start screen is on.
+pub struct Root {
+    config: Config,
+    options: Options,
+    start: crate::ui::start::StartScreen,
+    ride: Option<RustbikeApp>,
+}
+
+impl Root {
+    pub fn new(config: Config, options: Options) -> Self {
+        let start =
+            crate::ui::start::StartScreen::new(&config, options.difficulty, options.surface);
+        let mut root = Self {
+            config,
+            options: options.clone(),
+            start,
+            ride: None,
+        };
+        // A route on the command line: straight into the ride, no start screen — the
+        // documented behaviour of `rustbike route.gpx`, and what every script and
+        // every note about this app assumes.
+        if let Some(path) = options.route.clone() {
+            root.begin(path);
+        }
+        root
+    }
+
+    /// Load a route and hand over to the ride view.
+    ///
+    /// Everything the ride needs is derived here — profile, climbs, resistance — so the
+    /// ride view never has to know how it was chosen.
+    fn begin(&mut self, path: PathBuf) {
+        let launch = Launch {
+            resistance: self.start.resistance(),
+            surface_crr: self.start.crr_for_trainer(),
+            sim_speed_kmh: self.options.sim_speed_kmh,
+            scan_seconds: self.options.scan_seconds,
+        };
+        match crate::route::load::load(&path) {
+            Ok(route) => {
+                let profile = ElevationProfile::from_route(&route, &self.config.profile);
+                if profile.is_empty() {
+                    self.start
+                        .fail(format!("{} carries no elevation data", path.display()));
+                    return;
+                }
+                let climbs = ClimbList::from_profile(&profile, &self.config.profile);
+                println!(
+                    "ride: {} ({})",
+                    route.name.as_deref().unwrap_or("(unnamed route)"),
+                    path.display()
+                );
+                self.ride = Some(RustbikeApp::new(
+                    self.config.clone(),
+                    route,
+                    profile,
+                    climbs,
+                    launch,
+                ));
+            }
+            Err(err) => self.start.fail(format!("{err:#}")),
+        }
+    }
+}
+
+impl eframe::App for Root {
+    fn on_exit(&mut self) {
+        // The same as the ride view's: a ride that is still open gets written out.
+        if let Some(ride) = self.ride.as_mut() {
+            ride.finish_recording();
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // Swap first, so exactly one of the two screens draws in a frame.
+        if self.ride.as_ref().is_some_and(|ride| ride.leave_to_routes) {
+            if let Some(mut ride) = self.ride.take() {
+                // The ride is over (that is the only way here), but it is written out
+                // now rather than left to the drop: the files are the ride.
+                ride.finish_recording();
+            }
+            self.start.reload();
+        }
+
+        if let Some(ride) = self.ride.as_mut() {
+            ride.ui(ui, frame);
+            return;
+        }
+
+        match self.start.ui(ui) {
+            crate::ui::start::StartAction::None => {}
+            crate::ui::start::StartAction::Quit => {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            crate::ui::start::StartAction::Ride(path, _resistance) => self.begin(path),
         }
     }
 }
@@ -2425,6 +2580,59 @@ mod tests {
             status_line_text(&status_parts(RideState::Running, &devices, true)),
             "riding · trainer KICKR CORE 3684 OK · strap H6M 23038 OK · shifter Zwift Click OK · scanning"
         );
+    }
+
+    /// A config whose data directory is in the scratch area: a test must not read or
+    /// write the rider's rides, and the screen may not hold the desktop awake.
+    fn test_config(name: &str) -> Config {
+        let dir = std::env::temp_dir().join(format!("rustbike-root-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let mut config = Config::default();
+        config.paths.data_dir = dir.to_string_lossy().to_string();
+        config.ui.keep_awake = false;
+        config
+    }
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+    }
+
+    /// The two faces of the window: a route on the command line rides straight away,
+    /// without it the start screen is up.
+    #[test]
+    fn a_route_on_the_command_line_skips_the_start_screen() {
+        let options = Options {
+            route: Some(fixture("alps.gpx")),
+            sim_speed_kmh: Some(25.0),
+            ..Options::default()
+        };
+        let root = Root::new(test_config("with-route"), options);
+        assert!(root.ride.is_some(), "the ride is up, no route to pick");
+
+        let root = Root::new(
+            test_config("without-route"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        assert!(root.ride.is_none(), "the start screen is up");
+    }
+
+    /// A route that cannot be read leaves the start screen in place — the window stays
+    /// usable instead of opening a ride over a file that is not there.
+    #[test]
+    fn a_route_that_cannot_be_read_leaves_the_start_screen_up() {
+        let options = Options {
+            route: Some(PathBuf::from("/nowhere/nope.gpx")),
+            sim_speed_kmh: Some(25.0),
+            ..Options::default()
+        };
+        let root = Root::new(test_config("broken-route"), options);
+        assert!(root.ride.is_none());
     }
 
     /// The ghost ring on the map is the best ride's position at the rider's own

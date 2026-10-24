@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::Ride as RideConfig;
 use crate::record::splits::BinSplits;
-use crate::ride::{InputFrame, RideEngine, Sample};
+use crate::ride::{InputFrame, Resistance, RideEngine, Sample};
 use crate::route::profile::ElevationProfile;
 
 /// Metadata of a ride, written as a sidecar next to the TCX.
@@ -284,7 +284,7 @@ pub fn export(finished: &Finalized, dir: &Path) -> Result<Vec<PathBuf>> {
 pub fn replay(
     profile: ElevationProfile,
     ride_cfg: &RideConfig,
-    difficulty: f64,
+    resistance: Resistance,
     record_gps: bool,
     bin_size_m: f64,
     route_name: Option<String>,
@@ -297,13 +297,13 @@ pub fn replay(
         route_id(&profile),
         route_name,
         started_at_unix,
-        difficulty,
+        resistance.difficulty,
         record_gps,
         total_distance_m,
         bin_size_m,
     );
     let mut recorder = Recorder::create(out_dir, meta, bin_size_m)?;
-    let mut engine = RideEngine::new(profile, ride_cfg, difficulty, record_gps);
+    let mut engine = RideEngine::new(profile, ride_cfg, resistance, record_gps);
     engine.start();
 
     let mut previous_t = 0.0;

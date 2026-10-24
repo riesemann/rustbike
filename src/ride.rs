@@ -65,6 +65,48 @@ pub struct Sample {
     pub paused: bool,
 }
 
+/// What the ride is scaled with: the route's difficulty and the surface's own
+/// resistance.
+///
+/// The difficulty multiplies the route's gradient (`0.5` = half the climbs), which
+/// is what the flag has always meant. The surface adds a **constant** term, because
+/// that is what a surface does: rolling resistance is a force (`crr · m · g`) that
+/// does not care about the gradient or the direction, so it costs the same on the
+/// flat and on a descent.
+///
+/// It is sent as an *equivalent gradient* — `crr = 0.012` is `+1.2 %` — rather than
+/// through FTMS's own rolling-resistance field, because the gradient is the channel
+/// this app has *seen* the trainer obey (1358 accepted `0x11` frames on the test
+/// ride); whether the KICKR honours the Crr field is unknown. Same force either way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Resistance {
+    /// Multiplier on the route's own gradient.
+    pub difficulty: f64,
+    /// Constant extra gradient in percent — the surface's rolling resistance.
+    pub surface_pct: f64,
+}
+
+impl Resistance {
+    /// A ride with nothing but the route's own gradients.
+    pub const NONE: Self = Self {
+        difficulty: 1.0,
+        surface_pct: 0.0,
+    };
+
+    /// Just a difficulty, no surface term (`--difficulty` on its own).
+    pub fn of(difficulty: f64) -> Self {
+        Self {
+            difficulty,
+            surface_pct: 0.0,
+        }
+    }
+
+    /// The gradient to send for a route gradient of `route_pct`.
+    pub fn sent_pct(&self, route_pct: f64) -> f64 {
+        route_pct * self.difficulty + self.surface_pct
+    }
+}
+
 /// What one tick produced.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tick {
@@ -78,7 +120,7 @@ pub struct Tick {
 /// The ride engine.
 pub struct RideEngine {
     profile: ElevationProfile,
-    difficulty: f64,
+    resistance: Resistance,
     ramp_pct_per_s: f64,
     autopause_kmh: f64,
     autopause_watts: f64,
@@ -100,12 +142,12 @@ impl RideEngine {
     pub fn new(
         profile: ElevationProfile,
         cfg: &RideConfig,
-        difficulty: f64,
+        resistance: Resistance,
         record_gps: bool,
     ) -> Self {
         Self {
             profile,
-            difficulty,
+            resistance,
             ramp_pct_per_s: cfg.grade_ramp_pct_per_s,
             autopause_kmh: cfg.autopause_kmh,
             autopause_watts: cfg.autopause_watts,
@@ -219,7 +261,7 @@ impl RideEngine {
         // Where are we, and how steep is it there?
         let reading = self.profile.at_distance(self.position_m);
         let real_gradient_pct = reading.map(|r| r.gradient_pct).unwrap_or(0.0);
-        let target_pct = real_gradient_pct * self.difficulty;
+        let target_pct = self.resistance.sent_pct(real_gradient_pct);
 
         // Ramp the sent grade towards the target.
         let max_step = self.ramp_pct_per_s * dt;
@@ -324,7 +366,12 @@ mod tests {
 
     fn engine(route: &Route, difficulty: f64) -> RideEngine {
         let profile = ElevationProfile::from_route(route, &ProfileConfig::default());
-        RideEngine::new(profile, &RideConfig::default(), difficulty, true)
+        RideEngine::new(
+            profile,
+            &RideConfig::default(),
+            Resistance::of(difficulty),
+            true,
+        )
     }
 
     fn inputs(speed_kmh: f64) -> Inputs {
@@ -386,6 +433,36 @@ mod tests {
             "half difficulty sent {}",
             half.grade_sent_pct()
         );
+    }
+
+    /// The surface's resistance is a **constant** on top of the route's gradient: it
+    /// costs the same on the flat and on a descent, which is what rolling resistance
+    /// does and what the difference between a street tyre and a knobbly is.
+    #[test]
+    fn the_surface_adds_a_constant_resistance_on_top_of_the_route() {
+        // A flat route: no gradient at all, so everything sent is the surface.
+        let flat = ramp_route(0, 0, 20, 0.0, 10.0);
+        let profile = ElevationProfile::from_route(&flat, &ProfileConfig::default());
+        let gravel = Resistance {
+            difficulty: 1.0,
+            surface_pct: 100.0 * 0.012,
+        };
+        let mut engine = RideEngine::new(profile, &RideConfig::default(), gravel, true);
+        engine.start();
+        for _ in 0..60 {
+            engine.tick(1.0, inputs(25.0));
+        }
+        assert!(
+            (engine.grade_sent_pct() - 1.2).abs() < 0.05,
+            "a flat route with a gravel surface sends {}",
+            engine.grade_sent_pct()
+        );
+
+        // And on a climb it is the sum, not a replacement: 5 % at difficulty 1.0 plus
+        // the surface's 1.2 %.
+        assert!((gravel.sent_pct(5.0) - 6.2).abs() < 1e-9);
+        assert!((Resistance::of(0.5).sent_pct(10.0) - 5.0).abs() < 1e-9);
+        assert!((Resistance::NONE.sent_pct(-3.0) + 3.0).abs() < 1e-9);
     }
 
     #[test]
@@ -496,7 +573,8 @@ mod tests {
     fn gps_can_be_switched_off() {
         let route = ramp_route(0, 100, 0, 3.0, 10.0);
         let profile = ElevationProfile::from_route(&route, &ProfileConfig::default());
-        let mut engine = RideEngine::new(profile, &RideConfig::default(), 1.0, false);
+        let mut engine =
+            RideEngine::new(profile, &RideConfig::default(), Resistance::of(1.0), false);
         engine.start();
         let tick = engine.tick(1.0, inputs(25.0));
         let sample = tick.sample.expect("a sample");

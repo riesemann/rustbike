@@ -37,7 +37,7 @@ fn a_simulated_ride_writes_a_valid_tcx_and_sidecar() {
     let finished = record::replay(
         profile,
         &cfg.ride,
-        cfg.difficulty.scale,
+        rustbike::ride::Resistance::of(cfg.difficulty.scale),
         cfg.record.record_gps,
         cfg.profile.bin_size_m,
         route.name.clone(),
@@ -95,7 +95,7 @@ fn exporting_a_ride_copies_it_and_leaves_the_history_alone() {
     let finished = record::replay(
         profile,
         &cfg.ride,
-        cfg.difficulty.scale,
+        rustbike::ride::Resistance::of(cfg.difficulty.scale),
         cfg.record.record_gps,
         cfg.profile.bin_size_m,
         route.name.clone(),
@@ -146,7 +146,7 @@ fn replaying_the_same_frames_twice_is_deterministic() {
         record::replay(
             ElevationProfile::from_route(&route, &ProfileConfig::default()),
             &cfg.ride,
-            cfg.difficulty.scale,
+            rustbike::ride::Resistance::of(cfg.difficulty.scale),
             true,
             cfg.profile.bin_size_m,
             route.name.clone(),

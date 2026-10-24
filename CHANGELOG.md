@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A start screen.** Run the window with no route and it opens on the rider's library
+  of route files instead of on nothing: `up`/`down` to choose, `enter` to ride,
+  `i` to import, `1`/`2`/`3` for the surface, `+`/`-` for the difficulty, `esc` to quit.
+  Each row is parsed (so it reads `17.8 km, +75 m, 2 climbs`), a file that cannot be read
+  is listed with the reason and refuses to ride, and no route file on the command line is
+  needed any more — `rustbike route.gpx` still goes straight into the ride. The window's
+  two faces live in one `Root` app: no route, no ride view, and the radio is not touched
+  until a route has been picked. From the end screen, `b` (or its button) goes back to
+  the list for the next route.
+- **A route library and import.** `<data_dir>/routes` is the library; `i` copies every
+  route file out of `[paths] import_dir` (`~/Dokumente/GPX-Data` by default) that is not
+  in it yet. Nothing is overwritten (the rider's own copy wins), nothing outside the
+  import directory's top level is walked, and files that are not GPX/TCX are ignored.
+- **[surface]: what the ride costs.** `street` / `gravel` / `mtb` pick a rolling
+  resistance (0.005 / 0.012 / 0.020 by default), charged as a constant extra gradient
+  (`crr = 0.012` → `+1.2 %`) — a surface is a force that does not care about the
+  gradient, and on a nearly flat route the old difficulty multiplier could not make a
+  ride cost what the rider's real one does. `[surface] mode = "crr"` sends it in FTMS's
+  Crr field instead (never both). `--surface` and `--difficulty` override one run.
+- **The config file is written on first start**, as the commented template that always
+  claimed to be — until now nothing ever created it, so there was no file to edit.
 - **The best ride's position on the map.** While a ride runs on a route with an
   archived best, the map draws where that ride was at this moment — a ring in the
   **route's own colour** (red by default, following `[map] route_color`), under your
@@ -55,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The trainer's simulation frame carries what the config says.** `[trainer.sim]`
+  `cf_wind` and `crr` were printed in the template and never sent — the `0x11` frame had
+  hard-coded `0.004`/`0.51`. Both reach the trainer now, with the crr replaced by the
+  ride's surface.
+- **`[physics]` is gone** (`cda`, `crr`): nothing read it, and the rolling resistance it
+  described lives in `[surface]` now, where it is actually used.
 - **The status line shows the ride's state and the BLE connection state.** It opens
   with the state, and **every state has its own colour** so it reads at a glance:
   `idle` gray, `riding` green, `paused` amber, `finished` a calm cyan (the palette's

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
 
-use crate::config::PuckMode;
+use crate::config::{PuckMode, SurfaceKind};
 
 /// Parsed arguments.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -49,6 +49,9 @@ pub struct Args {
     pub speed: Option<f64>,
     /// `--difficulty <F>`: override the difficulty scale.
     pub difficulty: Option<f64>,
+    /// `--surface <street|gravel|mtb>`: override the surface (and with it the ride's
+    /// rolling resistance) for this run.
+    pub surface: Option<SurfaceKind>,
     /// `--out <DIR>`: output directory for a recorded ride.
     pub out: Option<PathBuf>,
     /// `--record <FILE>`: write the probe's input frames as JSONL.
@@ -163,6 +166,12 @@ impl Args {
                             anyhow!("--difficulty expects a number, got {value:?}")
                         })?);
                 }
+                "--surface" => {
+                    let value = it.next().ok_or_else(|| anyhow!("{arg} needs a surface"))?;
+                    out.surface = Some(SurfaceKind::from_name(&value).ok_or_else(|| {
+                        anyhow!("--surface expects street, gravel or mtb, got {value:?}")
+                    })?);
+                }
                 "-c" | "--config" => {
                     let value = it
                         .next()
@@ -223,6 +232,7 @@ pub fn help() -> String {
          \x20   --simulate           synthesise a ride on FILE (no hardware)\n\
          \x20   --speed <KMH>        speed for --simulate, and for --no-ble in the window\n\
          \x20   --difficulty <F>     override the difficulty scale (1.0 = original)\n\
+         \x20   --surface <S>        street | gravel | mtb: what the ride rolls on\n\
          \x20   --out <DIR>          output directory for a recorded ride\n\
          \x20   -c, --config <PATH>  configuration file (default: ~/.config/rustbike/config.toml)\n\
          \x20   -u, --units <SYS>    metric | imperial (display only; storage stays SI)\n\

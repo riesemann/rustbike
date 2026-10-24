@@ -84,6 +84,12 @@ pub struct Session {
     phase: Phase,
     /// The grade last sent, so a repeated value is not re-sent.
     last_grade: Option<f64>,
+    /// Rolling resistance and wind coefficient for FTMS opcode 0x11: the baseline from
+    /// `[trainer.sim]`, with the crr replaced by the ride's surface
+    /// ([`Session::set_sim_crr`]) — the surface is what the rider is on, and it belongs
+    /// in the frame the trainer computes its resistance from.
+    sim_crr: f64,
+    sim_cw: f64,
     last_hr: Option<u16>,
     /// The most recent telemetry, for the next engine tick.
     inputs: Inputs,
@@ -134,6 +140,8 @@ impl Session {
             pucks: config.shifting.pucks,
             phase: Phase::Scanning,
             last_grade: None,
+            sim_crr: f64::from(config.trainer.sim.crr) / 10_000.0,
+            sim_cw: f64::from(config.trainer.sim.cf_wind) / 100.0,
             last_hr: None,
             inputs: Inputs::default(),
             repeats: RepeatLog::default(),
@@ -207,8 +215,14 @@ impl Session {
         self.last_grade = Some(grade_pct);
         self.ble.send_now(Command::Write {
             uuid: uuids::FTMS_CONTROL_POINT,
-            value: ftms::set_simulation_parameters(grade_pct, 0.0, 0.004, 0.51),
+            value: ftms::set_simulation_parameters(grade_pct, 0.0, self.sim_crr, self.sim_cw),
         });
+    }
+
+    /// Set the rolling resistance the 0x11 frame carries, i.e. what surface this ride
+    /// is on. Re-sent on the next grade, which arrives within a second of riding.
+    pub fn set_sim_crr(&mut self, crr: f64) {
+        self.sim_crr = crr.max(0.0);
     }
 
     /// Stop the trainer and end the session.

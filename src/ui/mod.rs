@@ -6,4 +6,5 @@
 
 pub mod map;
 pub mod profile;
+pub mod start;
 pub mod tiles;

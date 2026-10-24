@@ -11,6 +11,7 @@ pub mod compare;
 pub mod config;
 pub mod geo;
 pub mod history;
+pub mod library;
 pub mod record;
 pub mod ride;
 pub mod route;

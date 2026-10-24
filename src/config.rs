@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Config {
     pub rider: Rider,
-    pub physics: Physics,
     pub difficulty: Difficulty,
+    pub surface: Surface,
     pub trainer: Trainer,
     pub shifting: Shifting,
     pub heartrate: HeartRate,
@@ -51,6 +51,26 @@ impl Config {
         }
     }
 
+    /// Write the commented template to `path` if it is not there yet.
+    ///
+    /// The template has always claimed to be "written on first start", and it never
+    /// was: a rider had no file to edit (weight, surface, paths) without writing one
+    /// from scratch. Only the *default* path is created behind the user's back — a
+    /// `-c` path they pointed at is theirs, not ours.
+    pub fn ensure_file(path: &Path) -> Result<()> {
+        if path.exists() {
+            return Ok(());
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+        std::fs::write(path, Self::template())
+            .with_context(|| format!("writing {}", path.display()))?;
+        println!("wrote {}", path.display());
+        Ok(())
+    }
+
     /// Resolved data directory (`~` expanded), the root of rides/routes/tiles/
     /// exports.
     pub fn data_dir(&self) -> PathBuf {
@@ -83,9 +103,14 @@ impl Config {
              ftp_w = {}\n\
              hr_max = {}   # 0 = estimate from age, later from the ride history\n\
              \n\
-             [physics]   # display / fallback only\n\
-             cda = {}\n\
-             crr = {}\n\
+             [surface]\n\
+             kind = \"{}\"   # street | gravel | mtb - what the ride starts on\n\
+             mode = \"{}\"   # grade = extra resistance as a constant gradient; crr = FTMS Crr field\n\
+             \n\
+             [surface.crr]   # rolling resistance per surface; the ride costs this much more\n\
+             street = {}\n\
+             gravel = {}\n\
+             mtb = {}\n\
              \n\
              [difficulty]\n\
              scale = {}   # 1.0 = original route, 0.5 = half the gradient\n\
@@ -116,6 +141,7 @@ impl Config {
              [paths]\n\
              data_dir = \"{}\"\n\
              export_dir = \"{}\"   # empty = <data_dir>/exports (the end screen copies there)\n\
+             import_dir = \"{}\"   # where the start screen's `i` looks for GPX/TCX files\n\
              \n\
              [strava]\n\
              client_id = \"{}\"\n\
@@ -174,8 +200,11 @@ impl Config {
             d.rider.sex,
             d.rider.ftp_w,
             d.rider.hr_max,
-            d.physics.cda,
-            d.physics.crr,
+            d.surface.kind.as_str(),
+            d.surface.mode.as_str(),
+            d.surface.crr.street,
+            d.surface.crr.gravel,
+            d.surface.crr.mtb,
             d.difficulty.scale,
             d.trainer.name_match,
             d.trainer.sim.cf_wind,
@@ -192,6 +221,7 @@ impl Config {
             d.ui.keep_awake,
             d.paths.data_dir,
             d.paths.export_dir,
+            d.paths.import_dir,
             d.strava.client_id,
             d.profile.smoothing_m,
             d.profile.gradient_window_m,
@@ -268,22 +298,6 @@ impl Default for Rider {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Physics {
-    pub cda: f64,
-    pub crr: f64,
-}
-
-impl Default for Physics {
-    fn default() -> Self {
-        Self {
-            cda: 0.32,
-            crr: 0.004,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Difficulty {
     pub scale: f64,
 }
@@ -291,6 +305,152 @@ pub struct Difficulty {
 impl Default for Difficulty {
     fn default() -> Self {
         Self { scale: 1.0 }
+    }
+}
+
+/// Which surface the ride is on — the three the start screen offers.
+///
+/// It is not cosmetics: the surface is what the ride *costs*. A route file already
+/// says `gravel_biking` or `mtb` in its `<type>`; the choice here is the rider's,
+/// because the file is not always right and not every file has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SurfaceKind {
+    Street,
+    Gravel,
+    Mtb,
+}
+
+impl SurfaceKind {
+    /// In the order the start screen shows them.
+    pub const ALL: [Self; 3] = [Self::Street, Self::Gravel, Self::Mtb];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Street => "street",
+            Self::Gravel => "gravel",
+            Self::Mtb => "mtb",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "street" | "road" => Some(Self::Street),
+            "gravel" => Some(Self::Gravel),
+            "mtb" | "mountain" | "offroad" => Some(Self::Mtb),
+            _ => None,
+        }
+    }
+}
+
+/// How the surface's rolling resistance reaches the trainer.
+///
+/// `Grade` adds it as a constant gradient — `crr = 0.012` becomes `+1.2 %` — which
+/// is the channel this app has *seen* the trainer obey. `Crr` puts it in FTMS's own
+/// rolling-resistance field instead, as the specification says; whether the trainer
+/// honours that field is not something this app can verify from here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SurfaceMode {
+    Grade,
+    Crr,
+}
+
+impl SurfaceMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Grade => "grade",
+            Self::Crr => "crr",
+        }
+    }
+}
+
+/// Rolling resistance per surface, as the coefficient the rider would recognise:
+/// `0.005` asphalt, `0.012` gravel, `0.020` knobbly off-road.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SurfaceCrr {
+    pub street: f64,
+    pub gravel: f64,
+    pub mtb: f64,
+}
+
+impl Default for SurfaceCrr {
+    fn default() -> Self {
+        Self {
+            street: 0.005,
+            gravel: 0.012,
+            mtb: 0.020,
+        }
+    }
+}
+
+/// What surface this rider is on, and what each surface costs.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Surface {
+    /// The surface the ride starts on; `--surface` overrides it, and the start
+    /// screen offers all three without writing anything back to this file.
+    pub kind: SurfaceKind,
+    pub mode: SurfaceMode,
+    pub crr: SurfaceCrr,
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Self {
+            kind: SurfaceKind::Gravel,
+            mode: SurfaceMode::Grade,
+            crr: SurfaceCrr::default(),
+        }
+    }
+}
+
+impl Surface {
+    pub fn crr_of(&self, kind: SurfaceKind) -> f64 {
+        match kind {
+            SurfaceKind::Street => self.crr.street,
+            SurfaceKind::Gravel => self.crr.gravel,
+            SurfaceKind::Mtb => self.crr.mtb,
+        }
+    }
+
+    /// The rolling resistance of the surface this ride is on.
+    pub fn current_crr(&self) -> f64 {
+        self.crr_of(self.kind)
+    }
+
+    /// The constant gradient a `crr` is worth, in percent — the force is the same
+    /// (`crr · m · g` is `grade · m · g` when `grade = crr`).
+    pub fn grade_pct_of(crr: f64) -> f64 {
+        100.0 * crr
+    }
+
+    /// What a ride on `kind` is scaled with. `difficulty` is already resolved (the
+    /// config's `[difficulty] scale`, `--difficulty`, or the start screen's `+`/`-`).
+    ///
+    /// In `Grade` mode the surface rides as a constant gradient; in `Crr` mode it goes
+    /// into the FTMS frame instead and adds *no* gradient — never both, or the trainer
+    /// would count the same resistance twice.
+    pub fn resistance(&self, kind: SurfaceKind, difficulty: f64) -> crate::ride::Resistance {
+        let surface_pct = match self.mode {
+            SurfaceMode::Grade => Self::grade_pct_of(self.crr_of(kind)),
+            SurfaceMode::Crr => 0.0,
+        };
+        crate::ride::Resistance {
+            difficulty,
+            surface_pct,
+        }
+    }
+
+    /// The rolling resistance the FTMS frame carries for a ride on `kind`.
+    pub fn crr_for_trainer(&self, kind: SurfaceKind) -> f64 {
+        match self.mode {
+            // The surface rides as an extra gradient, so the frame keeps the baseline
+            // `[trainer.sim] crr` every ride so far has used.
+            SurfaceMode::Grade => self.crr.street,
+            SurfaceMode::Crr => self.crr_of(kind),
+        }
     }
 }
 
@@ -479,13 +639,17 @@ pub struct Paths {
     /// Where the end screen copies a finished ride to (TCX + sidecar). Empty
     /// means `<data_dir>/exports`, which is the documented default.
     pub export_dir: String,
+    /// Where the start screen looks for route files to copy into the library
+    /// (`<data_dir>/routes`) when `i` is pressed. Empty means "nothing to import
+    /// from" — the library can still be filled by hand.
+    pub import_dir: String,
 }
-
 impl Default for Paths {
     fn default() -> Self {
         Self {
             data_dir: "~/.local/share/rustbike".into(),
             export_dir: String::new(),
+            import_dir: "~/Dokumente/GPX-Data".into(),
         }
     }
 }
@@ -675,6 +839,73 @@ mod tests {
         // Untouched keys keep their defaults.
         assert_eq!(cfg.rider.bike_weight_kg, 9.0);
         assert_eq!(cfg.profile.bin_size_m, 100.0);
+    }
+
+    /// The first start leaves something to edit, and never overwrites what is there.
+    #[test]
+    fn the_first_start_writes_the_template_once() {
+        let dir = std::env::temp_dir().join("rustbike-config-first-start");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+        assert!(!path.exists());
+
+        Config::ensure_file(&path).expect("writes the template");
+        let text = std::fs::read_to_string(&path).expect("readable");
+        let back: Config = toml::from_str(&text).expect("the template parses");
+        assert_eq!(back, Config::default());
+        assert!(text.contains("[surface]"), "the surface section is in it");
+
+        // An edited file is left alone: a second start must not undo the rider's work.
+        std::fs::write(&path, "[rider]\nweight_kg = 80.0\n").unwrap();
+        Config::ensure_file(&path).expect("nothing to do");
+        let edited = Config::load(&path).expect("loads");
+        assert_eq!(edited.rider.weight_kg, 80.0);
+    }
+
+    /// The surface is what the ride costs, and the two ways of charging for it are
+    /// mutually exclusive: the gradient term *or* the FTMS frame, never both.
+    #[test]
+    fn the_surface_turns_a_crr_into_resistance() {
+        let surface = Surface::default();
+        assert_eq!(surface.kind, SurfaceKind::Gravel);
+        assert_eq!(surface.mode, SurfaceMode::Grade);
+
+        // Gravel at difficulty 1.0: crr 0.012 rides as +1.2 % constant.
+        let gravel = surface.resistance(SurfaceKind::Gravel, 1.0);
+        assert!((gravel.difficulty - 1.0).abs() < 1e-9);
+        assert!((gravel.surface_pct - 1.2).abs() < 1e-9);
+        // The surface does not care about the difficulty; the two add up.
+        let hard = surface.resistance(SurfaceKind::Gravel, 1.5);
+        assert!((hard.surface_pct - 1.2).abs() < 1e-9);
+        assert!((hard.sent_pct(4.0) - 7.2).abs() < 1e-9, "1.5 x 4 % + 1.2 %");
+
+        // Street costs less, mtb more.
+        assert!(surface.resistance(SurfaceKind::Street, 1.0).surface_pct < 1.2);
+        assert!(surface.resistance(SurfaceKind::Mtb, 1.0).surface_pct > 1.2);
+
+        // In `Crr` mode the surface goes into the frame instead, and adds no gradient:
+        // sending both would make the trainer count the same resistance twice.
+        let as_field = Surface {
+            mode: SurfaceMode::Crr,
+            ..surface
+        };
+        let resistance = as_field.resistance(SurfaceKind::Mtb, 1.0);
+        assert_eq!(resistance.surface_pct, 0.0);
+        assert!((as_field.crr_for_trainer(SurfaceKind::Mtb) - 0.020).abs() < 1e-9);
+        // In grade mode the frame keeps the baseline the app has always sent.
+        assert!((surface.crr_for_trainer(SurfaceKind::Gravel) - surface.crr.street).abs() < 1e-9);
+    }
+
+    /// The names on the start screen and `--surface` are the same three, and a name
+    /// nobody knows is refused rather than guessed at.
+    #[test]
+    fn surface_names_round_trip_and_reject_nonsense() {
+        for kind in SurfaceKind::ALL {
+            assert_eq!(SurfaceKind::from_name(kind.as_str()), Some(kind));
+        }
+        assert_eq!(SurfaceKind::from_name(" MTB "), Some(SurfaceKind::Mtb));
+        assert_eq!(SurfaceKind::from_name("road"), Some(SurfaceKind::Street));
+        assert_eq!(SurfaceKind::from_name("swimming"), None);
     }
 
     #[test]
