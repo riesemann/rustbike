@@ -392,19 +392,24 @@ impl StartScreen {
     }
 
     pub fn ui(&mut self, ui: &mut Ui) -> StartAction {
-        if self.settings.is_some() {
-            return self.settings_ui(ui);
-        }
         // The window is created transparency-capable, because on Wayland a surface's alpha mode is
         // decided when the surface is made — and the compact HUD, which floats over a video, needs
         // it. So **every screen paints its own background**: the ride view gets its from its panels,
-        // the HUD from its plate, and this one from here. A screen that painted nothing would float
-        // over the desktop, which is exactly how this one was reported.
+        // the HUD from its plate, and the start screen from here. A screen that painted nothing would
+        // float over the desktop, which is exactly how this one was reported.
+        //
+        // This comes *first*, before the settings page can take over: a screen that delegates has to
+        // paint before it delegates, or the page it delegates to floats over the desktop instead —
+        // which is how the settings page was reported.
         ui.painter().rect_filled(
             ui.available_rect_before_wrap(),
             0.0,
             ui.visuals().panel_fill,
         );
+
+        if self.settings.is_some() {
+            return self.settings_ui(ui);
+        }
 
         let mut action = self.handle_keys(ui);
         let scale = self.scale;
@@ -614,40 +619,46 @@ mod tests {
         (config, root.join("config.toml"), library, shelf)
     }
 
-    /// The start screen paints the whole window in the panel colour. The window is
-    /// transparency-capable (the HUD needs that on Wayland), so a screen that paints nothing lets
-    /// the desktop through — the reported bug.
+    /// Both faces of the start screen paint the whole window in the panel colour. The window is
+    /// transparency-capable (the HUD needs that on Wayland), so a screen that paints nothing lets the
+    /// desktop through — reported twice: once for the route list, once for the settings page, which
+    /// the list delegates to and which therefore has to be painted *before* the delegation.
     #[test]
-    fn the_start_screen_paints_an_opaque_background() {
+    fn both_pages_paint_an_opaque_background() {
         let (config, path, _library, _shelf) = scratch("background");
-        let mut screen = StartScreen::new(&config, &path, None, None);
         let screen_rect =
             egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
-
         let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(screen_rect),
-                ..Default::default()
-            },
-            |ui| {
-                let _ = screen.ui(ui);
-            },
-        );
 
-        let covered = output.shapes.iter().any(|clipped| match &clipped.shape {
-            egui::Shape::Rect(rect) => {
-                rect.fill.a() == 255
-                    && (rect.rect.width() - screen_rect.width()).abs() < 1.0
-                    && (rect.rect.height() - screen_rect.height()).abs() < 1.0
+        for page in ["routes", "settings"] {
+            let mut screen = StartScreen::new(&config, &path, None, None);
+            if page == "settings" {
+                screen.settings = Some(SettingsScreen::new(&config, &path));
             }
-            _ => false,
-        });
-        assert!(
-            covered,
-            "the start screen has to paint the window opaquely, or the desktop shows through"
-        );
-        output.textures_delta.clear();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen_rect),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+
+            let covered = output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) => {
+                    rect.fill.a() == 255
+                        && (rect.rect.width() - screen_rect.width()).abs() < 1.0
+                        && (rect.rect.height() - screen_rect.height()).abs() < 1.0
+                }
+                _ => false,
+            });
+            assert!(
+                covered,
+                "the {page} page has to paint the window opaquely, or the desktop shows through"
+            );
+            output.textures_delta.clear();
+        }
     }
 
     /// `c` opens the settings page and Escape comes back to the route list — leaving the page is not
