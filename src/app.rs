@@ -271,6 +271,29 @@ fn now_unix() -> f64 {
 /// a chest strap "avg 0 bpm · max 0 bpm" would read as a measurement, and the
 /// rider would believe his heart had stopped. Empty when there is nothing to
 /// say (a ride that ended before the first sample).
+/// The status line: the ride's state, what the three BLE roles are connected to,
+/// and what the route offers.
+///
+/// Built here rather than in the draw code because it is a string with a shape
+/// worth pinning in a test — a status line that quietly loses a role is worse than
+/// no status line.
+fn status_line(
+    state: &str,
+    devices: &Devices,
+    climbs: usize,
+    tiles: usize,
+    scanning: bool,
+) -> String {
+    let mut line = format!(
+        "{state} · {} · {climbs} climb(s) · {tiles} tiles",
+        devices.line()
+    );
+    if scanning {
+        line.push_str(" · scanning");
+    }
+    line
+}
+
 fn summary_line(units: Units, summary: &RideSummary) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(avg) = summary.avg_power_w {
@@ -291,6 +314,62 @@ fn summary_line(units: Units, summary: &RideSummary) -> String {
         parts.push(format!("{} up", units.format_elevation(summary.ascent_m)));
     }
     parts.join(" · ")
+}
+
+/// What the three BLE roles are talking to right now — the status line's answer
+/// to "is everything connected?".
+///
+/// Only the device names live here. The detail a dropped link is diagnosed with
+/// (firmware, battery, packet counts, rescan counters) is in the terminal log,
+/// where it can be piped and searched; the line in the window is read at a glance
+/// from the saddle.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Devices {
+    trainer: Option<String>,
+    strap: Option<String>,
+    shifter: Option<String>,
+}
+
+impl Devices {
+    /// Which device role is at which name — `None` while it is missing.
+    fn slot(&mut self, role: Role) -> &mut Option<String> {
+        match role {
+            Role::Trainer => &mut self.trainer,
+            Role::Strap => &mut self.strap,
+            Role::Controller => &mut self.shifter,
+        }
+    }
+
+    /// A role reported in.
+    fn joined(&mut self, role: Role, name: &str) {
+        *self.slot(role) = Some(name.to_string());
+    }
+
+    /// A role dropped (or never arrived).
+    fn lost(&mut self, role: Role) {
+        *self.slot(role) = None;
+    }
+
+    /// The whole session is down, so all three are.
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The middle of the status line: each role with its device, or a dash while
+    /// it is missing — a dash is a fact, and a role that is not mentioned at all
+    /// would read as "fine".
+    fn line(&self) -> String {
+        let part = |role: &str, name: &Option<String>| match name {
+            Some(name) => format!("{role} {name}"),
+            None => format!("{role} -"),
+        };
+        format!(
+            "{} · {} · {}",
+            part("trainer", &self.trainer),
+            part("strap", &self.strap),
+            part("shifter", &self.shifter)
+        )
+    }
 }
 
 /// How long a ticked step stays visible while it fades out.
@@ -321,6 +400,8 @@ pub struct RustbikeApp {
 
     /// The live trainer session; `None` when BLE could not be started at all.
     session: Option<Session>,
+    /// What the session's three roles are connected to, for the status line.
+    devices: Devices,
     /// `Some(speed)` when `--no-ble` asked for a synthetic drive, so the window
     /// can be tested without hardware.
     sim_speed_kmh: Option<f64>,
@@ -486,6 +567,7 @@ impl RustbikeApp {
             tiles,
             engine,
             session,
+            devices: Devices::default(),
             last_error: None,
             checklist: vec![
                 Step {
@@ -587,6 +669,7 @@ impl RustbikeApp {
                 SessionEvent::Device(_) | SessionEvent::ScanFinished { .. } => {}
                 SessionEvent::Connected(info) => {
                     mark.push(STEP_TRAINER);
+                    self.devices.joined(Role::Trainer, &info.name);
                     notes.push(format!(
                         "connected: {} (fw {})",
                         info.name,
@@ -607,6 +690,7 @@ impl RustbikeApp {
                         Role::Controller => mark.push(STEP_PUCKS),
                         Role::Trainer => {}
                     }
+                    self.devices.joined(role, &name);
                     // The firmware of the two Click shells is worth seeing: they
                     // are separate devices and can disagree.
                     notes.push(format!(
@@ -617,6 +701,7 @@ impl RustbikeApp {
                     ));
                 }
                 SessionEvent::PeerLost { role, name, reason } => {
+                    self.devices.lost(role);
                     notes.push(format!("{} {name}: {reason}", role.as_str()));
                 }
                 SessionEvent::Telemetry(_) => {}
@@ -634,6 +719,7 @@ impl RustbikeApp {
                     // A new session starts from scratch: the slope has not gone
                     // out yet, and the log may say so once again.
                     self.slope_held_noted = false;
+                    self.devices.clear();
                     notes.push(format!("disconnected: {reason} ({packets} packets)"));
                 }
             }
@@ -874,28 +960,25 @@ impl RustbikeApp {
             RideState::Paused => "paused",
             RideState::Finished => "finished",
         };
-        let gear = self
-            .session
-            .as_ref()
-            .map(|session| format!("gear {}/24", session.gear()))
-            .unwrap_or_else(|| "no trainer".into());
-        let mut status = format!(
-            "{state} · {gear} · {} climb(s) · {} tiles",
-            self.climbs.climbs.len(),
-            self.tiles.loaded()
-        );
+        // The gear is in the telemetry tiles, so the status line carries what only
+        // it can: which of the three BLE roles is connected (the terminal log has
+        // the detail — firmware, battery, rescan counters).
         // No "no Bluetooth: simulated drive at ..." and no "nav view" here: the
         // first repeats the SIMULATION line right below, the second is visible in
         // the tilted map itself. "scanning" stays — that one is feedback about the
         // ride's own hardware.
-        if self.live()
+        let scanning = self.live()
             && self
                 .session
                 .as_ref()
-                .is_some_and(|session| session.is_scanning())
-        {
-            status.push_str(" · scanning");
-        }
+                .is_some_and(|session| session.is_scanning());
+        let status = status_line(
+            state,
+            &self.devices,
+            self.climbs.climbs.len(),
+            self.tiles.loaded(),
+            scanning,
+        );
         ui.label(egui::RichText::new(status).size(15.0 * scale));
         self.checklist_ui(ui, scale);
         self.finish_ui(ui, scale);
@@ -2187,6 +2270,53 @@ mod tests {
         // `ride`; this is the wiring the window does on top of it.)
         assert_eq!(fallback_speed(Some(60.0)), 60.0);
         assert_eq!(fallback_speed(None), SYNTHETIC_SPEED_KMH);
+    }
+
+    /// The status line as a whole, including the case a rider meets on a simulated
+    /// ride: no session at all, so all three roles read as missing rather than
+    /// disappearing.
+    #[test]
+    fn the_status_line_names_the_devices_of_the_session() {
+        let mut devices = Devices::default();
+        assert_eq!(
+            status_line("riding", &devices, 0, 197, false),
+            "riding · trainer - · strap - · shifter - · 0 climb(s) · 197 tiles"
+        );
+
+        devices.joined(Role::Trainer, "KICKR CORE 3684");
+        devices.joined(Role::Strap, "H6M 23038");
+        devices.joined(Role::Controller, "Zwift Click");
+        assert_eq!(
+            status_line("riding", &devices, 12, 208, true),
+            "riding · trainer KICKR CORE 3684 · strap H6M 23038 · shifter Zwift Click · 12 climb(s) · 208 tiles · scanning"
+        );
+    }
+
+    /// The status line's middle: three roles, each with its device or a dash —
+    /// a missing device has to be visible as missing, not as silence.
+    #[test]
+    fn the_status_line_names_what_is_connected() {
+        let mut devices = Devices::default();
+        assert_eq!(devices.line(), "trainer - · strap - · shifter -");
+
+        devices.joined(Role::Trainer, "KICKR CORE 3684");
+        devices.joined(Role::Strap, "H6M 23038");
+        devices.joined(Role::Controller, "Zwift Click v2 (right shell)");
+        assert_eq!(
+            devices.line(),
+            "trainer KICKR CORE 3684 · strap H6M 23038 · shifter Zwift Click v2 (right shell)"
+        );
+
+        // One role dropping leaves the other two alone.
+        devices.lost(Role::Strap);
+        assert_eq!(
+            devices.line(),
+            "trainer KICKR CORE 3684 · strap - · shifter Zwift Click v2 (right shell)"
+        );
+
+        // A session that goes down takes all three with it.
+        devices.clear();
+        assert_eq!(devices.line(), "trainer - · strap - · shifter -");
     }
 
     #[test]
