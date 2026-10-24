@@ -117,6 +117,9 @@ s        rescan for the shifter pucks (they only advertise once tapped)
 -        one gear easier
 .  ]     magnify the whole map — no zoom, so the tiles stay as they are
 ,  [     shrink the whole map
+d  D     the ride's rolling resistance: d takes 0.1 % off, D (shift) puts 0.1 % on —
+         the "this feels wrong" knob, see below. What felt right is written back to
+         the config when the ride ends
 ```
 
 Shifting from the keyboard needs a session (any BLE connection): the gears live
@@ -260,13 +263,26 @@ FTMS's own Crr field instead, as the specification says; the gradient is the cha
 app has *seen* the trainer obey, which is why it is the default. Both at once would count
 the same resistance twice, so it is one or the other.
 
-The number in the config is the honest knob, and it is calibrated by measurement, not by
-faith: ride five minutes at the pace you would hold outdoors, read the speed and the
-watts off the telemetry, and raise or lower that surface's crr until the simulated speed
-at that power is the one you ride. This ride's own numbers, for reference: the test route
-(17.8 km, +75 m) was ridden outdoors at **22.8 km/h** and in the app at **31.6 km/h** —
-with the app's old fixed coefficients that is ~163 W against ~71 W at the same speed, so
-the old simulation was charging about half of what the road does.
+### Setting it by feel
+
+The number is tuned from the saddle, not from a spreadsheet. While riding, `d` takes 0.1 %
+of constant resistance off and `D` puts 0.1 % on; the change reaches the trainer within a
+second (the grade ramps to it), and the ride says so in the log. **When the ride ends, what
+felt right is written back into the config** — as that surface's crr, in place, with the
+file's comments and everything else left alone — so it is set once and not once per ride.
+Saving happens only if you actually changed something: a ride that felt right as configured
+leaves the file untouched. The start screen saves the same way: a difficulty or surface you
+pick there and ride with is remembered.
+
+That is the honest way round for this trainer: the KICKR's own model (its stored rider
+weight, its gear ratios, whether it honours the Crr field at all) is closed firmware, so the
+one thing that can be trusted is the rider saying "this feels like my ride". For reference,
+this ride's own numbers: the test route (17.8 km, +75 m) was ridden outdoors at
+**22.8 km/h** and in the app at **31.6 km/h** — with the app's old fixed coefficients that
+is ~163 W against ~71 W at the same speed, so the old simulation was charging about half of
+what the road does, which lands the resistance near +1.8–2.0 % for a rider of ~160 W. Start
+somewhere in there, press `D` (or `d`) until the speed you see is the speed you ride, and
+the app keeps it.
 
 ## Headless check (no hardware, no window)
 

@@ -46,16 +46,14 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
-    let config = match &args.config {
-        Some(path) => Config::load(path)?,
-        None => {
-            // First start: leave the commented template behind, so there is a file to
-            // edit (weight, surface, paths) instead of one to write from scratch.
-            let path = Config::default_path();
-            Config::ensure_file(&path)?;
-            Config::load(&path)?
-        }
-    };
+    let config_path = args.config.clone().unwrap_or_else(Config::default_path);
+    if args.config.is_none() {
+        // First start: leave the commented template behind, so there is a file to edit
+        // (weight, surface, paths) instead of one to write from scratch. A `-c` path the
+        // user pointed at is theirs — read, but not created behind their back.
+        Config::ensure_file(&config_path)?;
+    }
+    let config = Config::load(&config_path)?;
 
     // `--history` needs no route: the ride directory is the index.
     if args.history {
@@ -76,6 +74,7 @@ fn run() -> Result<()> {
         sim_speed_kmh,
         scan_seconds: args.scan,
         route,
+        config_path: config_path.clone(),
     };
 
     let Some(file) = args.file.clone() else {

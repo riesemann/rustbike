@@ -163,6 +163,15 @@ impl RideEngine {
         }
     }
 
+    /// Change what the ride is scaled with, mid-ride: the "this feels wrong" knob.
+    ///
+    /// The next tick ramps towards the new target at the usual rate, so the trainer never
+    /// gets a step — a rider tuning the resistance by feel should feel it change, not be
+    /// kicked by it.
+    pub fn set_resistance(&mut self, resistance: Resistance) {
+        self.resistance = resistance;
+    }
+
     pub fn state(&self) -> RideState {
         self.state
     }
@@ -463,6 +472,33 @@ mod tests {
         assert!((gravel.sent_pct(5.0) - 6.2).abs() < 1e-9);
         assert!((Resistance::of(0.5).sent_pct(10.0) - 5.0).abs() < 1e-9);
         assert!((Resistance::NONE.sent_pct(-3.0) + 3.0).abs() < 1e-9);
+    }
+
+    /// Tuning the resistance mid-ride moves the grade towards the new target (at the ramp
+    /// rate, so the rider feels it rather than being kicked by it).
+    #[test]
+    fn a_resistance_set_mid_ride_reaches_the_trainer() {
+        let flat = ramp_route(0, 0, 20, 0.0, 10.0);
+        let profile = ElevationProfile::from_route(&flat, &ProfileConfig::default());
+        let mut engine = RideEngine::new(profile, &RideConfig::default(), Resistance::NONE, true);
+        engine.start();
+        for _ in 0..5 {
+            engine.tick(1.0, inputs(25.0));
+        }
+        assert_eq!(engine.grade_sent_pct(), 0.0, "nothing on a flat route");
+
+        engine.set_resistance(Resistance {
+            difficulty: 1.0,
+            surface_pct: 1.5,
+        });
+        for _ in 0..60 {
+            engine.tick(1.0, inputs(25.0));
+        }
+        assert!(
+            (engine.grade_sent_pct() - 1.5).abs() < 0.05,
+            "the trainer is told {} %, expected 1.5",
+            engine.grade_sent_pct()
+        );
     }
 
     #[test]

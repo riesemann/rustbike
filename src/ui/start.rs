@@ -41,16 +41,24 @@ pub struct StartScreen {
     status: Option<String>,
     import_dir: PathBuf,
     profile_cfg: ProfileConfig,
+    /// The difficulty and surface the config starts with: what a choice made here is
+    /// compared against before it is written back.
+    configured_difficulty: f64,
+    configured_kind: SurfaceKind,
+    /// The config file a choice made by feel is written back to.
+    config_path: PathBuf,
     scale: f32,
 }
 
 impl StartScreen {
     pub fn new(
         config: &Config,
+        config_path: &std::path::Path,
         difficulty_override: Option<f64>,
         surface_override: Option<SurfaceKind>,
     ) -> Self {
         let library = Library::load(&config.data_dir().join("routes"), &config.profile);
+        let difficulty = difficulty_override.unwrap_or(config.difficulty.scale);
         Self {
             selected: library.first_usable().unwrap_or(0),
             library,
@@ -58,12 +66,20 @@ impl StartScreen {
             // `--surface` pins one for this run; otherwise the config's is preselected
             // and the screen is free to change it.
             kind: surface_override.unwrap_or(config.surface.kind),
-            difficulty: difficulty_override.unwrap_or(config.difficulty.scale),
+            difficulty,
             status: None,
             import_dir: crate::config::expand_tilde(&config.paths.import_dir),
             profile_cfg: config.profile.clone(),
+            configured_difficulty: difficulty,
+            configured_kind: surface_override.unwrap_or(config.surface.kind),
+            config_path: config_path.to_path_buf(),
             scale: config.ui.text_scale.clamp(0.6, 4.0),
         }
+    }
+
+    /// The surface this ride will be on.
+    pub fn kind(&self) -> SurfaceKind {
+        self.kind
     }
 
     /// Re-read the library (the ride view can come back here after a ride).
@@ -142,8 +158,61 @@ impl StartScreen {
         let resistance = self.resistance();
         let line = self.choice_line();
         println!("{line}");
-        self.status = Some(line);
+        let saved = self.save_feel();
+        self.status = Some(match saved {
+            Some(note) => format!("{line} - {note}"),
+            None => line,
+        });
         StartAction::Ride(path, resistance)
+    }
+
+    /// Write a difficulty or surface the rider set here back into the config file, so
+    /// "by feel" means they set it once. `None` when nothing was changed — a screen that
+    /// rewrote the file on every start would be a screen nobody could keep a hand-edited
+    /// config with.
+    fn save_feel(&mut self) -> Option<String> {
+        let mut values: Vec<(&str, &str, crate::config::Setting)> = Vec::new();
+        if (self.difficulty - self.configured_difficulty).abs() > 1e-9 {
+            values.push((
+                "difficulty",
+                "scale",
+                crate::config::Setting::Num(self.difficulty),
+            ));
+        }
+        let kind_changed = self.kind != self.configured_kind;
+        if kind_changed {
+            values.push((
+                "surface",
+                "kind",
+                crate::config::Setting::Text(self.kind.as_str().to_string()),
+            ));
+        }
+        if values.is_empty() {
+            return None;
+        }
+        match Config::set_values(&self.config_path, &values) {
+            Ok(()) => {
+                self.configured_difficulty = self.difficulty;
+                self.configured_kind = self.kind;
+                let what = if kind_changed {
+                    format!(
+                        "difficulty {:.2}, surface {}",
+                        self.difficulty,
+                        self.kind.as_str()
+                    )
+                } else {
+                    format!("difficulty {:.2}", self.difficulty)
+                };
+                let note = format!("saved {what} to the config");
+                println!("{note}");
+                Some(note)
+            }
+            Err(err) => {
+                let note = format!("could not save the choice: {err:#}");
+                println!("{note}");
+                Some(note)
+            }
+        }
     }
 
     fn import(&mut self) {
@@ -352,7 +421,7 @@ mod tests {
 
     /// A config whose library and import directory live in the scratch area, so the
     /// test never touches the rider's own routes.
-    fn scratch(name: &str) -> (Config, PathBuf, PathBuf) {
+    fn scratch(name: &str) -> (Config, PathBuf, PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!("rustbike-start-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         let library = root.join("routes");
@@ -367,17 +436,17 @@ mod tests {
             },
             ..Config::default()
         };
-        (config, library, shelf)
+        (config, root.join("config.toml"), library, shelf)
     }
 
     /// The screen is empty until something is imported, import copies what is new, and
     /// the numbers come with it.
     #[test]
     fn importing_fills_the_screen_and_choosing_a_route_starts_it() {
-        let (config, _library, shelf) = scratch("choose");
+        let (config, config_path, _library, shelf) = scratch("choose");
         std::fs::write(shelf.join("loop.gpx"), gpx("Loop")).unwrap();
 
-        let mut screen = StartScreen::new(&config, None, None);
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
         assert!(screen.library.is_empty(), "nothing is in the library yet");
 
         screen.import();
@@ -406,8 +475,8 @@ mod tests {
     /// channel carries the rolling resistance.
     #[test]
     fn the_surface_choice_changes_what_the_ride_costs() {
-        let (config, _, _) = scratch("surface");
-        let mut screen = StartScreen::new(&config, None, None);
+        let (config, config_path, _, _) = scratch("surface");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
         assert_eq!(screen.kind, SurfaceKind::Gravel, "the config's pick");
 
         screen.kind = SurfaceKind::Mtb;
@@ -416,7 +485,7 @@ mod tests {
         assert!((screen.resistance().surface_pct - 0.5).abs() < 1e-9);
 
         // `--surface` pins one, and the difficulty override rides with it.
-        let mut pinned = StartScreen::new(&config, Some(0.5), Some(SurfaceKind::Mtb));
+        let mut pinned = StartScreen::new(&config, &config_path, Some(0.5), Some(SurfaceKind::Mtb));
         assert_eq!(pinned.kind, SurfaceKind::Mtb);
         assert!((pinned.resistance().difficulty - 0.5).abs() < 1e-9);
         pinned.kind = SurfaceKind::Gravel;
@@ -431,7 +500,7 @@ mod tests {
             },
             ..config.clone()
         };
-        let screen = StartScreen::new(&as_field, None, None);
+        let screen = StartScreen::new(&as_field, &config_path, None, None);
         assert_eq!(screen.resistance().surface_pct, 0.0);
         assert!((screen.crr_for_trainer() - 0.012).abs() < 1e-9);
     }
@@ -440,11 +509,11 @@ mod tests {
     /// instead of handing a broken file to the ride view.
     #[test]
     fn an_unreadable_route_is_refused_with_a_reason() {
-        let (config, library, _) = scratch("broken");
+        let (config, config_path, library, _) = scratch("broken");
         std::fs::write(library.join("broken.gpx"), "<gpx><trk>").unwrap();
         std::fs::write(library.join("good.gpx"), gpx("Good")).unwrap();
 
-        let mut screen = StartScreen::new(&config, None, None);
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
         assert_eq!(screen.library.routes.len(), 2);
         // The screen opens on the one that can be used.
         assert_eq!(screen.selected, 1, "the readable route is preselected");
@@ -473,12 +542,55 @@ mod tests {
         assert_eq!(screen.selected, 1, "the last row is the last row");
     }
 
+    /// Setting the difficulty or the surface "by feel" is written back to the config —
+    /// and nothing is written when the rider left the screen's defaults alone.
+    #[test]
+    fn a_difficulty_set_by_hand_is_saved_and_left_alone_when_it_is_not() {
+        let (config, config_path, library, _) = scratch("save-feel");
+        std::fs::write(library.join("loop.gpx"), gpx("Loop")).unwrap();
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        assert_eq!(screen.selected, 0);
+
+        // Nothing touched: the screen must not write the config at all.
+        let action = screen.start(screen.library.routes[0].path.clone());
+        assert!(matches!(action, StartAction::Ride(_, _)));
+        assert!(!config_path.exists(), "no file, no write");
+
+        // Now tune it: harder, and on an mtb.
+        screen.difficulty = 1.25;
+        screen.kind = SurfaceKind::Mtb;
+        let action = screen.start(screen.library.routes[0].path.clone());
+        let StartAction::Ride(_, resistance) = action else {
+            panic!("expected a ride");
+        };
+        assert!(
+            (resistance.surface_pct - 2.0).abs() < 1e-9,
+            "mtb costs +2.0 %"
+        );
+        assert!((resistance.difficulty - 1.25).abs() < 1e-9);
+
+        let text = std::fs::read_to_string(&config_path).expect("the config was written");
+        let back: Config = toml::from_str(&text).expect("and it parses");
+        assert!((back.difficulty.scale - 1.25).abs() < 1e-9);
+        assert_eq!(back.surface.kind, SurfaceKind::Mtb);
+        assert!(
+            screen.status.as_deref().unwrap_or("").contains("saved"),
+            "the rider is told: {:?}",
+            screen.status
+        );
+
+        // And it is not written twice for the same choice.
+        let before = std::fs::read_to_string(&config_path).unwrap();
+        screen.start(screen.library.routes[0].path.clone());
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), before);
+    }
+
     /// The line the rider reads on the screen and the line the log keeps are the same,
     /// because they are the same string.
     #[test]
     fn the_choice_line_says_what_the_trainer_will_be_told() {
-        let (config, _, _) = scratch("line");
-        let mut screen = StartScreen::new(&config, None, None);
+        let (config, config_path, _, _) = scratch("line");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
         screen.kind = SurfaceKind::Mtb;
         let line = screen.choice_line();
         assert!(line.contains("surface mtb"), "{line}");

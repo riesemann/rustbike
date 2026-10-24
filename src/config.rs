@@ -71,6 +71,72 @@ impl Config {
         Ok(())
     }
 
+    /// Set one or more `key = value` lines in an existing config file, leaving every
+    /// other line — and every comment — exactly where it is.
+    ///
+    /// The window writes here when a rider tunes something by feel (the difficulty, the
+    /// surface's rolling resistance). Rewriting the file from the parsed [`Config`] would
+    /// be one line of code and would throw away every comment the template exists to
+    /// provide; a rider who has edited a line by hand must be able to see what the app
+    /// changed. So only that line is replaced — with its trailing comment kept — and a key
+    /// that is not there yet is added under its section header.
+    pub fn set_values(path: &Path, values: &[(&str, &str, Setting)]) -> Result<()> {
+        Self::ensure_file(path)?;
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read config {}", path.display()))?;
+        let mut lines: Vec<String> = text.lines().map(|line| line.to_string()).collect();
+        for (section, key, value) in values {
+            let header = format!("[{section}]");
+            // A section header may carry a comment of its own (`[surface.crr]   # ...`),
+            // so compare what comes before the '#'.
+            let is_header =
+                |line: &str| line.split('#').next().unwrap_or("").trim() == header.as_str();
+            let start = lines
+                .iter()
+                .position(|line| is_header(line))
+                .map(|index| index + 1);
+            let Some(start) = start else {
+                // A section the file does not have (an older config): add it.
+                if !lines.is_empty() {
+                    lines.push(String::new());
+                }
+                lines.push(header);
+                lines.push(format!("{key} = {}", value.toml()));
+                continue;
+            };
+            let end = lines[start..]
+                .iter()
+                .position(|line| line.trim_start().starts_with('['))
+                .map(|offset| start + offset)
+                .unwrap_or(lines.len());
+            let found = (start..end).find(|&index| {
+                let trimmed = lines[index].trim_start();
+                trimmed
+                    .strip_prefix(key)
+                    .is_some_and(|rest| rest.starts_with('=') || rest.starts_with(' '))
+            });
+            match found {
+                Some(index) => {
+                    // Keep the line's own comment and indentation; replace only the value.
+                    let indent = lines[index].len() - lines[index].trim_start().len();
+                    let comment = lines[index]
+                        .find('#')
+                        .map(|at| format!("   {}", &lines[index][at..]))
+                        .unwrap_or_default();
+                    lines[index] =
+                        format!("{}{key} = {}{comment}", " ".repeat(indent), value.toml());
+                }
+                None => lines.insert(start, format!("{key} = {}", value.toml())),
+            }
+        }
+        let mut out = lines.join("\n");
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        std::fs::write(path, out).with_context(|| format!("writing {}", path.display()))?;
+        Ok(())
+    }
+
     /// Resolved data directory (`~` expanded), the root of rides/routes/tiles/
     /// exports.
     pub fn data_dir(&self) -> PathBuf {
@@ -257,6 +323,26 @@ impl Config {
             d.nav.tilt,
             d.nav.anchor,
         )
+    }
+}
+
+/// A value the app writes back into the config file ([`Config::set_values`]).
+///
+/// Typed rather than a pre-formatted string, because TOML strings need quoting and a
+/// call site that has to remember that is a call site that will forget it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Setting {
+    Num(f64),
+    Text(String),
+}
+
+impl Setting {
+    /// The value as TOML.
+    pub fn toml(&self) -> String {
+        match self {
+            Self::Num(number) => format!("{number}"),
+            Self::Text(text) => format!("\"{text}\""),
+        }
     }
 }
 
@@ -839,6 +925,48 @@ mod tests {
         // Untouched keys keep their defaults.
         assert_eq!(cfg.rider.bike_weight_kg, 9.0);
         assert_eq!(cfg.profile.bin_size_m, 100.0);
+    }
+
+    /// Writing a value back keeps the file's shape: other lines, indentation and every
+    /// comment stay where they are, and the key's own comment travels with it.
+    #[test]
+    fn setting_a_value_leaves_the_rest_of_the_file_alone() {
+        let dir = std::env::temp_dir().join("rustbike-config-set");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+        Config::ensure_file(&path).expect("template");
+
+        Config::set_values(
+            &path,
+            &[
+                ("difficulty", "scale", Setting::Num(1.15)),
+                ("surface.crr", "gravel", Setting::Num(0.018)),
+                ("surface", "kind", Setting::Text("mtb".into())),
+            ],
+        )
+        .expect("writes");
+
+        let text = std::fs::read_to_string(&path).expect("readable");
+        // The values are in, the comments survived, and the file still parses.
+        let back: Config = toml::from_str(&text).expect("still parses");
+        assert!((back.difficulty.scale - 1.15).abs() < 1e-9);
+        assert!((back.surface.crr.gravel - 0.018).abs() < 1e-9);
+        assert_eq!(back.surface.kind, SurfaceKind::Mtb);
+        assert!(text.contains("# 1.0 = original route"), "comment kept");
+        assert!(text.contains("[surface.crr]"), "section kept");
+        assert!(text.contains("street = 0.005"), "neighbours kept");
+
+        // Running it again is idempotent, and a section the file does not have is added.
+        Config::set_values(&path, &[("difficulty", "scale", Setting::Num(1.15))]).expect("again");
+        let again: Config = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!((again.difficulty.scale - 1.15).abs() < 1e-9);
+        Config::set_values(&path, &[("nonexistent", "key", Setting::Num(3.0))]).expect("added");
+        let with_section: Config =
+            toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            with_section, again,
+            "an unknown section must not change the config"
+        );
     }
 
     /// The first start leaves something to edit, and never overwrites what is there.

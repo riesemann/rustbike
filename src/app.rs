@@ -15,7 +15,7 @@ use std::time::Instant;
 use crate::ble::Role;
 use crate::ble::session::{Session, SessionEvent};
 use crate::compare::RouteReference;
-use crate::config::Config;
+use crate::config::{Config, Setting};
 use crate::record::{Recorder, RideMeta, RideSummary};
 use crate::ride::{Inputs, Resistance, RideEngine, RideState};
 use crate::route::Route;
@@ -35,6 +35,10 @@ const SYNTHETIC_SPEED_KMH: f64 = 25.0;
 
 /// How much one keypress changes the map magnification.
 const MAP_SCALE_STEP: f32 = 1.15;
+
+/// The highest constant resistance the rider can dial in with `d`/`D`, in percent. Above
+/// this the ride is not harder, it is broken: 8 % is a wall no gear helps with.
+const TUNE_MAX_PCT: f64 = 8.0;
 
 /// How far ahead the shifting hint reads the route, and how far back "now" is
 /// averaged.
@@ -454,6 +458,24 @@ fn ghost_position(
     Some(profile.at_distance(distance_m)?.latlon)
 }
 
+/// What the ride's resistance becomes after one `d`/`D` step: the constant term moves,
+/// the difficulty does not.
+///
+/// `None` when nothing would change (already at the floor or the ceiling), so the app does
+/// not log a "tuned" line and does not write the config for a keypress that did nothing.
+/// The floor is zero rather than a negative number: a ride can always be *less* hard than
+/// the route itself, but not easier than the road.
+fn tuned_resistance(current: Resistance, step: f64) -> Option<Resistance> {
+    let pct = (current.surface_pct + step).clamp(0.0, TUNE_MAX_PCT);
+    if (pct - current.surface_pct).abs() < 1e-9 {
+        return None;
+    }
+    Some(Resistance {
+        difficulty: current.difficulty,
+        surface_pct: pct,
+    })
+}
+
 /// How long a ticked step stays visible while it fades out.
 const STEP_FADE_S: f32 = 5.0;
 
@@ -511,6 +533,15 @@ pub struct RustbikeApp {
     /// What this ride is scaled with (difficulty and the surface's rolling
     /// resistance) — the ride's metadata records the difficulty.
     resistance: Resistance,
+    /// The surface this ride is on, and the config file to write a tuned resistance back
+    /// to.
+    surface_kind: crate::config::SurfaceKind,
+    config_path: PathBuf,
+    /// The constant resistance the rider tuned **during** this ride, in percent, when they
+    /// did: `Some` means "this felt right", and it is what goes back into the config when
+    /// the ride ends. `None` means the ride felt right as it was configured, and then the
+    /// app has no business rewriting a file it did not change.
+    tuned_surface_pct: Option<f64>,
     /// The route's stable id (a hash of its profile), so every ride recorded on
     /// this route can be recognised again later.
     route_id: String,
@@ -565,7 +596,7 @@ pub struct RustbikeApp {
 /// Every mode flag has to reach the GUI (a flag honoured only by the headless paths
 /// silently does nothing exactly where the rider needs it), so they are threaded
 /// through here rather than read from the config inside the window.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Launch {
     /// What the ride is scaled with: the route's difficulty and the surface's rolling
     /// resistance.
@@ -573,6 +604,10 @@ pub struct Launch {
     /// The rolling resistance the FTMS frame carries. Which of the two carries the
     /// surface is `[surface] mode`'s business, not the ride's.
     pub surface_crr: f64,
+    /// The surface this ride is on — the key its tuned resistance is written back to.
+    pub surface_kind: crate::config::SurfaceKind,
+    /// The config file in use, where a value tuned by feel goes back.
+    pub config_path: PathBuf,
     /// `--no-ble`: drive the ride synthetically at this speed instead of touching the
     /// radio.
     pub sim_speed_kmh: Option<f64>,
@@ -592,6 +627,8 @@ pub struct Options {
     pub scan_seconds: Option<u64>,
     /// A route file on the command line: ride it straight away, no start screen.
     pub route: Option<PathBuf>,
+    /// The config file in use: what a value tuned by feel is written back to.
+    pub config_path: PathBuf,
 }
 
 impl RustbikeApp {
@@ -609,6 +646,8 @@ impl RustbikeApp {
         let Launch {
             resistance,
             surface_crr,
+            surface_kind,
+            config_path,
             sim_speed_kmh,
             scan_seconds,
         } = launch;
@@ -706,6 +745,9 @@ impl RustbikeApp {
             finish_noted: false,
             leave_to_routes: false,
             resistance,
+            surface_kind,
+            config_path,
+            tuned_surface_pct: None,
             route_id,
             route_name,
             recorder: None,
@@ -985,6 +1027,8 @@ impl RustbikeApp {
             self.finish_vs_best = vs_best;
             self.note(line);
             self.finish_recording();
+            // The ride is over: what felt right is worth keeping.
+            self.save_tuned();
             // One more frame: a finished ride repaints for no other reason, and
             // the banner is drawn in this frame's panels.
             ctx.request_repaint();
@@ -1735,6 +1779,28 @@ impl RustbikeApp {
         });
     }
 
+    /// Write what the rider tuned by feel back into the config file.
+    ///
+    /// Called when the ride is over (finished, left, or the window is closing). Only what
+    /// they actually tuned: a ride that felt right with the config's own numbers leaves the
+    /// file alone. A failure is said out loud — a value that silently did not stick would
+    /// have the rider tuning the same thing again next time.
+    fn save_tuned(&mut self) {
+        let Some(pct) = self.tuned_surface_pct.take() else {
+            return;
+        };
+        let kind = self.surface_kind.as_str();
+        let crr = pct / 100.0;
+        let path = self.config_path.clone();
+        match Config::set_values(&path, &[("surface.crr", kind, Setting::Num(crr))]) {
+            Ok(()) => self.note(format!(
+                "saved: surface.crr.{kind} = {crr:.3} ({pct:+.1} % constant) in {}",
+                path.display()
+            )),
+            Err(err) => self.note(format!("could not save the tuned surface: {err:#}")),
+        }
+    }
+
     /// Open the recorder for the ride that has just started.
     ///
     /// The journal goes to `<data_dir>/rides/` and is written while the ride
@@ -2018,6 +2084,7 @@ impl RustbikeApp {
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let mut shift: Option<i32> = None;
+        let mut tune: Option<f64> = None;
         let mut rescan = false;
         let mut scale_by: Option<f32> = None;
         let mut toggle_history = false;
@@ -2085,7 +2152,25 @@ impl RustbikeApp {
             if input.key_pressed(egui::Key::Minus) {
                 shift = Some(-1);
             }
+            // `d`/`D`: the resistance in steps of 0.1 %, the knob for "this feels wrong"
+            // while riding. Shift makes it harder. One dial, and it moves the *constant*
+            // term — so it works on a flat route, where the difficulty multiplier does
+            // nothing at all.
+            if input.key_pressed(egui::Key::D) {
+                tune = Some(if input.modifiers.shift { 0.1 } else { -0.1 });
+            }
         });
+        if let Some(step) = tune
+            && let Some(tuned) = tuned_resistance(self.resistance, step)
+        {
+            self.resistance = tuned;
+            self.engine.set_resistance(tuned);
+            self.tuned_surface_pct = Some(tuned.surface_pct);
+            self.note(format!(
+                "surface {:+.1} % constant (d/D to tune; saved to the config when the ride ends)",
+                tuned.surface_pct
+            ));
+        }
         if let Some(factor) = scale_by {
             let scale = (self.map.scale * factor).clamp(map::MIN_SCALE, map::MAX_SCALE);
             self.map.scale = scale;
@@ -2120,6 +2205,7 @@ impl eframe::App for RustbikeApp {
     /// journal behind would mean a file nobody reads back.
     fn on_exit(&mut self) {
         self.finish_recording();
+        self.save_tuned();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -2240,8 +2326,12 @@ pub struct Root {
 
 impl Root {
     pub fn new(config: Config, options: Options) -> Self {
-        let start =
-            crate::ui::start::StartScreen::new(&config, options.difficulty, options.surface);
+        let start = crate::ui::start::StartScreen::new(
+            &config,
+            &options.config_path,
+            options.difficulty,
+            options.surface,
+        );
         let mut root = Self {
             config,
             options: options.clone(),
@@ -2265,6 +2355,8 @@ impl Root {
         let launch = Launch {
             resistance: self.start.resistance(),
             surface_crr: self.start.crr_for_trainer(),
+            surface_kind: self.start.kind(),
+            config_path: self.options.config_path.clone(),
             sim_speed_kmh: self.options.sim_speed_kmh,
             scan_seconds: self.options.scan_seconds,
         };
@@ -2297,9 +2389,11 @@ impl Root {
 
 impl eframe::App for Root {
     fn on_exit(&mut self) {
-        // The same as the ride view's: a ride that is still open gets written out.
+        // The same as the ride view's: a ride that is still open gets written out, and a
+        // resistance tuned by feel goes back into the config.
         if let Some(ride) = self.ride.as_mut() {
             ride.finish_recording();
+            ride.save_tuned();
         }
     }
 
@@ -2310,6 +2404,7 @@ impl eframe::App for Root {
                 // The ride is over (that is the only way here), but it is written out
                 // now rather than left to the drop: the files are the ride.
                 ride.finish_recording();
+                ride.save_tuned();
             }
             self.start.reload();
         }
@@ -2580,6 +2675,36 @@ mod tests {
             status_line_text(&status_parts(RideState::Running, &devices, true)),
             "riding · trainer KICKR CORE 3684 OK · strap H6M 23038 OK · shifter Zwift Click OK · scanning"
         );
+    }
+
+    /// The by-feel knob: one step of 0.1 % on the constant term, clamped, and no change
+    /// at all at the ends — so a keypress that does nothing does not claim it saved
+    /// something.
+    #[test]
+    fn the_resistance_knob_steps_and_stops() {
+        let gravel = Resistance::of(1.0);
+        assert_eq!(gravel.surface_pct, 0.0, "no surface to begin with");
+
+        let up = tuned_resistance(gravel, 0.1).expect("a step up");
+        assert!((up.surface_pct - 0.1).abs() < 1e-9);
+        assert!(
+            (up.difficulty - 1.0).abs() < 1e-9,
+            "the route's difficulty is untouched"
+        );
+
+        // Down to the floor, and then no further: less than the road makes no sense.
+        let down = tuned_resistance(up, -0.1).expect("back to nothing");
+        assert_eq!(down.surface_pct, 0.0);
+        assert_eq!(tuned_resistance(down, -0.1), None, "the floor is the floor");
+
+        // And up to the ceiling: 8 % is a wall, not a setting.
+        let at_top = Resistance {
+            difficulty: 1.0,
+            surface_pct: TUNE_MAX_PCT,
+        };
+        assert_eq!(tuned_resistance(at_top, 0.1), None);
+        let below = tuned_resistance(at_top, -0.1).expect("down from the top");
+        assert!((below.surface_pct - (TUNE_MAX_PCT - 0.1)).abs() < 1e-9);
     }
 
     /// A config whose data directory is in the scratch area: a test must not read or

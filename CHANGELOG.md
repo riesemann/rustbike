@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gradient, and on a nearly flat route the old difficulty multiplier could not make a
   ride cost what the rider's real one does. `[surface] mode = "crr"` sends it in FTMS's
   Crr field instead (never both). `--surface` and `--difficulty` override one run.
+- **The resistance can be tuned while riding, and what felt right sticks.** `d` takes
+  0.1 % of constant rolling resistance off, `D` puts it on; the change reaches the trainer
+  within a second, and when the ride ends the value is written back into the config as that
+  surface's crr — in place, comments and all, and only if something actually changed. The
+  start screen saves the same way for a difficulty or surface picked there. Faith in a
+  closed-firmware trainer model is not a calibration method; the rider's legs are.
 - **The config file is written on first start**, as the commented template that always
   claimed to be — until now nothing ever created it, so there was no file to edit.
 - **The best ride's position on the map.** While a ride runs on a route with an
