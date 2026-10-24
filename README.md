@@ -349,9 +349,17 @@ are the whole ride. The rows carry a name, the distance, the metres climbed and 
 
 A profile **is** a route as far as the rest of the app is concerned: it has a name (which is what
 the history and the TCX file call the ride), a distance, a gradient at every point and climbs to
-announce. What it has no location, though: the track is a straight line east of a point in the
-fields north of Munich, so the map draws a line that means nothing. The elevation profile — the
-shape of the session — is the real part.
+announce. What it has is no location: the track is a straight line east of a point in the fields
+north of Munich, so a map of it would be a picture of nothing.
+
+A profile ride therefore **shows no map**. The ride view draws the session as a line instead —
+the kilometres as ticks, an arrow where you are, the finish at the right, `x km / y km` on the
+left and `y km to go` on the right — and, once a reference ride exists on that profile, a ring in
+the route's own colour where *it* was at this moment: the same ghost a route ride gets as a ring on
+the map. Two rides on the same profile are two rides on the same route (the id comes from the
+elevation profile), so a built-in session has a best time and a ghost from its first ride on. The
+elevation profile — the shape of the session — is the real part, and it stays where it was, under
+the map's place.
 
 ### What the surface is for
 

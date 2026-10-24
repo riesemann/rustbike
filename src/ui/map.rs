@@ -673,7 +673,7 @@ fn apply_zoom_steps(state: &mut MapState, rect: Rect, pointer: Option<Pos2>, ste
 
 /// The colour the route line is drawn in — and the best ride's ring with it, so the
 /// two cannot drift apart when `[map] route_color` changes.
-fn route_color(style: &MapStyle) -> Color32 {
+pub(crate) fn route_color(style: &MapStyle) -> Color32 {
     Color32::from_rgb(
         style.route_color[0],
         style.route_color[1],

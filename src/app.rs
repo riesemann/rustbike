@@ -463,11 +463,21 @@ fn ghost_position(
     state: RideState,
     elapsed_s: f64,
 ) -> Option<crate::geo::LatLon> {
+    let distance_m = ghost_distance(reference, state, elapsed_s)?;
+    Some(profile.at_distance(distance_m)?.latlon)
+}
+
+/// Where the reference ride was at this moment, **in metres along the route** — the figure both the
+/// map's ring and the distance bar's marker are drawn from, so the two can never disagree.
+fn ghost_distance(
+    reference: Option<&RouteReference>,
+    state: RideState,
+    elapsed_s: f64,
+) -> Option<f64> {
     if state == RideState::Idle {
         return None;
     }
-    let distance_m = reference?.distance_at(elapsed_s)?;
-    Some(profile.at_distance(distance_m)?.latlon)
+    reference?.distance_at(elapsed_s)
 }
 
 /// Ground per pedal stroke in a gear: the ratio times the trainer's implied wheel.
@@ -573,6 +583,9 @@ pub struct RustbikeApp {
     /// the ride ends. `None` means the ride felt right as it was configured, and then the
     /// app has no business rewriting a file it did not change.
     tuned_surface_pct: Option<f64>,
+    /// This ride's route is a built-in training profile — a generated line with no place behind it.
+    /// The ride view draws the distance bar instead of the map ([`crate::ui::distance`]).
+    profile_ride: bool,
     /// The compact HUD is up: a small, borderless, transparent window that shows only the
     /// few numbers ([`crate::ui::overlay`]). `T` toggles it.
     overlay: bool,
@@ -671,6 +684,9 @@ pub struct Launch {
     pub overlay: bool,
     /// `--overlay-passthrough`: may the HUD take no mouse at all? `None` = `[ui]` decides.
     pub overlay_passthrough: Option<bool>,
+    /// The route is a built-in training profile: a generated straight line with no place behind it,
+    /// so the ride view draws the distance bar where a route ride gets the map.
+    pub profile_ride: bool,
 }
 
 /// What the command line decided, before any route is known: the two overrides the
@@ -714,6 +730,7 @@ impl RustbikeApp {
             scan_seconds,
             overlay,
             overlay_passthrough,
+            profile_ride,
         } = launch;
         let min_zoom = config.tiles.min_zoom;
         let max_zoom = config.tiles.max_zoom;
@@ -814,6 +831,7 @@ impl RustbikeApp {
             resistance,
             surface_kind,
             config_path,
+            profile_ride,
             overlay,
             overlay_passthrough,
             window_mode: None,
@@ -2568,6 +2586,24 @@ impl eframe::App for RustbikeApp {
                 self.end_screen(ui);
                 return;
             }
+            // A training profile has no place, so a map of it would be a picture of nothing: what is
+            // drawn instead is the session as a line — where this ride is, where the kilometres fall,
+            // where the finish is, and where the reference ride was at this moment.
+            if self.profile_ride {
+                let bar = crate::ui::distance::Bar {
+                    total_m: self.profile.total_distance_m,
+                    position_m: self.engine.position_m(),
+                    ghost_m: ghost_distance(
+                        self.reference.as_ref(),
+                        self.engine.state(),
+                        self.engine.elapsed_s(),
+                    ),
+                    units: Units::from_name(&self.config.ui.units),
+                    route_color: map::route_color(&self.config.map),
+                };
+                crate::ui::distance::show(ui, &bar);
+                return;
+            }
             if self.fit_pending {
                 if let Some(bounds) = self.route.bounds() {
                     self.map.fit_bounds(bounds, ui.available_size(), 40.0);
@@ -2606,8 +2642,11 @@ impl eframe::App for RustbikeApp {
             }
         });
 
-        // Turn the tile loads that finished this frame into textures.
-        self.tiles.poll(&ctx);
+        // Turn the tile loads that finished this frame into textures. A profile ride draws no map,
+        // so it asks for no tiles either.
+        if !self.profile_ride {
+            self.tiles.poll(&ctx);
+        }
     }
 }
 
@@ -2685,7 +2724,8 @@ impl Root {
             profile.distance_m() / 1000.0,
             profile.gain_m()
         );
-        let launch = self.launch();
+        let mut launch = self.launch();
+        launch.profile_ride = true;
         self.ride_this(crate::training::route(profile), launch);
     }
 
@@ -2701,6 +2741,8 @@ impl Root {
             scan_seconds: self.options.scan_seconds,
             overlay: self.options.overlay,
             overlay_passthrough: self.options.overlay_passthrough,
+            // A route out of a file has a place, so it gets the map; `begin_profile` says otherwise.
+            profile_ride: false,
         }
     }
 
@@ -3165,6 +3207,11 @@ mod tests {
                 .unwrap_or_else(|| panic!("{} did not start a ride", profile.name));
             assert_eq!(ride.route_name.as_deref(), Some(profile.name));
             assert!(
+                ride.profile_ride,
+                "{} has no place, so the ride view draws the distance bar",
+                profile.name
+            );
+            assert!(
                 (ride.profile.total_distance_m - profile.distance_m()).abs()
                     < profile.distance_m() * 0.01,
                 "{}: the ride is {:.0} m, the profile says {:.0} m",
@@ -3185,7 +3232,11 @@ mod tests {
             ..Options::default()
         };
         let root = Root::new(test_config("with-route"), options);
-        assert!(root.ride.is_some(), "the ride is up, no route to pick");
+        let ride = root
+            .ride
+            .as_ref()
+            .expect("the ride is up, no route to pick");
+        assert!(!ride.profile_ride, "a file has a place, so it gets the map");
 
         let root = Root::new(
             test_config("without-route"),
@@ -3281,6 +3332,24 @@ mod tests {
             ghost_position(None, &profile, RideState::Running, 50.0),
             None
         );
+
+        // The distance the two views share - the map's ring and the distance bar's marker are drawn
+        // from this one figure, so it is tested where the position is: the same moments, in metres.
+        assert_eq!(
+            ghost_distance(Some(&reference), RideState::Idle, 0.0),
+            None,
+            "nothing to show before the ride starts"
+        );
+        assert_eq!(
+            ghost_distance(Some(&reference), RideState::Running, 50.0),
+            Some(500.0)
+        );
+        assert_eq!(
+            ghost_distance(Some(&reference), RideState::Running, 140.0),
+            Some(1000.0),
+            "past the reference's finish it waits at the finish"
+        );
+        assert_eq!(ghost_distance(None, RideState::Running, 50.0), None);
     }
 
     /// The line's first word is the ride's state, and every state has its own colour —

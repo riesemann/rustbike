@@ -4,6 +4,7 @@
 //! data in [`crate::route`]. Ported from the `rustbike_egui_map` prototype, which
 //! proved the projection, the tile path and the tilted navigation view.
 
+pub mod distance;
 pub mod map;
 pub mod overlay;
 pub mod profile;
