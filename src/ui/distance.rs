@@ -4,7 +4,9 @@
 //! nothing. What the rider wants instead is the session in its plainest form: how far along it is,
 //! where the kilometres fall, where the finish is — and, once a reference ride exists on the same
 //! profile, where *that* ride was when this one was here. The ghost a route ride gets as a ring on
-//! the map is the same idea, drawn on a line instead of on the ground.
+//! the map is the same idea, drawn on a line instead of on the ground. The rider's arrow and the
+//! ghost's ring both stand *above* the line with their tips on it, so the line and its kilometres
+//! stay the readable part and "where I am" is what pokes out over the top.
 
 use egui::{Align2, Color32, FontId, Rect, Stroke};
 
@@ -21,6 +23,13 @@ const CASING: Color32 = Color32::from_rgba_premultiplied(215, 215, 215, 215);
 
 const BAR_H: f32 = 22.0;
 const SIDE_M: f32 = 46.0;
+/// The rider's arrow and the ghost's ring hang **above** the line, with the arrow's tip on it: the
+/// line and the kilometres under it stay readable, and "where I am" is the one thing poking out
+/// over the top.
+const MARK_H: f32 = 14.0;
+const MARK_W: f32 = 7.0;
+/// The ghost's ring, standing on the line the way the arrow does.
+const RING_R: f32 = 7.0;
 /// Two labels closer than this run into each other, so every other one is dropped.
 const LABEL_GAP_PX: f32 = 46.0;
 
@@ -115,7 +124,8 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
         index += 1;
     }
 
-    // The finish: a heavier tick and the word for it.
+    // The finish: a heavier tick, and its word under the line where the kilometres are — above the
+    // line is the marker's side now.
     painter.line_segment(
         [
             egui::pos2(right, track.min.y - 6.0),
@@ -124,27 +134,32 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
         Stroke::new(2.0, TICK),
     );
     painter.text(
-        egui::pos2(right, track.min.y - 8.0),
-        Align2::CENTER_BOTTOM,
+        egui::pos2(right, track.max.y + 4.0),
+        Align2::CENTER_TOP,
         "finish",
         FontId::proportional(12.0),
         TICK,
     );
 
-    // The reference ride, in the route's own colour, cased so it reads on the road.
+    // The reference ride, in the route's own colour, cased so it reads wherever it stands. It hangs
+    // over the line the way the rider's arrow does, so the two are read the same way — and when the
+    // two coincide, the arrow is drawn on top of it.
+    let line = track.min.y;
     if let Some(ghost_m) = bar.ghost_m {
         let x = left + (right - left) * fraction(ghost_m, bar.total_m);
-        painter.circle_stroke(egui::pos2(x, y), 7.0, Stroke::new(4.0, CASING));
-        painter.circle_stroke(egui::pos2(x, y), 7.0, Stroke::new(2.0, bar.route_color));
+        let ring = egui::pos2(x, line - RING_R - 1.0);
+        painter.circle_stroke(ring, RING_R, Stroke::new(4.0, CASING));
+        painter.circle_stroke(ring, RING_R, Stroke::new(2.0, bar.route_color));
     }
 
-    // The rider: an arrow standing on the road, and the two numbers that say where that is.
+    // The rider: an arrow with its tip on the line, pointing down at where the ride is, and the two
+    // numbers that say where that is.
     let x = left + (right - left) * fraction(bar.position_m, bar.total_m);
     painter.add(egui::Shape::convex_polygon(
         vec![
-            egui::pos2(x, y - 12.0),
-            egui::pos2(x - 7.0, y + 6.0),
-            egui::pos2(x + 7.0, y + 6.0),
+            egui::pos2(x, line),
+            egui::pos2(x - MARK_W, line - MARK_H),
+            egui::pos2(x + MARK_W, line - MARK_H),
         ],
         YOU,
         Stroke::new(1.0, CASING),
@@ -191,6 +206,18 @@ mod tests {
         output
     }
 
+    /// The road, found by its colour — the one filled band the bar paints.
+    fn road_rect(output: &egui::FullOutput) -> Rect {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.fill == ROAD => Some(rect.rect),
+                _ => None,
+            })
+            .expect("the road is painted")
+    }
+
     fn bar(ghost_m: Option<f64>) -> Bar {
         Bar {
             total_m: 20_000.0,
@@ -233,6 +260,72 @@ mod tests {
             fraction(5_000.0, 0.0),
             0.0,
             "a route of nothing has no position"
+        );
+    }
+
+    /// The rider's arrow stands above the line with its single tip touching it: the line itself
+    /// stays clear, and the direction of travel is read at a glance.
+    #[test]
+    fn the_marker_stands_above_the_line_and_points_down_at_it() {
+        let output = draw(&bar(None));
+        let road = road_rect(&output);
+        let arrow = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Path(path) if path.points.len() == 3 && path.fill == YOU => {
+                    Some(path.points.clone())
+                }
+                _ => None,
+            })
+            .expect("the rider's arrow is painted");
+
+        let lowest =
+            arrow.iter().copied().fold(
+                arrow[0],
+                |low, point| if point.y > low.y { point } else { low },
+            );
+        assert!(
+            (lowest.y - road.min.y).abs() < 0.5,
+            "the tip sits on the line: {lowest:?} vs the line at {}",
+            road.min.y
+        );
+        assert_eq!(
+            arrow.iter().filter(|point| point.y < lowest.y).count(),
+            2,
+            "one tip, two corners above it: {arrow:?}"
+        );
+        assert!(
+            arrow.iter().all(|point| point.y <= road.min.y + 0.5),
+            "the whole arrow is above the line: {arrow:?}"
+        );
+    }
+
+    /// The ghost's ring hangs over the line too, standing on it rather than lying on the road.
+    #[test]
+    fn the_ghost_ring_stands_above_the_line() {
+        let output = draw(&bar(Some(3_000.0)));
+        let road = road_rect(&output);
+        let ring = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Circle(circle) if circle.radius >= 6.0 => Some(circle),
+                _ => None,
+            })
+            .expect("the ring is painted");
+
+        assert!(
+            ring.center.y < road.min.y,
+            "the ring is above the line: {:?} vs {}",
+            ring.center,
+            road.min.y
+        );
+        let bottom = ring.center.y + ring.radius;
+        assert!(
+            (bottom - road.min.y).abs() < 2.0,
+            "and it stands on it, not floating: bottom at {bottom}, line at {}",
+            road.min.y
         );
     }
 

@@ -354,10 +354,12 @@ announce. What it has is no location: the track is a straight line east of a poi
 north of Munich, so a map of it would be a picture of nothing.
 
 A profile ride therefore **shows no map**. The ride view draws the session as a line instead —
-the kilometres as ticks, an arrow where you are, the finish at the right, `x km / y km` on the
-left and `y km to go` on the right — and, once a reference ride exists on that profile, a ring in
-the route's own colour where *it* was at this moment: the same ghost a route ride gets as a ring on
-the map. Two rides on the same profile are two rides on the same route (the id comes from the
+the kilometres as ticks under it, the finish as a heavier tick carrying its word, `x km / y km` on
+the left and `y km to go` on the right — and where you are is an arrow **over** the line with its tip
+pointing down at it, so the line and its kilometre numbers stay the readable part and the one thing
+poking out over the top is you. Once a reference ride exists on that profile, a ring in
+the route's own colour where *it* was at this moment, hanging over the line the way the arrow does:
+the same ghost a route ride gets as a ring on the map. Two rides on the same profile are two rides on the same route (the id comes from the
 elevation profile), so a built-in session has a best time and a ghost from its first ride on. The
 elevation profile — the shape of the session — is the real part, and it stays where it was, under
 the map's place.
