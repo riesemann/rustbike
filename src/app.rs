@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use crate::ble::Role;
 use crate::ble::session::{Session, SessionEvent};
+use crate::compare::RouteReference;
 use crate::config::Config;
 use crate::record::{Recorder, RideMeta, RideSummary};
 use crate::ride::{Inputs, RideEngine, RideState};
@@ -427,6 +428,30 @@ fn status_line_text(parts: &[StatusPart]) -> String {
             },
         })
         .collect()
+}
+
+/// Where the best ride on the route was after `elapsed_s` of **its own moving
+/// time** — the position the map draws as a ring under the rider's own arrow.
+///
+/// Free rather than a method so the wiring can be pinned in a test without a window.
+/// The reference's moving time is the one number the two rides share: a pause on
+/// either side must not shift the comparison, which is also why the rider's side of
+/// it is `RideEngine::elapsed_s` (it only advances while moving).
+///
+/// `None` while there is no reference for this route, while the ride is still idle
+/// (at 0 s the best ride sits on the start dot, where a ring is noise rather than
+/// information), and when the reference's splits or the profile cannot answer.
+fn ghost_position(
+    reference: Option<&RouteReference>,
+    profile: &ElevationProfile,
+    state: RideState,
+    elapsed_s: f64,
+) -> Option<crate::geo::LatLon> {
+    if state == RideState::Idle {
+        return None;
+    }
+    let distance_m = reference?.distance_at(elapsed_s)?;
+    Some(profile.at_distance(distance_m)?.latlon)
 }
 
 /// How long a ticked step stays visible while it fades out.
@@ -2109,6 +2134,13 @@ impl eframe::App for RustbikeApp {
                     .profile
                     .heading_at(reading.distance_m, self.config.nav.heading_window_m),
             });
+            // The best ride's position in the same moment, drawn under the arrow.
+            let ghost = ghost_position(
+                self.reference.as_ref(),
+                &self.profile,
+                self.engine.state(),
+                self.engine.elapsed_s(),
+            );
             let style = self.config.map.clone();
             let response = map::show(
                 ui,
@@ -2117,6 +2149,7 @@ impl eframe::App for RustbikeApp {
                 Some(&self.route),
                 &style,
                 marker,
+                ghost,
             );
             if response.panned {
                 self.leave_nav();
@@ -2303,6 +2336,7 @@ fn format_duration(seconds: f64) -> String {
 mod tests {
     use super::*;
     use crate::geo::LatLon;
+    use crate::record::splits::BinSplits;
 
     fn hint(now_pct: f64, ahead_pct: f64) -> ShiftHint {
         ShiftHint { now_pct, ahead_pct }
@@ -2390,6 +2424,79 @@ mod tests {
         assert_eq!(
             status_line_text(&status_parts(RideState::Running, &devices, true)),
             "riding · trainer KICKR CORE 3684 OK · strap H6M 23038 OK · shifter Zwift Click OK · scanning"
+        );
+    }
+
+    /// The ghost ring on the map is the best ride's position at the rider's own
+    /// moving time — "where was it when I was this far into the ride?".
+    #[test]
+    fn the_ghost_stands_where_the_best_ride_was_at_this_moment() {
+        // A straight 1000 m route whose coordinate walks with the distance, so the
+        // position is checkable without a map or a window.
+        let samples: Vec<ProfileSample> = (0..=10)
+            .map(|i| {
+                let at = i as f64 * 100.0;
+                ProfileSample {
+                    distance_m: at,
+                    elevation_m: 100.0,
+                    gradient_pct: 0.0,
+                    segment: 0,
+                    latlon: LatLon::new(48.0 + at / 100_000.0, 11.0),
+                    elapsed_s: None,
+                }
+            })
+            .collect();
+        let profile = ElevationProfile {
+            samples,
+            total_distance_m: 1000.0,
+            ..ElevationProfile::default()
+        };
+        // 1000 m in 100 s, evenly paced: one split per 100 m bin.
+        let reference = RouteReference {
+            route_id: "route-a".into(),
+            bins: BinSplits {
+                size_m: 100.0,
+                count: 11,
+                split_s: (0..=10).map(|i| Some(i as f64 * 10.0)).collect(),
+            },
+            duration_s: 100.0,
+            distance_m: 1000.0,
+            started_at_unix: 1_700_000_000.0,
+        };
+        let at = |distance_m: f64| {
+            profile
+                .at_distance(distance_m)
+                .map(|reading| reading.latlon)
+        };
+
+        // Idle: no ghost. At 0 s the best ride is on the start dot, and a ring there
+        // is noise rather than information.
+        assert_eq!(
+            ghost_position(Some(&reference), &profile, RideState::Idle, 0.0),
+            None
+        );
+
+        // Half its time in, the best ride was halfway along: the ring stands there,
+        // not at the rider's position.
+        assert_eq!(
+            ghost_position(Some(&reference), &profile, RideState::Running, 50.0),
+            at(500.0)
+        );
+        // Past its own finish it waits at the finish instead of disappearing.
+        assert_eq!(
+            ghost_position(Some(&reference), &profile, RideState::Running, 140.0),
+            at(1000.0)
+        );
+        // A pause freezes the ghost with the rider's clock - the comparison is over
+        // moving time on both sides.
+        assert_eq!(
+            ghost_position(Some(&reference), &profile, RideState::Paused, 50.0),
+            ghost_position(Some(&reference), &profile, RideState::Running, 50.0)
+        );
+        // No reference ride on this route: there is nothing to ghost.
+        assert_eq!(
+            ghost_position(None, &profile, RideState::Running, 50.0),
+            None
         );
     }
 

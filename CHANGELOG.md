@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The best ride's position on the map.** While a ride runs on a route with an
+  archived best, the map draws where that ride was at this moment — an amber ring
+  under your own blue arrow, so "am I faster than last time?" is a glance instead of
+  a number: the ring ahead of you is a ride that is ahead of you. The comparison is
+  over moving time on both sides, so a pause freezes the ring with you; inside a
+  100 m bin the ring is interpolated (`RouteReference::distance_at`, the inverse of
+  the time lookup the delta uses) so it slides rather than steps, and past the
+  reference's own finish it waits at the finish instead of vanishing. It is a ring
+  and not a second arrow because the arrow means *you* — the one mark that follows
+  your legs. A route with no complete archived ride has no ring (the side panel
+  already says so). The route's own marker and the tile colours are untouched; the
+  ghost is drawn under the arrow, so your position is never hidden.
 - **The ride view records the ride.** A crash-safe journal is appended and
   flushed at 1 Hz while the ride runs, and when the ride ends the TCX plus its
   sidecar (route id and the 100 m distance-bin splits — TCX has no field for

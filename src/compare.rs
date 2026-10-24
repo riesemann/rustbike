@@ -101,6 +101,44 @@ impl RouteReference {
     pub fn delta(&self, distance_m: f64, elapsed_s: f64) -> Option<f64> {
         Some(elapsed_s - self.time_at(distance_m)?)
     }
+
+    /// Where the reference was after `elapsed_s` of its own moving time — the
+    /// inverse of [`Self::time_at`], and what a "ghost" marker on the map needs:
+    /// the rider's own clock is the one number both rides share.
+    ///
+    /// `None` when the splits say nothing at all. Before its start it is at
+    /// distance 0; **past its own finish it stays at its finish**, because that is
+    /// where it is — it got there first, and a marker that vanished the moment the
+    /// reference rode away would read as a bug.
+    ///
+    /// Linear inside a bin, like `time_at`, so the ghost slides instead of stepping
+    /// once per 100 m.
+    pub fn distance_at(&self, elapsed_s: f64) -> Option<f64> {
+        let size = self.bins.size_m.max(1.0);
+        // One entry per bin, walked rather than indexed: a ride that stopped inside
+        // a bin has holes in its raster, and `before` is the last known time.
+        let mut before: Option<(f64, f64)> = None; // (time, distance)
+        for (index, split) in self.bins.split_s.iter().enumerate() {
+            let Some(time) = *split else { continue };
+            let at = index as f64 * size;
+            if time <= elapsed_s {
+                before = Some((time, at));
+                continue;
+            }
+            // The first boundary past the rider's clock: interpolate between the two.
+            let (was_time, was_at) = before?;
+            return Some(interpolate(elapsed_s, was_time, was_at, time, at));
+        }
+        let (was_time, was_at) = before?;
+        // Past the last boundary: on the way to its own finish, or already there.
+        Some(interpolate(
+            elapsed_s.min(self.duration_s),
+            was_time,
+            was_at,
+            self.duration_s,
+            self.distance_m,
+        ))
+    }
 }
 
 /// The fastest complete ride of every route in `rides`, keyed by route id.
@@ -147,8 +185,9 @@ pub fn standing(ride: &RideEntry, reference: &RouteReference) -> Option<Standing
     Some(Standing::Gap(ride.meta.duration_s - reference.duration_s))
 }
 
-/// Linear between two known points; a zero-length span cannot be interpolated, so
-/// the earlier value stands.
+/// Linear between two known points, in either direction: `time_at` asks it for a
+/// time at a distance, `distance_at` for a distance at a time. A zero-length span
+/// cannot be interpolated, so the earlier value stands.
 fn interpolate(distance_m: f64, was: f64, was_time: f64, at: f64, time: f64) -> f64 {
     let span = at - was;
     if span <= 0.0 {
@@ -245,6 +284,47 @@ mod tests {
         // 5 s in: 10 s ahead.
         assert_eq!(reference.delta(150.0, 5.0), Some(-10.0));
         assert_eq!(reference.delta(1200.0, 5.0), None);
+    }
+
+    /// The ghost's position is the inverse of the reference's time: at the rider's
+    /// own clock, where was the best ride? Both directions have to agree, or the
+    /// marker and the delta would tell different stories about the same moment.
+    #[test]
+    fn the_reference_knows_where_it_was_at_a_given_time() {
+        // 1000 m in 100 s -> 10 s per 100 m bin.
+        let rides = vec![ride("route-a", 100.0, 1000.0)];
+        let reference = RouteReference::fastest(&rides, "route-a", 1000.0).unwrap();
+        assert_eq!(reference.distance_at(0.0), Some(0.0));
+        assert_eq!(reference.distance_at(10.0), Some(100.0));
+        assert_eq!(reference.distance_at(15.0), Some(150.0), "half a bin");
+        assert_eq!(reference.distance_at(100.0), Some(1000.0));
+        assert_eq!(
+            reference.distance_at(150.0),
+            Some(1000.0),
+            "past its own finish it is at its finish, not gone"
+        );
+
+        for elapsed in [1.0, 33.0, 57.5, 99.0] {
+            let at = reference.distance_at(elapsed).expect("a distance");
+            assert!(
+                (reference.time_at(at).expect("a time") - elapsed).abs() < 1e-9,
+                "round trip at {elapsed} s landed at {at} m"
+            );
+        }
+
+        // No splits at all: nothing to place, so no ghost.
+        let empty = RouteReference {
+            route_id: "route-a".into(),
+            bins: BinSplits {
+                size_m: 100.0,
+                count: 0,
+                split_s: Vec::new(),
+            },
+            duration_s: 0.0,
+            distance_m: 0.0,
+            started_at_unix: 0.0,
+        };
+        assert_eq!(empty.distance_at(5.0), None);
     }
 
     /// The history needs one reference per route, and it has to decide which rides

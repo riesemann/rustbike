@@ -131,6 +131,25 @@ read from the sidecars in `rides/` — no second index to keep in sync — so a 
 that is still being written is not in it yet, and a sidecar that cannot be read is
 named rather than dropped.
 
+While a ride on such a route is running, the map also shows **where the best ride
+was at that moment**: an amber ring, drawn under your own blue arrow. It answers
+"am I faster than last time?" by position instead of by reading a number — the ring
+ahead of you is a ride that is ahead of you. The comparison is over moving time on
+both sides (`space` freezes the ring with you), the ring is interpolated inside the
+100 m bins so it slides rather than steps, and past the reference's own finish it
+waits at the finish instead of vanishing. It needs a **complete** archived ride on
+that exact route: until one exists the side panel says so, and there is no ring.
+
+To see it without riding a whole route first, plant a reference ride headless —
+`--simulate` writes a normal archived ride in seconds, and the window then compares
+against it:
+
+```sh
+cargo run -- --simulate --speed 60 route.gpx    # plant a 60 km/h "best"
+cargo run -- --no-ble --speed 50 route.gpx      # ride it: the ring walks away ahead
+cargo run -- --no-ble --speed 70 route.gpx      # or catch it: the ring sits behind
+```
+
 At the end of the route the ride stops itself: a **`FINISHED`** banner names what
 happened and the file it went to, and the **end screen** replaces the map with the
 ride's numbers (time, distance, climbed, samples, average and maximum power,
