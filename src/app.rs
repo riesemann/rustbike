@@ -347,11 +347,10 @@ impl Devices {
 enum StatusPart {
     /// Text as it stands, separators included.
     Text(String),
-    /// The ride's state, the line's first word — the only part that says whether the
-    /// ride is moving at all, so it is the only part that gets a colour: green while
-    /// it is actually `riding`, plain for `idle`, `paused` and `finished`. Green is a
-    /// signal here; three states wearing it would make it decoration.
-    State { text: &'static str, riding: bool },
+    /// The ride's state — the line's first word. It carries the state itself rather
+    /// than a word plus a flag, so the word (`state_word`) and the colour
+    /// (`state_color`) cannot drift apart.
+    State(RideState),
     /// One BLE role with the device it is talking to — `None` while it is missing.
     ///
     /// The window paints a **green tick** or a **red cross** after it. Painted, not
@@ -374,6 +373,20 @@ fn state_word(state: RideState) -> &'static str {
     }
 }
 
+/// The colour the status line paints each state in, so the state is readable
+/// without reading: `idle` gray (nothing is running), `riding` the app's green,
+/// `paused` its amber (a stopped ride wants a glance), and `finished` a calm cyan
+/// of its own — the palette's blue is the playhead's and the position marker's, and
+/// sharing it would say "here I am" instead of "done".
+fn state_color(state: RideState) -> egui::Color32 {
+    match state {
+        RideState::Idle => egui::Color32::from_gray(150),
+        RideState::Running => STATUS_ONLINE,
+        RideState::Paused => HINT_AMBER,
+        RideState::Finished => egui::Color32::from_rgb(120, 200, 225),
+    }
+}
+
 /// The status line in parts: the ride's state, then what each of the three BLE roles
 /// is connected to, then `scanning` while it is.
 ///
@@ -385,10 +398,7 @@ fn state_word(state: RideState) -> &'static str {
 /// shows on the map — `r` retries it), and the climbs are what the AHEAD column is
 /// for; the terminal log has the detail (firmware, battery, rescan counters).
 fn status_parts(state: RideState, devices: &Devices, scanning: bool) -> Vec<StatusPart> {
-    let mut parts = vec![StatusPart::State {
-        text: state_word(state),
-        riding: state == RideState::Running,
-    }];
+    let mut parts = vec![StatusPart::State(state)];
     for (role, device) in devices.roles() {
         parts.push(StatusPart::Text(" · ".to_string()));
         parts.push(StatusPart::Role {
@@ -410,7 +420,7 @@ fn status_line_text(parts: &[StatusPart]) -> String {
         .iter()
         .map(|part| match part {
             StatusPart::Text(text) => text.clone(),
-            StatusPart::State { text, .. } => (*text).to_string(),
+            StatusPart::State(state) => state_word(*state).to_string(),
             StatusPart::Role { role, device } => match device {
                 Some(name) => format!("{role} {name} OK"),
                 None => format!("{role} x"),
@@ -1002,8 +1012,9 @@ impl RustbikeApp {
 
         // Status line, then the last few log lines.
         //
-        // What it carries: the ride's state (green while riding) and which of the
-        // three BLE roles is connected — the two things a rider glances at from the
+        // What it carries: the ride's state (each state in its own colour, so riding
+        // is green and a stopped ride amber at a glance) and which of the three BLE
+        // roles is connected — the two things a rider glances at from the
         // saddle. Nothing else. No "no Bluetooth: simulated drive at ..." and no "nav
         // view": the first repeats the SIMULATION line right below, the second is
         // visible in the tilted map itself. "scanning" stays — that one is feedback
@@ -1024,12 +1035,12 @@ impl RustbikeApp {
                     StatusPart::Text(text) => {
                         ui.label(egui::RichText::new(text).size(15.0 * scale));
                     }
-                    StatusPart::State { text, riding } => {
-                        let mut label = egui::RichText::new(*text).size(15.0 * scale);
-                        if *riding {
-                            label = label.color(STATUS_ONLINE);
-                        }
-                        ui.label(label);
+                    StatusPart::State(state) => {
+                        ui.label(
+                            egui::RichText::new(state_word(*state))
+                                .size(15.0 * scale)
+                                .color(state_color(*state)),
+                        );
                     }
                     StatusPart::Role { role, device } => match device {
                         Some(name) => {
@@ -2388,31 +2399,47 @@ mod tests {
         );
     }
 
-    /// The line's first word is the ride's state, and it is the one part the window
-    /// colours: green while the ride is running, plain in the three states that are
-    /// not a ride in progress.
+    /// The line's first word is the ride's state, and every state has its own colour —
+    /// that is the point of colouring them: green says riding at a glance, amber says
+    /// the ride is stopped.
     #[test]
-    fn the_state_word_is_the_line_s_first_part_and_only_rides_in_green() {
+    fn every_state_gets_its_own_word_and_colour() {
         let devices = Devices::default();
-        let parts = status_parts(RideState::Running, &devices, false);
-        match &parts[0] {
-            StatusPart::State { text, riding } => {
-                assert_eq!(*text, "riding");
-                assert!(riding, "a running ride is the green case");
+
+        assert_eq!(state_word(RideState::Running), "riding");
+        assert_eq!(state_word(RideState::Paused), "paused");
+        assert_eq!(
+            status_parts(RideState::Running, &devices, false)[0],
+            StatusPart::State(RideState::Running),
+            "the line must open with the state"
+        );
+
+        // Four states, four colours. Two sharing one would make the colour useless
+        // at exactly the glance it is for.
+        let states = [
+            RideState::Idle,
+            RideState::Running,
+            RideState::Paused,
+            RideState::Finished,
+        ];
+        for (i, a) in states.iter().enumerate() {
+            for b in &states[i + 1..] {
+                assert_ne!(
+                    state_color(*a),
+                    state_color(*b),
+                    "{a:?} and {b:?} wear the same colour"
+                );
             }
-            other => panic!("the line must open with the state, got {other:?}"),
         }
 
-        for state in [RideState::Idle, RideState::Paused, RideState::Finished] {
-            let parts = status_parts(state, &devices, false);
-            match &parts[0] {
-                StatusPart::State { text, riding } => {
-                    assert_eq!(*text, state_word(state));
-                    assert!(!riding, "{text} is not riding");
-                }
-                other => panic!("the line must open with the state, got {other:?}"),
-            }
-        }
+        // And the colour means something: riding is the green, idle the neutral one.
+        let riding = state_color(RideState::Running);
+        assert!(
+            riding.g() > riding.r() && riding.g() > riding.b(),
+            "riding should read green: {riding:?}"
+        );
+        let idle = state_color(RideState::Idle);
+        assert_eq!(idle.r(), idle.g(), "idle should read neutral: {idle:?}");
     }
 
     /// One role dropping leaves the other two alone — the Click shell drops and

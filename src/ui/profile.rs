@@ -152,9 +152,12 @@ pub fn show(
         FontId::proportional(10.0),
         Color32::from_gray(170),
     );
+    // Centred under the profile: it is a caption for the whole strip, and the two
+    // axis labels it would otherwise sit next to (the minimum elevation above it, the
+    // end distance at the right) belong to the axes, not to it.
     painter.text(
-        pos2(rect.min.x + 8.0, rect.max.y - 2.0),
-        egui::Align2::LEFT_BOTTOM,
+        pos2(rect.center().x, rect.max.y - 2.0),
+        egui::Align2::CENTER_BOTTOM,
         format!(
             "climbed {:.0} m · descended {:.0} m · steepest {:.1} %",
             profile.ascent_m, profile.descent_m, profile.max_gradient_pct
