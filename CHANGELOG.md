@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-10-24
 
 ### Added
 
@@ -28,23 +28,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gradient, and on a nearly flat route the old difficulty multiplier could not make a
   ride cost what the rider's real one does. `[surface] mode = "crr"` sends it in FTMS's
   Crr field instead (never both). `--surface` and `--difficulty` override one run.
-- **The gear line names the rider's own bike.** `[shifting] bike_m` (5.5 m for a gravel
-  bike, measured from an outdoor file as `speed / cadence`) is printed next to every gear, at
-  the start and on every shift, so the log says how far a gear is from the bike that the ride
-  should feel like. `default_gear` is 11 (6.0 m per turn, the rider's own "4 km/h too fast"
-  measured at his cadence).
-- **Metres per crank turn, in the log.** The trainer's speed follows cadence × gear
-  ratio, so the number that says whether a gear feels like the bike outside is ground per
-  pedal stroke: `[shifting] wheel_m` (the trainer's implied wheel, measured) times the gear
-  ratio, logged at the start of every ride and on every shift. A gravel bike is about
-  5.5 m; `default_gear` is 10 (ratio 2.04) rather than 13, which is what the ride outdoors
-  corresponds to.
+- **A gear line that says what the gear is worth against the rider's own bike.** A
+  trainer's reported speed follows **cadence × gear ratio** rather than the resistance it
+  applies (measured on a real ride: speed against cadence +0.86, against power -0.08, and a
+  flat 7.11 m per crank turn), so the number that decides whether the ride matches the road
+  is **ground per pedal stroke**: `[shifting] wheel_m` (the trainer's implied wheel, 2.72 m,
+  derived from that measurement) times the gear ratio, logged at the start of every ride and
+  on every shift — beside `bike_m`, the rider's own figure (5.5 m for a gravel bike, measured
+  from an outdoor file the same way, as `speed / cadence`). The comparison is the point: a
+  bare number cannot be acted on, and "4 km/h too fast" turned out to be 1.15 m per turn at
+  his cadence. `default_gear` is 11 (6.0 m per turn) instead of the previous 8.
+  **The gear is the speed and `d`/`D` is the effort** — two dials, each with its own job, and
+  a ride that feels too easy is a job for the resistance rather than for a harder gear, which
+  is how the speed stops matching the bike. `wheel_m` and `bike_m` are hints only; `0` in
+  either switches the hint off.
 - **The resistance can be tuned while riding, and what felt right sticks.** `d` takes
   0.1 % of constant rolling resistance off, `D` puts it on; the change reaches the trainer
   within a second, and when the ride ends the value is written back into the config as that
   surface's crr — in place, comments and all, and only if something actually changed. The
   start screen saves the same way for a difficulty or surface picked there. Faith in a
-  closed-firmware trainer model is not a calibration method; the rider's legs are.
+  closed-firmware trainer model is not a calibration method; the rider's legs are. On the test
+  route the rider's own settling point was `gravel` at 0.032 (+3.2 %) — the defaults stay as
+  they are, because the value is the rider's to find.
 - **The config file is written on first start**, as the commented template that always
   claimed to be — until now nothing ever created it, so there was no file to edit.
 - **The best ride's position on the map.** While a ride runs on a route with an
