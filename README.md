@@ -47,6 +47,7 @@ cargo run -- /path/to/route.gpx          # the ride view (map, profile, telemetr
 cargo run -- --probe --grade 3 --gear 8  # headless: connect the trainer, ride, shift
 cargo run -- --simulate route.gpx        # headless: write a TCX without hardware
 cargo run -- --check route.gpx           # headless: route summary only
+cargo run -- --history                   # headless: list the recorded rides
 cargo run -- --no-ble --speed 60 route.gpx   # the ride view, no Bluetooth, driving itself
 cargo run -- --probe --raw --scan 25         # headless: dump every frame, take 25 s to scan
 cargo run -- --probe --pucks right           # headless: talk to the right Click shell only
@@ -86,11 +87,17 @@ getting on the bike: the marker walks the route, the profile playhead follows,
 and the shifting hint runs through the whole profile. Handy for checking the
 layout — or for watching the whole route at 60 km/h in a few minutes.
 
-In the window: `space` pause/resume, `f` fit the route, `n` toggle the
-navigation view (course up, tilted), `r` retry failed tiles, `s` rescan for the
-shifter pucks (they only advertise once tapped), `+`/`-` shift a gear, `.`/`,`
-magnify/shrink the whole map (no zoom, so the tiles stay as they are). A drag
-pans and leaves the navigation view; the wheel zooms.
+In the window: `space` pause/resume, `h` the ride history, `f` fit the route, `n`
+toggle the navigation view (course up, tilted), `r` retry failed tiles, `s` rescan
+for the shifter pucks (they only advertise once tapped), `+`/`-` shift a gear,
+`.`/`,` magnify/shrink the whole map (no zoom, so the tiles stay as they are). A
+drag pans and leaves the navigation view; the wheel zooms.
+
+`h` (and `--history` on the command line) lists the archived rides, newest first:
+date and local time, route, distance, duration and the summary numbers. The list is
+read from the sidecars in `rides/` — no second index to keep in sync — so a ride
+that is still being written is not in it yet, and a sidecar that cannot be read is
+named rather than dropped.
 
 At the end of the route the ride stops itself: a **`FINISHED`** banner names what
 happened and the file it went to, and the **end screen** replaces the map with the

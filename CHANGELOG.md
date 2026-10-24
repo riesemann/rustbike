@@ -24,9 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   into the export directory — `[paths] export_dir`, default `<data_dir>/exports`.
   The ride itself stays in the history.
 - `[paths] export_dir` in the configuration (empty means `<data_dir>/exports`).
+- **A history list.** `h` in the window (and `--history` in the shell) shows every
+  archived ride, newest first, with date and local time, route, distance, duration
+  and the summary numbers. The sidecars in `rides/` **are** the index, so there is
+  no second database to keep in sync; a ride that is still being written is not
+  listed yet, and a sidecar that cannot be read is named instead of dropped.
 
 ### Changed
 
+- `time` gained its `local-offset` feature, so the history shows the rider's local
+  time rather than UTC (falling back to UTC if the system will not say).
 - Closing the window in the middle of a ride writes out what was ridden instead
   of leaving only the journal behind: a ride that is stopped early is still a
   ride, and only a journal is a file nobody reads back.
