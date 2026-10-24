@@ -9,7 +9,6 @@
 //! egui 0.36 hands the app a root `Ui` (its entry point is `App::ui`, not the
 //! older `update(ctx, frame)`) and panels are `egui::Panel::top/bottom(..)`.
 
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -294,9 +293,6 @@ fn summary_line(units: Units, summary: &RideSummary) -> String {
     parts.join(" · ")
 }
 
-/// How many log lines the status area keeps.
-const LOG_LINES: usize = 6;
-
 /// How long a ticked step stays visible while it fades out.
 const STEP_FADE_S: f32 = 5.0;
 
@@ -325,7 +321,6 @@ pub struct RustbikeApp {
 
     /// The live trainer session; `None` when BLE could not be started at all.
     session: Option<Session>,
-    log: VecDeque<String>,
     /// `Some(speed)` when `--no-ble` asked for a synthetic drive, so the window
     /// can be tested without hardware.
     sim_speed_kmh: Option<f64>,
@@ -457,7 +452,6 @@ impl RustbikeApp {
         let route_id = crate::record::route_id(&profile);
         let route_name = route.name.clone();
 
-        let mut log = VecDeque::new();
         // `--no-ble`: leave the radio alone and drive the ride ourselves. The
         // window can then be exercised end to end — map, profile, the shifting
         // hint walking through the route — without a trainer and without getting
@@ -466,14 +460,17 @@ impl RustbikeApp {
             Some(_) => None,
             None => match Session::start(&config, scan_seconds) {
                 Ok(session) => {
-                    log.push_back(format!(
-                        "scanning for \"{}\" ({} s) ...",
+                    // The window's checklist covers the start-up; the conversation
+                    // itself belongs in the terminal, next to everything else the
+                    // session logs.
+                    println!(
+                        "[00:00] scanning for \"{}\" ({} s) ...",
                         config.trainer.name_match, session.scan_seconds
-                    ));
+                    );
                     Some(session)
                 }
                 Err(err) => {
-                    log.push_back(format!("Bluetooth unavailable: {err:#}"));
+                    println!("[00:00] Bluetooth unavailable: {err:#}");
                     None
                 }
             },
@@ -489,7 +486,6 @@ impl RustbikeApp {
             tiles,
             engine,
             session,
-            log,
             last_error: None,
             checklist: vec![
                 Step {
@@ -568,18 +564,14 @@ impl RustbikeApp {
     }
 
     fn note(&mut self, text: String) {
-        // Also to stdout: with the window up, the terminal is the only place the
-        // BLE conversation can be read (and piped into a log file). Timestamped
-        // with the ride's own clock, because "the link keeps dropping" is only
-        // answerable as "dropping every 40 seconds" — and a log that cannot say
-        // when is a log that cannot say why.
+        // To stdout only: the terminal is where the BLE conversation is read (and
+        // piped into a log file), and the window keeps the ride's own numbers
+        // instead of repeating the commentary. Timestamped with the ride's own
+        // clock, because "the link keeps dropping" is only answerable as "dropping
+        // every 40 seconds" — and a log that cannot say when is a log that cannot
+        // say why.
         let elapsed = self.started.elapsed().as_secs();
-        let text = format!("[{:02}:{:02}] {text}", elapsed / 60, elapsed % 60);
-        println!("{text}");
-        self.log.push_back(text);
-        while self.log.len() > LOG_LINES {
-            self.log.pop_front();
-        }
+        println!("[{:02}:{:02}] {text}", elapsed / 60, elapsed % 60);
     }
 
     /// Drain the BLE session and update what the UI shows.
@@ -892,37 +884,30 @@ impl RustbikeApp {
             self.climbs.climbs.len(),
             self.tiles.loaded()
         );
-        if !self.live() {
-            status.push_str(&format!(
-                " · no Bluetooth: simulated drive at {:.0} km/h",
-                self.fallback_speed_kmh()
-            ));
-        } else if self
-            .session
-            .as_ref()
-            .is_some_and(|session| session.is_scanning())
+        // No "no Bluetooth: simulated drive at ..." and no "nav view" here: the
+        // first repeats the SIMULATION line right below, the second is visible in
+        // the tilted map itself. "scanning" stays — that one is feedback about the
+        // ride's own hardware.
+        if self.live()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.is_scanning())
         {
             status.push_str(" · scanning");
-        }
-        if self.nav_enabled {
-            status.push_str(" · nav view");
         }
         ui.label(egui::RichText::new(status).size(15.0 * scale));
         self.checklist_ui(ui, scale);
         self.finish_ui(ui, scale);
-        // A fault stays visible for good; the running commentary is only there
-        // until the ride is under way.
+        // The running commentary lives in the terminal, where it can be piped and
+        // searched; the window would only repeat it. A fault is the exception and
+        // stays visible for good.
         if let Some(error) = &self.last_error {
             ui.label(
                 egui::RichText::new(error)
                     .size(14.0 * scale)
                     .color(egui::Color32::from_rgb(235, 110, 100)),
             );
-        }
-        if self.ready_at.is_none() {
-            for line in &self.log {
-                ui.label(egui::RichText::new(line).size(12.0 * scale).weak());
-            }
         }
     }
 
@@ -1272,23 +1257,6 @@ impl RustbikeApp {
                 egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20),
             );
         }
-
-        // Say how much it is stretched: an exaggeration nobody mentions is a
-        // misreading waiting to happen.
-        let exaggeration = ((rect.height() * 0.80 / elevation_span as f32)
-            / (rect.width() / span as f32))
-            .max(0.1);
-        ui.label(
-            egui::RichText::new(format!(
-                "{:.0} m behind, {:.0} m ahead - {:.0}-{:.0} m - vertical x{exaggeration:.0}",
-                position - from,
-                to - position,
-                min_elevation,
-                max_elevation
-            ))
-            .weak()
-            .size(11.0 * scale),
-        );
     }
 
     /// The start-up steps: pending ones listed, finished ones ticked and faded
