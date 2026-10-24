@@ -55,7 +55,9 @@ pub fn show(
     steep_max_pct: f64,
     playhead_m: Option<f64>,
 ) -> ProfileResponse {
-    // Clickable as well as hoverable: a click seeks the ride.
+    // Hoverable as well as clickable: the pointer drives the readout below, and the
+    // response goes back to the caller — the ride view reads its hover and nothing
+    // else, so no click seeks the ride today.
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
     let painter = ui.painter_at(rect);
 

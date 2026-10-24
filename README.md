@@ -90,11 +90,34 @@ getting on the bike: the marker walks the route, the profile playhead follows,
 and the shifting hint runs through the whole profile. Handy for checking the
 layout — or for watching the whole route at 60 km/h in a few minutes.
 
-In the window: `space` pause/resume, `h` the ride history, `f` fit the route, `n`
-toggle the navigation view (course up, tilted), `r` retry failed tiles, `s` rescan
-for the shifter pucks (they only advertise once tapped), `+`/`-` shift a gear,
-`.`/`,` magnify/shrink the whole map (no zoom, so the tiles stay as they are). A
-drag pans and leaves the navigation view; the wheel zooms.
+### Keys and mouse
+
+Everything the window listens to, and nothing else — the ride starts itself when
+the window opens, so there is no "go" key:
+
+```
+space    pause / resume. Idle or finished, it starts a new ride (with a fresh
+         ride file); a finished ride's banner goes with it
+h        the ride history, newest first — and Escape gets back out of it
+f        fit the route into the map (leaves the navigation view)
+n        the navigation view: course up, tilted
+r        retry tiles that failed to load
+s        rescan for the shifter pucks (they only advertise once tapped)
++  =     one gear harder
+-        one gear easier
+.  ]     magnify the whole map — no zoom, so the tiles stay as they are
+,  [     shrink the whole map
+```
+
+Shifting from the keyboard needs a session (any BLE connection): the gears live
+in the app, so `+`/`-` work even without a puck, but `--no-ble` has no session
+and no gears. `.`/`,` are unshifted on a German keyboard; `[`/`]` need AltGr
+there, which is why they are only the fallback.
+
+The mouse: the wheel zooms the map, a drag pans it — and leaves the navigation
+view. On the end screen the two buttons export the ride and open the history.
+The elevation strip answers to the pointer with a readout that follows it; it
+does **not** seek the ride.
 
 `h` (and `--history` on the command line) lists the archived rides, newest first:
 date and local time, route, distance, duration and the summary numbers. Each ride
