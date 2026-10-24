@@ -33,6 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `units::format_duration` is the one place a duration is formatted (the
   headless path had its own copy).
 
+### Fixed
+
+- **A second ride on the same route works.** `space` after a ride had ended
+  resumed the engine standing on the last metre of the route, so the new ride was
+  finished on its very first tick: the map flashed up and was gone again. The
+  ride is restarted now — position, both clocks, the ramped grade and both send
+  timers go back to zero — and a test pins that the ride is not over on its first
+  tick.
+
 ## [0.1.0] - 2026-10-24
 
 First version: the ride path of the prototype (M1–M3 of the plan). A GPX route is
