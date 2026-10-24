@@ -146,9 +146,31 @@ impl RideEngine {
         self.grade_sent_pct
     }
 
-    /// Start (or resume from Idle/Finished) the ride.
+    /// Start (or resume) the ride — the position stays where it is.
+    ///
+    /// From `Finished` that means the ride is standing on the last metre of the
+    /// route, so the very next tick ends it again. A **new** ride on the same
+    /// route is [`Self::restart`].
     pub fn start(&mut self) {
         self.state = RideState::Running;
+    }
+
+    /// Start a new ride on the same route: everything but the profile goes back
+    /// to zero.
+    ///
+    /// `start` only resumes, and from the end of the route resuming is over
+    /// before it began — the ride finishes on the first tick, which the rider
+    /// sees as a map that flashes up and is gone again. A second ride on the same
+    /// route is a normal thing to do, so it gets a real reset: position, clocks,
+    /// the ramped grade and both send timers.
+    pub fn restart(&mut self) {
+        self.state = RideState::Running;
+        self.position_m = 0.0;
+        self.wall_s = 0.0;
+        self.elapsed_s = 0.0;
+        self.grade_sent_pct = 0.0;
+        self.since_sample = 0.0;
+        self.since_grade = 0.0;
     }
 
     pub fn pause(&mut self) {
@@ -418,6 +440,39 @@ mod tests {
         }
         assert_eq!(engine.state(), RideState::Finished);
         assert!(engine.position_m() >= total);
+    }
+
+    /// A second ride on the same route. `start` from the end of the route is over
+    /// before it began — the rider saw the map flash up and vanish again — so the
+    /// engine has to be restarted for real.
+    #[test]
+    fn restarting_a_finished_ride_starts_the_route_over() {
+        let route = ramp_route(0, 40, 0, 10.0, 10.0);
+        let mut engine = engine(&route, 1.0);
+        engine.start();
+        for _ in 0..80 {
+            engine.tick(1.0, inputs(30.0));
+        }
+        assert_eq!(
+            engine.state(),
+            RideState::Finished,
+            "the ride must have run to the end first"
+        );
+
+        engine.restart();
+        assert_eq!(engine.state(), RideState::Running);
+        assert_eq!(engine.position_m(), 0.0);
+        assert_eq!(engine.elapsed_s(), 0.0);
+        assert_eq!(engine.grade_sent_pct(), 0.0);
+
+        let tick = engine.tick(1.0, inputs(30.0));
+        assert_eq!(
+            engine.state(),
+            RideState::Running,
+            "the new ride must not be over on its first tick"
+        );
+        assert!(engine.position_m() > 0.0, "it moves again");
+        assert!(tick.sample.is_some(), "and it records again");
     }
 
     #[test]

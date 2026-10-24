@@ -1576,7 +1576,10 @@ impl RustbikeApp {
                     RideState::Running => self.engine.pause(),
                     RideState::Paused => self.engine.resume(),
                     _ => {
-                        self.engine.start();
+                        // A new ride, not a resume: from the end of the route
+                        // resuming is over before it began (the map flashes up
+                        // and is gone again), so the engine gets a real reset.
+                        self.engine.restart();
                         // A finished ride leaves its banner up; a new one takes
                         // it down (and gets a fresh log line at its own end) and
                         // starts a new ride file.
