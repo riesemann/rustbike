@@ -242,6 +242,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   down while the HUD was up. The app now repeats the request for a few frames after a switch, in both
   modes, and only ever while the window is *smaller* than what the mode wants: the shrinking request
   that enters the HUD is never re-asserted, so a rider who resizes the HUD by hand is not fought with.
+  Asking is still only a *hint*, though: KWin holds a size request back for a window the rider has just
+  resized by hand and applies it the next time *he* touches the window ("das Fenster bleibt klein, bis
+  ich an der Fenstergröße ein paar Pixel ziehe, dann springt es auf die ca. 1590x688"), so the app asks
+  for the rider's size as a **minimum** as well — a constraint the compositor has to enforce, because a
+  window below its own minimum is invalid — and lets go of it as soon as the window is that size.
 - **A round trip through the compact HUD left the profile strip as an empty sliver, then too small.**
   Switching back gives the window its old size, but the first full-view frame is still laid out in the
   HUD's 124 px tall window — and egui remembers the size it laid out, so the panel came back with the

@@ -2396,6 +2396,16 @@ impl RustbikeApp {
     /// rider sees changes here: the size, the decorations, the level and the title. On
     /// Wayland the level is a no-op in `winit` and the decorations are the compositor's
     /// business — the README says which of the two the rider has to set up.
+    /// The smallest the window may be in the mode it is in: the full view is not allowed to be small,
+    /// the HUD has to be allowed to be.
+    fn mode_min_size(&self) -> egui::Vec2 {
+        if self.overlay {
+            egui::vec2(crate::ui::overlay::MIN_W, crate::ui::overlay::MIN_H)
+        } else {
+            egui::vec2(1280.0, 720.0)
+        }
+    }
+
     /// The size of the window egui is drawing into, in points.
     ///
     /// Deliberately **not** `ViewportInfo::inner_rect`: that is what the compositor reports and eframe
@@ -2434,11 +2444,7 @@ impl RustbikeApp {
         // The minimum has to travel with the mode: the full view is not allowed to be small, the
         // HUD has to be allowed to be — and the minimum applies to the window, so it has to be
         // lowered *before* the size is asked for.
-        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(if overlay {
-            egui::vec2(crate::ui::overlay::MIN_W, crate::ui::overlay::MIN_H)
-        } else {
-            egui::vec2(1280.0, 720.0)
-        }));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(self.mode_min_size()));
         if let Some(size) = size {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
         }
@@ -2487,22 +2493,29 @@ impl RustbikeApp {
         let Some(asked) = self.window_size else {
             return;
         };
-        let Some(current) = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()))
-        else {
+        let Some(current) = Self::window_size_now(ctx) else {
             return;
         };
         if current.x >= asked.x - 1.0 && current.y >= asked.y - 1.0 {
-            // It is where the mode wants it — or further, because the rider went there himself.
+            // It is where the mode wants it — or further, because the rider went there himself. Let go
+            // of the constraint that got it there and give the mode's own minimum back.
             if (current.x - asked.x).abs() <= 2.0 && (current.y - asked.y).abs() <= 2.0 {
                 self.note(format!(
                     "window: {:.0}x{:.0}, what the mode asked for is up",
                     current.x, current.y
                 ));
             }
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(self.mode_min_size()));
             self.window_settle = 0;
             return;
         }
+        // Still too small — so ask, and **constrain**. A size request is only a hint: KWin holds it back
+        // for a window the rider has just resized by hand and applies it the next time *he* touches the
+        // window ("das Fenster bleibt klein, bis ich an der Fenstergröße ein paar Pixel ziehe, dann
+        // springt es auf die ca. 1590x688"). A minimum size is not a hint but a constraint — the window
+        // would be invalid below it — so the compositor has to enforce it.
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(asked));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(asked));
     }
 
     fn track_window_size(&mut self, ctx: &egui::Context) {
@@ -3867,6 +3880,19 @@ mod tests {
             .fold(0.0f32, f32::max)
     }
 
+    /// The minimum sizes the app asked for: a *constraint* the compositor has to enforce, unlike a
+    /// plain size request, which it may hold back.
+    fn min_sizes(frame: &Frame) -> Vec<egui::Vec2> {
+        frame
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::ViewportCommand::MinInnerSize(size) => Some(*size),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn asked_sizes(frame: &Frame) -> Vec<egui::Vec2> {
         frame
             .commands
@@ -3929,13 +3955,37 @@ mod tests {
             asked_sizes(&squeezed)
         );
 
-        // And the frame the rider is looking at: the strip is back where it was, and nothing is asked
-        // for any more.
+        // And it goes on asking on the frames after that, because one request is not enough: a
+        // compositor may drop or clamp it — and KWin holds a size *request* back entirely for a window
+        // the rider has resized by hand, applying it only the next time the rider touches the window
+        // ("das Fenster bleibt klein, bis ich an der Fenstergröße ein paar Pixel ziehe, dann springt es
+        // auf die ca. 1590x688").
+        let again = ride_frame(&ctx, hud, &mut app);
+        assert!(
+            asked_sizes(&again).contains(&big.size()),
+            "the app asks again while the window is still the HUD's: {:?}",
+            asked_sizes(&again)
+        );
+        // Asking is not enough, so the app also **constrains**: the same size as a minimum, which the
+        // compositor has to enforce, because a window below its own minimum is invalid.
+        assert!(
+            min_sizes(&again).contains(&big.size()),
+            "the app constrains the window to the rider's size while it is still small: {:?}",
+            min_sizes(&again)
+        );
+
+        // And the frame the rider is looking at: the strip is back where it was, nothing is asked for,
+        // and the constraint is let go of again (so the window can be resized down as usual).
         let arrived = ride_frame(&ctx, big, &mut app);
         assert!(
             asked_sizes(&arrived).is_empty(),
             "the window is where the mode wants it: {:?}",
             asked_sizes(&arrived)
+        );
+        assert!(
+            !min_sizes(&arrived).contains(&big.size()),
+            "and the constraint is let go of once the window is there: {:?}",
+            min_sizes(&arrived)
         );
         assert!(
             strip_height(&arrived) >= configured - 40.0,
