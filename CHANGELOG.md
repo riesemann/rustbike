@@ -43,9 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **The status line shows the BLE connection state**: each of the three roles
-  (trainer, strap, shifter) with the device it is talking to, or a dash while it is
-  missing — a dropped puck is visible in the window instead of only in the terminal
-  log. The gear left the line (the telemetry tiles carry it); the detail (firmware,
+  (trainer, strap, shifter) with the device it is talking to and a **green tick**,
+  or a **red cross** while it is missing — a dropped puck is visible in the window
+  instead of only in the terminal log. The marks are painted, not typed: egui's
+  default font set has neither a check mark nor a cross. The gear left the line (the telemetry tiles carry it); the detail (firmware,
   battery, packet counts, rescan counters) stays in the log.
 - The end screen dropped its footer (the directory the ride lives in and the key
   that starts the next one); the paths and the keys are in the README.

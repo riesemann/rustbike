@@ -271,29 +271,6 @@ fn now_unix() -> f64 {
 /// a chest strap "avg 0 bpm · max 0 bpm" would read as a measurement, and the
 /// rider would believe his heart had stopped. Empty when there is nothing to
 /// say (a ride that ended before the first sample).
-/// The status line: the ride's state, what the three BLE roles are connected to,
-/// and what the route offers.
-///
-/// Built here rather than in the draw code because it is a string with a shape
-/// worth pinning in a test — a status line that quietly loses a role is worse than
-/// no status line.
-fn status_line(
-    state: &str,
-    devices: &Devices,
-    climbs: usize,
-    tiles: usize,
-    scanning: bool,
-) -> String {
-    let mut line = format!(
-        "{state} · {} · {climbs} climb(s) · {tiles} tiles",
-        devices.line()
-    );
-    if scanning {
-        line.push_str(" · scanning");
-    }
-    line
-}
-
 fn summary_line(units: Units, summary: &RideSummary) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(avg) = summary.avg_power_w {
@@ -355,21 +332,75 @@ impl Devices {
         *self = Self::default();
     }
 
-    /// The middle of the status line: each role with its device, or a dash while
-    /// it is missing — a dash is a fact, and a role that is not mentioned at all
-    /// would read as "fine".
-    fn line(&self) -> String {
-        let part = |role: &str, name: &Option<String>| match name {
-            Some(name) => format!("{role} {name}"),
-            None => format!("{role} -"),
-        };
-        format!(
-            "{} · {} · {}",
-            part("trainer", &self.trainer),
-            part("strap", &self.strap),
-            part("shifter", &self.shifter)
-        )
+    /// The three roles in the order the status line shows them.
+    fn roles(&self) -> [(&'static str, &Option<String>); 3] {
+        [
+            ("trainer", &self.trainer),
+            ("strap", &self.strap),
+            ("shifter", &self.shifter),
+        ]
     }
+}
+
+/// One piece of the status line.
+#[derive(Debug, PartialEq)]
+enum StatusPart {
+    /// Text as it stands, separators included.
+    Text(String),
+    /// One BLE role with the device it is talking to — `None` while it is missing.
+    ///
+    /// The window paints a **green tick** or a **red cross** after it. Painted, not
+    /// typed: egui's default font set has neither a check mark nor a cross (pitfall
+    /// no. 1 in the notes), and a status line arriving as boxes would be worse than
+    /// no status line.
+    Role {
+        role: &'static str,
+        device: Option<String>,
+    },
+}
+
+/// The status line in parts: the ride's state, what each of the three BLE roles is
+/// connected to, and what the route offers.
+///
+/// Built here rather than in the draw code because it is a line with a shape worth
+/// pinning in a test — a status line that quietly loses a role is worse than none.
+fn status_parts(
+    state: &str,
+    devices: &Devices,
+    climbs: usize,
+    tiles: usize,
+    scanning: bool,
+) -> Vec<StatusPart> {
+    let mut parts = vec![StatusPart::Text(format!("{state} · "))];
+    for (role, device) in devices.roles() {
+        parts.push(StatusPart::Role {
+            role,
+            device: device.clone(),
+        });
+        parts.push(StatusPart::Text(" · ".to_string()));
+    }
+    let mut tail = format!("{climbs} climb(s) · {tiles} tiles");
+    if scanning {
+        tail.push_str(" · scanning");
+    }
+    parts.push(StatusPart::Text(tail));
+    parts
+}
+
+/// The whole line as text — the tests' view of it, where the painted marks stand
+/// for `x` (red cross) and `OK` (green tick). Test-only: the window paints them.
+#[cfg(test)]
+fn status_line_text(parts: &[StatusPart]) -> String {
+    parts
+        .iter()
+        .map(|part| match part {
+            StatusPart::Text(text) => text.clone(),
+            StatusPart::Role { role, device } => match device {
+                Some(name) => format!("{role} {name} OK"),
+                None => format!("{role} x"),
+            },
+        })
+        .collect()
 }
 
 /// How long a ticked step stays visible while it fades out.
@@ -972,14 +1003,38 @@ impl RustbikeApp {
                 .session
                 .as_ref()
                 .is_some_and(|session| session.is_scanning());
-        let status = status_line(
+        let parts = status_parts(
             state,
             &self.devices,
             self.climbs.climbs.len(),
             self.tiles.loaded(),
             scanning,
         );
-        ui.label(egui::RichText::new(status).size(15.0 * scale));
+        // One wrapped row so a long line (three devices, a route with climbs) still
+        // breaks where the window is narrow; no item spacing, because the text
+        // parts carry their own separators.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for part in &parts {
+                match part {
+                    StatusPart::Text(text) => {
+                        ui.label(egui::RichText::new(text).size(15.0 * scale));
+                    }
+                    StatusPart::Role { role, device } => match device {
+                        Some(name) => {
+                            ui.label(
+                                egui::RichText::new(format!("{role} {name} ")).size(15.0 * scale),
+                            );
+                            tick_marker(ui, 15.0 * scale, STATUS_ONLINE);
+                        }
+                        None => {
+                            ui.label(egui::RichText::new(format!("{role} ")).size(15.0 * scale));
+                            cross_marker(ui, 15.0 * scale, STATUS_OFFLINE);
+                        }
+                    },
+                }
+            }
+        });
         self.checklist_ui(ui, scale);
         self.finish_ui(ui, scale);
         // The running commentary lives in the terminal, where it can be piped and
@@ -2167,6 +2222,34 @@ fn lerp_colour(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 
     )
 }
 
+/// Green: this device is connected.
+const STATUS_ONLINE: egui::Color32 = egui::Color32::from_rgb(90, 210, 110);
+/// Red: this device is not (or no longer) connected.
+const STATUS_OFFLINE: egui::Color32 = egui::Color32::from_rgb(235, 110, 100);
+
+/// A cross drawn with two strokes: the status line's mark for a device that is not
+/// there. Painted for the same reason as the tick below.
+fn cross_marker(ui: &mut egui::Ui, size: f32, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let stroke = egui::Stroke::new((size * 0.16).max(1.5), color);
+    let pad = size * 0.18;
+    let painter = ui.painter();
+    painter.line_segment(
+        [
+            egui::pos2(rect.min.x + pad, rect.min.y + pad),
+            egui::pos2(rect.max.x - pad, rect.max.y - pad),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(rect.max.x - pad, rect.min.y + pad),
+            egui::pos2(rect.min.x + pad, rect.max.y - pad),
+        ],
+        stroke,
+    );
+}
+
 /// A tick drawn with two strokes — see [`RustbikeApp::checklist_ui`] for why it
 /// is not a font glyph.
 fn tick_marker(ui: &mut egui::Ui, size: f32, color: egui::Color32) {
@@ -2272,51 +2355,49 @@ mod tests {
         assert_eq!(fallback_speed(None), SYNTHETIC_SPEED_KMH);
     }
 
-    /// The status line as a whole, including the case a rider meets on a simulated
-    /// ride: no session at all, so all three roles read as missing rather than
-    /// disappearing.
+    /// The status line as a whole, in the text form the marks stand for: `OK` is
+    /// the green tick the window paints, `x` the red cross.
+    ///
+    /// The simulated ride is the case with no session at all: all three roles have
+    /// to read as missing rather than disappearing.
     #[test]
     fn the_status_line_names_the_devices_of_the_session() {
         let mut devices = Devices::default();
         assert_eq!(
-            status_line("riding", &devices, 0, 197, false),
-            "riding · trainer - · strap - · shifter - · 0 climb(s) · 197 tiles"
+            status_line_text(&status_parts("riding", &devices, 0, 135, false)),
+            "riding · trainer x · strap x · shifter x · 0 climb(s) · 135 tiles"
         );
 
         devices.joined(Role::Trainer, "KICKR CORE 3684");
         devices.joined(Role::Strap, "H6M 23038");
         devices.joined(Role::Controller, "Zwift Click");
         assert_eq!(
-            status_line("riding", &devices, 12, 208, true),
-            "riding · trainer KICKR CORE 3684 · strap H6M 23038 · shifter Zwift Click · 12 climb(s) · 208 tiles · scanning"
+            status_line_text(&status_parts("riding", &devices, 12, 208, true)),
+            "riding · trainer KICKR CORE 3684 OK · strap H6M 23038 OK · shifter Zwift Click OK · 12 climb(s) · 208 tiles · scanning"
         );
     }
 
-    /// The status line's middle: three roles, each with its device or a dash —
-    /// a missing device has to be visible as missing, not as silence.
+    /// One role dropping leaves the other two alone — the Click shell drops and
+    /// reconnects every few minutes on a real ride, and that is the moment the line
+    /// has to be legible.
     #[test]
-    fn the_status_line_names_what_is_connected() {
+    fn a_lost_device_goes_red_without_taking_the_others_with_it() {
         let mut devices = Devices::default();
-        assert_eq!(devices.line(), "trainer - · strap - · shifter -");
-
         devices.joined(Role::Trainer, "KICKR CORE 3684");
         devices.joined(Role::Strap, "H6M 23038");
         devices.joined(Role::Controller, "Zwift Click v2 (right shell)");
-        assert_eq!(
-            devices.line(),
-            "trainer KICKR CORE 3684 · strap H6M 23038 · shifter Zwift Click v2 (right shell)"
-        );
-
-        // One role dropping leaves the other two alone.
         devices.lost(Role::Strap);
         assert_eq!(
-            devices.line(),
-            "trainer KICKR CORE 3684 · strap - · shifter Zwift Click v2 (right shell)"
+            status_line_text(&status_parts("riding", &devices, 12, 208, false)),
+            "riding · trainer KICKR CORE 3684 OK · strap x · shifter Zwift Click v2 (right shell) OK · 12 climb(s) · 208 tiles"
         );
 
         // A session that goes down takes all three with it.
         devices.clear();
-        assert_eq!(devices.line(), "trainer - · strap - · shifter -");
+        assert_eq!(
+            status_line_text(&status_parts("riding", &devices, 12, 208, false)),
+            "riding · trainer x · strap x · shifter x · 12 climb(s) · 208 tiles"
+        );
     }
 
     #[test]
