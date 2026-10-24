@@ -10,15 +10,15 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.1.0** — first release; the prototype's ride path (M1–M3) is complete. Verified
-on one bike: a full ride of 33:46 over the whole route, 1358 accepted slope
-updates, shifting used all the way through. Since then `main` has grown the
-recorder, the ride summary, the end screen with its export button, a history list,
-the best-time comparison with the reference marker on the map, and the start screen
-(route library, import, and the surface the ride is ridden on) — all inside M4,
-which is not released yet. M5 (Strava upload) and M6 (Windows/macOS) are still
-ahead; what this version does *not* deliver is listed under *Known limitations* in
-[CHANGELOG.md](CHANGELOG.md).
+**0.4.0** — the ride path (M1–M3) and the M4 surface are in: the recorder with its
+summary and end screen, the history list, the best-time comparison with the reference
+marker on the map, the start screen (route library, import, the surface the ride is
+ridden on, **training profiles** — virtual sessions that need no shifting — and a
+settings page for the constants), and the **compact HUD** for laying over a video.
+Verified on one bike: a full ride of 33:46 over the whole route, 1358 accepted slope
+updates, shifting used all the way through. M5 (Strava upload) and M6 (Windows/macOS)
+are still ahead; what this version does *not* deliver is listed under *Known
+limitations* in [CHANGELOG.md](CHANGELOG.md).
 
 The project is assembled from three proven prototypes:
 

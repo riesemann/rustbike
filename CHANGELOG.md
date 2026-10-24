@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-10-24
 
 ### Added
 
@@ -41,8 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it, since a shorter ride is not a faster one.
 - **The HUD carries the cadence as a big number**, next to the watts, because that is where a rider
   looks when the effort is the thing being set: six cells across the middle now (speed, watts,
-  cadence, time, distance, gear), with heart rate and the gradient small underneath. The default
-  window is 620 x 124, wide enough for the six in one row; resized narrower, they wrap as before.
+  cadence, time, distance, gear), with the heart rate — and nothing else — small underneath. The
+  default window is 620 x 124, wide enough for the six in one row; resized narrower, they wrap as
+  before.
 
 - **Training profiles on the start screen.** Four built-in sessions above the rider's own files —
   `Flat 20 km`, `Rolling 40 km`, `Climb 10 km` and `Intervals 3 x 2 km` — each a list of stretches
@@ -54,6 +55,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing, and the elevation profile is the real part. One selection runs through the profiles and
   the files, `enter` rides whichever row is chosen, and an empty library now opens on a profile
   instead of on nothing.
+
+### Changed
+
+- **The compact HUD no longer shows a gradient.** The number the app has is the grade it *sent the
+  trainer* — the route's gradient after the surface's constant offset (gravel is +3.2 %) — so on a flat
+  route in gravel the HUD read `grade +3.5 %`, which is exactly what it is not. The full view's `Grade`
+  cell in the telemetry row keeps it, where there is room to know what the number is, and the log prints
+  it as before; the HUD's small line now carries only the heart rate, when a strap reports one.
+
+### Fixed
+
+- **The window kept the compact HUD's size when it was the rider who had resized the HUD.** The app
+  read the window size from `ViewportInfo::inner_rect`, which is what the *compositor* reports and which
+  eframe leaves empty on Wayland — so it never learned the rider's size at all and asked for an invented
+  1920x1080 on the way out of the HUD. It now reads the area egui is drawing into (and invents nothing:
+  with no size known it asks for none). On top of that, one resize request was never enough — a
+  compositor can drop or clamp it, and the counter that was meant to watch for that was only counted
+  down while the HUD was up. The app now repeats the request for a few frames after a switch, in both
+  modes, and only ever while the window is *smaller* than what the mode wants: the shrinking request
+  that enters the HUD is never re-asserted, so a rider who resizes the HUD by hand is not fought with.
+  Asking is still only a *hint*, though: KWin holds a size request back for a window the rider has just
+  resized by hand and applies it the next time *he* touches the window ("das Fenster bleibt klein, bis
+  ich an der Fenstergröße ein paar Pixel ziehe, dann springt es auf die ca. 1590x688"), so the app asks
+  for the rider's size as a **minimum** as well — a constraint the compositor has to enforce, because a
+  window below its own minimum is invalid — and lets go of it as soon as the window is that size.
+- **A round trip through the compact HUD left the profile strip as an empty sliver, then too small.**
+  Switching back gives the window its old size, but the first full-view frame is still laid out in the
+  HUD's 124 px tall window — and egui remembers the size it laid out, so the panel came back with the
+  15 px it had in that squeezed frame. The resizable panels now have a floor, and that floor is the
+  **configured** size (220 px for the profile strip, 340 px for the side column): a squeeze can only
+  clamp back up to what the config asks for, so the strip returns at its height instead of a sliver or
+  a token 60 px. The rider can still drag a panel bigger.
 
 ## [0.3.0] - 2026-10-24
 
@@ -231,37 +264,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `units::format_duration` is the one place a duration is formatted (the
   headless path had its own copy).
 
-### Changed
-
-- **The compact HUD no longer shows a gradient.** The number the app has is the grade it *sent the
-  trainer* — the route's gradient after the surface's constant offset (gravel is +3.2 %) — so on a flat
-  route in gravel the HUD read `grade +3.5 %`, which is exactly what it is not. The full view's `Grade`
-  cell in the telemetry row keeps it, where there is room to know what the number is, and the log prints
-  it as before; the HUD's small line now carries only the heart rate, when a strap reports one.
-
 ### Fixed
-
-- **The window kept the compact HUD's size when it was the rider who had resized the HUD.** The app
-  read the window size from `ViewportInfo::inner_rect`, which is what the *compositor* reports and which
-  eframe leaves empty on Wayland — so it never learned the rider's size at all and asked for an invented
-  1920x1080 on the way out of the HUD. It now reads the area egui is drawing into (and invents nothing:
-  with no size known it asks for none). On top of that, one resize request was never enough — a
-  compositor can drop or clamp it, and the counter that was meant to watch for that was only counted
-  down while the HUD was up. The app now repeats the request for a few frames after a switch, in both
-  modes, and only ever while the window is *smaller* than what the mode wants: the shrinking request
-  that enters the HUD is never re-asserted, so a rider who resizes the HUD by hand is not fought with.
-  Asking is still only a *hint*, though: KWin holds a size request back for a window the rider has just
-  resized by hand and applies it the next time *he* touches the window ("das Fenster bleibt klein, bis
-  ich an der Fenstergröße ein paar Pixel ziehe, dann springt es auf die ca. 1590x688"), so the app asks
-  for the rider's size as a **minimum** as well — a constraint the compositor has to enforce, because a
-  window below its own minimum is invalid — and lets go of it as soon as the window is that size.
-- **A round trip through the compact HUD left the profile strip as an empty sliver, then too small.**
-  Switching back gives the window its old size, but the first full-view frame is still laid out in the
-  HUD's 124 px tall window — and egui remembers the size it laid out, so the panel came back with the
-  15 px it had in that squeezed frame. The resizable panels now have a floor, and that floor is the
-  **configured** size (220 px for the profile strip, 340 px for the side column): a squeeze can only
-  clamp back up to what the config asks for, so the strip returns at its height instead of a sliver or
-  a token 60 px. The rider can still drag a panel bigger.
 
 - **A second ride on the same route works.** `space` after a ride had ended
   resumed the engine standing on the last metre of the route, so the new ride was
