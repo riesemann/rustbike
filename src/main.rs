@@ -11,6 +11,7 @@ use eframe::egui;
 
 use rustbike::ble::probe::ProbeOptions;
 use rustbike::cli::Args;
+use rustbike::compare;
 use rustbike::config::Config;
 use rustbike::history;
 use rustbike::record;
@@ -205,6 +206,7 @@ fn print_history(config: &Config, units: Units) -> Result<()> {
         return Ok(());
     }
     let offset = history::local_offset();
+    let bests = compare::fastest_per_route(&history.rides);
     println!(
         "{} ride(s) in {} - {} in total",
         history.rides.len(),
@@ -235,6 +237,17 @@ fn print_history(config: &Config, units: Units) -> Result<()> {
                 "  {} up",
                 units.format_elevation(summary.ascent_m)
             ));
+        }
+        // Where it stands against the best of its route; a ride that stopped early
+        // gets nothing, because a shorter ride is not a faster one.
+        if let Some(reference) = bests.get(&meta.route_id) {
+            match compare::standing(ride, reference) {
+                Some(compare::Standing::Best) => line.push_str("  best"),
+                Some(compare::Standing::Gap(delta)) => {
+                    line.push_str(&format!("  {}", Units::format_delta(delta)));
+                }
+                None => {}
+            }
         }
         println!("{line}");
     }

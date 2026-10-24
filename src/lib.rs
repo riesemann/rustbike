@@ -7,6 +7,7 @@ pub mod app;
 pub mod awake;
 pub mod ble;
 pub mod cli;
+pub mod compare;
 pub mod config;
 pub mod geo;
 pub mod history;

@@ -150,6 +150,16 @@ impl Units {
             format!("{minutes}:{secs:02}")
         }
     }
+
+    /// A signed duration, e.g. `+0:12` (behind) or `-1:05` (ahead).
+    ///
+    /// A delta that rounds to zero reads as `+0:00`, never as `-0:00`: a minus
+    /// sign on a zero-second difference reads as a loss that did not happen.
+    pub fn format_delta(seconds: f64) -> String {
+        let rounded = seconds.round();
+        let sign = if rounded < 0.0 { "-" } else { "+" };
+        format!("{sign}{}", Self::format_duration(rounded.abs()))
+    }
 }
 
 #[cfg(test)]
@@ -214,5 +224,16 @@ mod tests {
         assert_eq!(Units::format_duration(3600.0), "1:00:00");
         assert_eq!(Units::format_duration(3725.4), "1:02:05");
         assert_eq!(Units::format_duration(-3.0), "0:00", "never negative");
+    }
+
+    /// The delta of the best-time comparison: signed, and a difference that
+    /// rounds away is a plus, not a minus.
+    #[test]
+    fn a_delta_carries_its_sign() {
+        assert_eq!(Units::format_delta(12.4), "+0:12", "behind");
+        assert_eq!(Units::format_delta(-65.0), "-1:05", "ahead");
+        assert_eq!(Units::format_delta(-0.4), "+0:00", "not a minus zero");
+        assert_eq!(Units::format_delta(0.0), "+0:00");
+        assert_eq!(Units::format_delta(-3725.0), "-1:02:05", "past the hour");
     }
 }

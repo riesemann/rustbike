@@ -369,6 +369,17 @@ pub struct RustbikeApp {
     history: Option<crate::history::History>,
     /// Whether the history is in the place of the map / end screen right now.
     history_open: bool,
+    /// The best complete ride on **this** route, if there is one: what the ride
+    /// view compares against. Reloaded when a ride is written, so a new best is
+    /// the reference straight away.
+    reference: Option<crate::compare::RouteReference>,
+    /// The best ride of every route in the archive, for the history list (route id
+    /// -> fastest complete ride). Filled when the list is opened.
+    references: std::collections::HashMap<String, crate::compare::RouteReference>,
+    /// How *this* ride ended against the best from before it (seconds, negative =
+    /// faster). Taken when the ride finishes — before the reference is reloaded, or
+    /// a new best would compare against itself — and shown on the end screen.
+    finish_vs_best: Option<f64>,
     /// Recording failed (a full disk, no permission): say it once and keep
     /// riding instead of retrying on every frame.
     record_failed: bool,
@@ -510,6 +521,9 @@ impl RustbikeApp {
             exported: None,
             history: None,
             history_open: false,
+            reference: None,
+            references: std::collections::HashMap::new(),
+            finish_vs_best: None,
             record_failed: false,
             nav_enabled,
             nav_zoom,
@@ -520,6 +534,9 @@ impl RustbikeApp {
             awake: crate::awake::WakeHold::new(keep_awake),
             started: Instant::now(),
         };
+        // What this route has seen so far: the best complete ride is what the
+        // ride view compares against.
+        app.refresh_reference();
         // Seed the running average from the road under the wheels, or the hint
         // would spend its first half-minute creeping towards the truth.
         if let Some(hint) = app.shift_hint() {
@@ -755,11 +772,21 @@ impl RustbikeApp {
         if self.engine.state() == RideState::Finished && !self.finish_noted {
             self.finish_noted = true;
             let units = Units::from_name(&self.config.ui.units);
-            self.note(format!(
+            // The finish line carries the comparison when there is one: "did I beat
+            // it?" is the question a rider asks the moment the route ends.
+            let mut line = format!(
                 "finish - {} in {}",
                 units.format_distance(self.engine.position_m()),
                 Units::format_duration(self.engine.elapsed_s())
-            ));
+            );
+            let vs_best = self.reference.as_ref().and_then(|reference| {
+                reference.delta(self.engine.position_m(), self.engine.elapsed_s())
+            });
+            if let Some(delta) = vs_best {
+                line.push_str(&format!(" ({} vs best)", Units::format_delta(delta)));
+            }
+            self.finish_vs_best = vs_best;
+            self.note(line);
             self.finish_recording();
             // One more frame: a finished ride repaints for no other reason, and
             // the banner is drawn in this frame's panels.
@@ -949,12 +976,62 @@ impl RustbikeApp {
         ui.add_space(20.0);
         ui.separator();
         ui.label(egui::RichText::new("BEST TIME").weak().size(13.0 * scale));
-        ui.label(
-            egui::RichText::new("no ride recorded on this route yet")
-                .weak()
-                .italics()
-                .size(14.0 * scale),
-        );
+        match &self.reference {
+            Some(reference) => {
+                ui.label(
+                    egui::RichText::new(Units::format_duration(reference.duration_s))
+                        .strong()
+                        .size(34.0 * scale),
+                );
+                let when = crate::history::format_started(
+                    reference.started_at_unix,
+                    crate::history::local_offset(),
+                );
+                ui.label(
+                    egui::RichText::new(format!("the ride from {when}"))
+                        .weak()
+                        .size(13.0 * scale),
+                );
+                ui.add_space(6.0);
+                // Where the rider stands *right now*, measured over distance (so a
+                // pause does not push him back) and interpolated inside the bin (so
+                // the number moves instead of stepping every 100 m).
+                match reference.delta(self.engine.position_m(), self.engine.elapsed_s()) {
+                    Some(delta) => {
+                        let text = Units::format_delta(delta);
+                        let ahead = text.starts_with('-');
+                        ui.label(egui::RichText::new(text).strong().size(28.0 * scale).color(
+                            if ahead {
+                                egui::Color32::from_rgb(120, 230, 140)
+                            } else {
+                                egui::Color32::from_rgb(235, 140, 70)
+                            },
+                        ));
+                        ui.label(
+                            egui::RichText::new(if ahead { "ahead" } else { "behind" })
+                                .weak()
+                                .size(13.0 * scale),
+                        );
+                    }
+                    // Past what the reference covered: nothing to compare.
+                    None => {
+                        ui.label(
+                            egui::RichText::new("past your best ride's end")
+                                .weak()
+                                .size(14.0 * scale),
+                        );
+                    }
+                }
+            }
+            None => {
+                ui.label(
+                    egui::RichText::new("no complete ride on this route yet - finish one and it becomes the reference")
+                        .weak()
+                        .italics()
+                        .size(14.0 * scale),
+                );
+            }
+        }
     }
 
     /// What the route does over the next [`SHIFT_LOOKAHEAD_FAR_M`]: the
@@ -1447,6 +1524,39 @@ impl RustbikeApp {
             ],
         );
 
+        // "Did I beat it?" — against the best ride from *before* this one, so a new
+        // best does not compare against itself.
+        if let Some(delta) = self.finish_vs_best {
+            ui.add_space(18.0);
+            let (text, colour) = if delta < -0.5 {
+                (
+                    format!(
+                        "new best — {} faster than your previous best",
+                        Units::format_duration(-delta)
+                    ),
+                    egui::Color32::from_rgb(120, 230, 140),
+                )
+            } else if delta > 0.5 {
+                (
+                    format!("{} vs your best", Units::format_delta(delta)),
+                    egui::Color32::from_rgb(235, 140, 70),
+                )
+            } else {
+                (
+                    "dead level with your best".to_string(),
+                    egui::Color32::from_rgb(240, 205, 70),
+                )
+            };
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new(text)
+                        .strong()
+                        .size(22.0 * scale)
+                        .color(colour),
+                );
+            });
+        }
+
         ui.add_space(24.0);
         ui.separator();
         ui.add_space(14.0);
@@ -1536,6 +1646,8 @@ impl RustbikeApp {
                     self.note(summary);
                 }
                 self.finished = Some(done);
+                // A ride that just became the best is the new reference.
+                self.refresh_reference();
             }
             Err(err) => {
                 let text = format!(
@@ -1582,6 +1694,30 @@ impl RustbikeApp {
         }
     }
 
+    /// Reload the reference ride for this route — the fastest complete ride in the
+    /// archive. Called at start-up and again whenever a ride is written, so a new
+    /// best becomes the reference immediately.
+    fn refresh_reference(&mut self) {
+        let dir = self.config.data_dir().join("rides");
+        self.reference = match crate::history::list_rides(&dir) {
+            Ok(history) => crate::compare::RouteReference::fastest(
+                &history.rides,
+                &self.route_id,
+                self.profile.total_distance_m,
+            ),
+            Err(err) => {
+                self.note(format!("no reference ride ({err:#})"));
+                None
+            }
+        };
+        if let Some(reference) = &self.reference {
+            self.note(format!(
+                "reference: your best ride on this route, {}",
+                Units::format_duration(reference.duration_s)
+            ));
+        }
+    }
+
     /// Show or hide the ride list.
     ///
     /// Read fresh on every open, never cached: a ride that was finished a moment
@@ -1607,6 +1743,8 @@ impl RustbikeApp {
                         String::new()
                     }
                 ));
+                // One reference per route, for the "best"/"+0:12" marks in the list.
+                self.references = crate::compare::fastest_per_route(&history.rides);
                 self.history = Some(history);
             }
             Err(err) => {
@@ -1656,6 +1794,7 @@ impl RustbikeApp {
                     .weak(),
             );
         }
+        let bests = &self.references;
         egui::ScrollArea::vertical().show(ui, |ui| {
             for ride in &history.rides {
                 let meta = &ride.meta;
@@ -1682,7 +1821,32 @@ impl RustbikeApp {
                         units.format_elevation(summary.ascent_m)
                     ));
                 }
-                ui.label(egui::RichText::new(line).size(17.0 * scale));
+                // Against the best of the same route: the best ride says so, a
+                // complete ride gets its gap, and a ride that stopped early gets
+                // nothing - a shorter ride is not a faster one.
+                let mut colour = None;
+                if let Some(reference) = bests.get(&meta.route_id) {
+                    match crate::compare::standing(ride, reference) {
+                        Some(crate::compare::Standing::Best) => {
+                            line.push_str("   best");
+                            colour = Some(egui::Color32::from_rgb(240, 205, 70));
+                        }
+                        Some(crate::compare::Standing::Gap(delta)) => {
+                            line.push_str(&format!("   {}", Units::format_delta(delta)));
+                            colour = Some(if delta <= 0.0 {
+                                egui::Color32::from_rgb(120, 230, 140)
+                            } else {
+                                egui::Color32::from_rgb(235, 140, 70)
+                            });
+                        }
+                        None => {}
+                    }
+                }
+                let text = egui::RichText::new(line).size(17.0 * scale);
+                ui.label(match colour {
+                    Some(colour) => text.color(colour),
+                    None => text,
+                });
                 ui.add_space(4.0);
             }
             // A ride that cannot be read is named, not hidden: the file is on
@@ -1726,6 +1890,7 @@ impl RustbikeApp {
                         // starts a new ride file.
                         self.finish_noted = false;
                         self.finished = None;
+                        self.finish_vs_best = None;
                         self.save_failed = false;
                         self.exported = None;
                         self.record_failed = false;
