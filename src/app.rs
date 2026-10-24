@@ -16,6 +16,7 @@ use std::time::Instant;
 use crate::ble::Role;
 use crate::ble::session::{Session, SessionEvent};
 use crate::config::Config;
+use crate::record::{Recorder, RideMeta};
 use crate::ride::{Inputs, RideEngine, RideState};
 use crate::route::Route;
 use crate::route::climb::ClimbList;
@@ -258,6 +259,12 @@ fn fallback_speed(sim_speed_kmh: Option<f64>) -> f64 {
     sim_speed_kmh.unwrap_or(SYNTHETIC_SPEED_KMH)
 }
 
+/// Wall-clock seconds since the epoch — the ride file's name and the timestamp
+/// in its metadata. Written once per ride, at the moment the ride starts.
+fn now_unix() -> f64 {
+    time::OffsetDateTime::now_utc().unix_timestamp() as f64
+}
+
 /// How many log lines the status area keeps.
 const LOG_LINES: usize = 6;
 
@@ -310,6 +317,22 @@ pub struct RustbikeApp {
     /// Whether the end of the route has been announced (once, in the log; the
     /// banner itself follows the engine's state).
     finish_noted: bool,
+    /// The difficulty this ride is scaled with (`--difficulty`, already resolved
+    /// against the config) — the ride's metadata records it.
+    difficulty: f64,
+    /// The route's stable id (a hash of its profile), so every ride recorded on
+    /// this route can be recognised again later.
+    route_id: String,
+    route_name: Option<String>,
+    /// The ride being written, while one is running. The journal is appended at
+    /// 1 Hz and flushed, so a crash costs the last second, not the ride.
+    recorder: Option<Recorder>,
+    /// Where the finished ride went (or why it could not be written), for the
+    /// finish banner and the log.
+    saved_ride: Option<String>,
+    /// Recording failed (a full disk, no permission): say it once and keep
+    /// riding instead of retrying on every frame.
+    record_failed: bool,
 
     nav_enabled: bool,
     nav_zoom: u8,
@@ -378,6 +401,11 @@ impl RustbikeApp {
         // marker, with one it stands still until the rider pedals.
         engine.start();
         let nav_enabled = config.nav.enabled;
+        // Computed once: the id is a hash of the whole profile, and every ride
+        // recorded on this route has to carry the same one (that is what makes
+        // the best-time comparison a lookup later).
+        let route_id = crate::record::route_id(&profile);
+        let route_name = route.name.clone();
 
         let mut log = VecDeque::new();
         // `--no-ble`: leave the radio alone and drive the ride ourselves. The
@@ -434,6 +462,12 @@ impl RustbikeApp {
             ready_at: None,
             slope_held_noted: false,
             finish_noted: false,
+            difficulty,
+            route_id,
+            route_name,
+            recorder: None,
+            saved_ride: None,
+            record_failed: false,
             nav_enabled,
             nav_zoom,
             fit_pending: true,
@@ -624,6 +658,26 @@ impl RustbikeApp {
                 },
             };
             let tick = self.engine.tick(dt, inputs);
+            // The recorder hangs off the ride, not off a menu: a ride that is
+            // under way is a ride that is being written.
+            if self.recorder.is_none() && !self.record_failed {
+                self.start_recording();
+            }
+            let mut write_error = None;
+            if let Some(sample) = tick.sample
+                && let Some(recorder) = self.recorder.as_mut()
+            {
+                write_error = recorder.record(sample).err();
+            }
+            if let Some(err) = write_error {
+                // The journal write failed mid-ride (a full or unmounted disk).
+                // Write out what was ridden instead of losing it, and say so.
+                self.record_failed = true;
+                let text = format!("the journal write failed: {err:#}");
+                self.note(format!("error: {text}"));
+                self.last_error = Some(text);
+                self.finish_recording();
+            }
             if let Some(grade) = tick.grade {
                 // The slope may only go out once the handshake finished.
                 let ready = self
@@ -663,6 +717,7 @@ impl RustbikeApp {
                 units.format_distance(self.engine.position_m()),
                 crate::units::Units::format_duration(self.engine.elapsed_s())
             ));
+            self.finish_recording();
             // One more frame: a finished ride repaints for no other reason, and
             // the banner is drawn in this frame's panels.
             ctx.request_repaint();
@@ -1215,6 +1270,83 @@ impl RustbikeApp {
             .size(18.0 * scale)
             .color(egui::Color32::from_gray(205)),
         );
+        // Whether the ride is on disk is part of "the ride is over" — a banner
+        // that stays silent about it would leave the rider guessing.
+        if let Some(line) = &self.saved_ride {
+            ui.label(egui::RichText::new(line).size(15.0 * scale).weak());
+        }
+    }
+
+    /// Open the recorder for the ride that has just started.
+    ///
+    /// The journal goes to `<data_dir>/rides/` and is written while the ride
+    /// runs, so the samples are on disk from the first second: a crash, a closed
+    /// window or a route abandoned early must not cost the whole ride.
+    fn start_recording(&mut self) {
+        let dir = self.config.data_dir().join("rides");
+        let meta = RideMeta::new(
+            self.route_id.clone(),
+            self.route_name.clone(),
+            now_unix(),
+            self.difficulty,
+            self.config.record.record_gps,
+            self.profile.total_distance_m,
+            self.config.profile.bin_size_m,
+        );
+        match Recorder::create(&dir, meta, self.config.profile.bin_size_m) {
+            Ok(recorder) => {
+                self.note(format!(
+                    "recording to {}",
+                    recorder.journal_path().display()
+                ));
+                self.recorder = Some(recorder);
+            }
+            Err(err) => {
+                // A ride without a file beats no ride: say it once and keep
+                // riding rather than retrying on every frame.
+                self.record_failed = true;
+                let text = format!("this ride cannot be recorded: {err:#}");
+                self.note(format!("error: {text}"));
+                self.last_error = Some(text);
+            }
+        }
+    }
+
+    /// Write the ride out — the TCX next to its journal, plus the sidecar with
+    /// the route id and the distance-bin splits.
+    fn finish_recording(&mut self) {
+        let Some(recorder) = self.recorder.take() else {
+            return;
+        };
+        let samples = recorder.samples().len();
+        let journal = recorder.journal_path().to_path_buf();
+        match recorder.finalize() {
+            Ok(done) => {
+                let units = crate::units::Units::from_name(&self.config.ui.units);
+                self.note(format!(
+                    "ride written: {} ({samples} samples, {} in {})",
+                    done.tcx.display(),
+                    units.format_distance(done.meta.distance_m),
+                    crate::units::Units::format_duration(done.meta.duration_s)
+                ));
+                let name = done
+                    .tcx
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| done.tcx.display().to_string());
+                self.saved_ride = Some(format!("saved as {name}"));
+            }
+            Err(err) => {
+                let text = format!(
+                    "cannot write the ride: {err:#} (the journal is kept: {})",
+                    journal.display()
+                );
+                self.note(format!("error: {text}"));
+                self.last_error = Some(text);
+                self.saved_ride = Some("not saved - see the error above".into());
+            }
+        }
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
@@ -1229,8 +1361,11 @@ impl RustbikeApp {
                     _ => {
                         self.engine.start();
                         // A finished ride leaves its banner up; a new one takes
-                        // it down (and gets a fresh log line at its own end).
+                        // it down (and gets a fresh log line at its own end) and
+                        // starts a new ride file.
                         self.finish_noted = false;
+                        self.saved_ride = None;
+                        self.record_failed = false;
                     }
                 }
             }
@@ -1290,6 +1425,13 @@ impl RustbikeApp {
 }
 
 impl eframe::App for RustbikeApp {
+    /// Called once on shutdown: a ride that is still open (the route never
+    /// ended, `space` was never pressed) is written out now — leaving only the
+    /// journal behind would mean a file nobody reads back.
+    fn on_exit(&mut self) {
+        self.finish_recording();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 

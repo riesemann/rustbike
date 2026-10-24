@@ -48,6 +48,39 @@ pub struct Finalized {
     pub meta: RideMeta,
 }
 
+impl RideMeta {
+    /// The metadata of a ride that is about to start.
+    ///
+    /// `distance_m`, `duration_s` and the bins are placeholders until
+    /// [`Recorder::finalize`] fills them from the samples — they cannot be known
+    /// at the start, and a ride that never reaches the end keeps them.
+    pub fn new(
+        route_id: String,
+        route_name: Option<String>,
+        started_at_unix: f64,
+        difficulty: f64,
+        record_gps: bool,
+        total_distance_m: f64,
+        bin_size_m: f64,
+    ) -> Self {
+        Self {
+            route_id,
+            route_name,
+            started_at_unix,
+            difficulty,
+            record_gps,
+            total_distance_m,
+            distance_m: 0.0,
+            duration_s: 0.0,
+            bins: BinSplits {
+                size_m: bin_size_m,
+                count: 1,
+                split_s: vec![None],
+            },
+        }
+    }
+}
+
 /// A stable id for a route: an FNV-1a hash of the profile's rounded
 /// `(distance, elevation)` shape, so two files of the same route get the same id
 /// regardless of formatting or file name. (Not `DefaultHasher` — that is not
@@ -158,21 +191,15 @@ pub fn replay(
     out_dir: &Path,
 ) -> Result<Finalized> {
     let total_distance_m = profile.total_distance_m;
-    let meta = RideMeta {
-        route_id: route_id(&profile),
+    let meta = RideMeta::new(
+        route_id(&profile),
         route_name,
         started_at_unix,
         difficulty,
         record_gps,
         total_distance_m,
-        distance_m: 0.0,
-        duration_s: 0.0,
-        bins: BinSplits {
-            size_m: bin_size_m,
-            count: 1,
-            split_s: vec![None],
-        },
-    };
+        bin_size_m,
+    );
     let mut recorder = Recorder::create(out_dir, meta, bin_size_m)?;
     let mut engine = RideEngine::new(profile, ride_cfg, difficulty, record_gps);
     engine.start();
@@ -214,4 +241,34 @@ pub fn simulate_frames(profile: &ElevationProfile, speed_kmh: f64) -> Vec<InputF
             },
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ride's metadata starts as a placeholder: the numbers only exist once
+    /// the samples do. Pinned because `finalize` overwrites them — and a wrong
+    /// placeholder (an empty bin raster, say) would ship in every ride that
+    /// never reaches the end of its route.
+    #[test]
+    fn a_started_ride_carries_the_route_and_placeholder_numbers() {
+        let meta = RideMeta::new(
+            "abc123".into(),
+            Some("Vils".into()),
+            1_700_000_000.0,
+            0.5,
+            true,
+            5180.0,
+            100.0,
+        );
+        assert_eq!(meta.route_id, "abc123");
+        assert_eq!(meta.route_name.as_deref(), Some("Vils"));
+        assert_eq!(meta.total_distance_m, 5180.0);
+        assert_eq!(meta.distance_m, 0.0, "nothing ridden yet");
+        assert_eq!(meta.duration_s, 0.0, "nothing ridden yet");
+        assert_eq!(meta.difficulty, 0.5);
+        assert_eq!(meta.bins.size_m, 100.0);
+        assert_eq!(meta.bins.count, 1, "one open bin until the samples arrive");
+    }
 }

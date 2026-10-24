@@ -177,7 +177,7 @@ fn run_recording(
     println!(
         "  {} · moving {} · route_id {}",
         units.format_distance(finished.meta.distance_m),
-        format_duration(finished.meta.duration_s),
+        Units::format_duration(finished.meta.duration_s),
         finished.meta.route_id,
     );
     Ok(())
@@ -203,16 +203,6 @@ fn read_frames(path: &std::path::Path) -> Result<Vec<InputFrame>> {
 
 fn now_unix() -> f64 {
     time::OffsetDateTime::now_utc().unix_timestamp() as f64
-}
-
-fn format_duration(seconds: f64) -> String {
-    let total = seconds.round() as u64;
-    let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
 }
 
 fn print_summary(
