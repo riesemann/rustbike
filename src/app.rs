@@ -2377,8 +2377,7 @@ impl RustbikeApp {
                 self.config.ui.overlay_width, self.config.ui.overlay_height
             ));
         } else {
-            let was = ctx
-                .input(|input| input.viewport().inner_rect.map(|rect| rect.size()))
+            let was = Self::window_size_now(ctx)
                 .map(|size| format!("{:.0}x{:.0}", size.x, size.y))
                 .unwrap_or_else(|| "?".to_owned());
             let wants = self
@@ -2397,6 +2396,17 @@ impl RustbikeApp {
     /// rider sees changes here: the size, the decorations, the level and the title. On
     /// Wayland the level is a no-op in `winit` and the decorations are the compositor's
     /// business — the README says which of the two the rider has to set up.
+    /// The size of the window egui is drawing into, in points.
+    ///
+    /// Deliberately **not** `ViewportInfo::inner_rect`: that is what the compositor reports and eframe
+    /// leaves it empty on Wayland — the rider's log said exactly that, `the window was ?`, so the app
+    /// never learned his size and invented 1920x1080 on the way out of the HUD. The area egui draws
+    /// into is always there, and `ViewportCommand::InnerSize` takes the same unit.
+    fn window_size_now(ctx: &egui::Context) -> Option<egui::Vec2> {
+        let size = ctx.input(|input| input.viewport_rect().size());
+        (size.x > 1.0 && size.y > 1.0).then_some(size)
+    }
+
     fn sync_window(&mut self, ctx: &egui::Context) {
         if self.window_mode == Some(self.overlay) {
             return;
@@ -2411,13 +2421,15 @@ impl RustbikeApp {
         let overlay = self.overlay;
         let size = if overlay {
             // Remember what to come back to: the rider's own window size, not a default.
-            self.full_size = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()));
-            egui::vec2(
+            self.full_size = Self::window_size_now(ctx).or(self.full_size);
+            Some(egui::vec2(
                 self.config.ui.overlay_width.max(crate::ui::overlay::MIN_W),
                 self.config.ui.overlay_height.max(crate::ui::overlay::MIN_H),
-            )
+            ))
         } else {
-            self.full_size.unwrap_or(egui::vec2(1920.0, 1080.0))
+            // The size the rider had before the HUD. If it is not known, nothing is asked for — the
+            // window is already his, and a made-up size is a resize he did not ask for.
+            self.full_size
         };
         // The minimum has to travel with the mode: the full view is not allowed to be small, the
         // HUD has to be allowed to be — and the minimum applies to the window, so it has to be
@@ -2427,7 +2439,9 @@ impl RustbikeApp {
         } else {
             egui::vec2(1280.0, 720.0)
         }));
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        if let Some(size) = size {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!overlay));
         ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if overlay {
             egui::WindowLevel::AlwaysOnTop
@@ -2446,7 +2460,7 @@ impl RustbikeApp {
             overlay && self.overlay_passthrough,
         ));
         self.window_mode = Some(overlay);
-        self.window_size = Some(size);
+        self.window_size = size;
         self.window_settle = SETTLE_FRAMES;
     }
 
@@ -2493,14 +2507,22 @@ impl RustbikeApp {
 
     fn track_window_size(&mut self, ctx: &egui::Context) {
         if !self.overlay {
+            // In the full view the rider's own size is what to remember, so the next trip into the HUD
+            // comes back to it — but not while the window is still settling after a switch, or the
+            // HUD's size would be remembered as the rider's.
+            if self.window_settle == 0
+                && self.window_mode == Some(false)
+                && let Some(current) = Self::window_size_now(ctx)
+            {
+                self.full_size = Some(current);
+            }
             return;
         }
         if self.window_settle > 0 {
             // Still asking for the mode's own size ([`Self::nudge_window_size`] counts this down).
             return;
         }
-        let Some(current) = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()))
-        else {
+        let Some(current) = Self::window_size_now(ctx) else {
             return;
         };
         let last_frame = self.last_size;
@@ -3809,16 +3831,9 @@ mod tests {
     fn ride_frame(ctx: &egui::Context, rect: egui::Rect, app: &mut RustbikeApp) -> Frame {
         let mut output = ctx.run_ui(
             egui::RawInput {
+                // Only `screen_rect`, which is what eframe fills: no `inner_rect`, because the
+                // compositor does not report one on Wayland (that was the bug).
                 screen_rect: Some(rect),
-                viewports: [(
-                    egui::ViewportId::ROOT,
-                    egui::ViewportInfo {
-                        inner_rect: Some(rect),
-                        ..Default::default()
-                    },
-                )]
-                .into_iter()
-                .collect(),
                 ..Default::default()
             },
             |ui| app.draw(ui),

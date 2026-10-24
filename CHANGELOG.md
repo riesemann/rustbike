@@ -233,12 +233,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **The window kept the compact HUD's size when it was the rider who had resized the HUD.** Leaving the
-  HUD asks for the rider's own size back, but on Wayland a single resize request can be dropped or
-  clamped — so the rider was left resizing the window in KDE by hand. The app now repeats the request
-  for a few frames after a switch, and only ever while the window is *smaller* than what the mode wants,
-  so the shrinking request that enters the HUD is never re-asserted (and a rider who resizes the HUD by
-  hand is not fought with). It also no longer asks for a size it invented at the start of a ride.
+- **The window kept the compact HUD's size when it was the rider who had resized the HUD.** The app
+  read the window size from `ViewportInfo::inner_rect`, which is what the *compositor* reports and which
+  eframe leaves empty on Wayland — so it never learned the rider's size at all and asked for an invented
+  1920x1080 on the way out of the HUD. It now reads the area egui is drawing into (and invents nothing:
+  with no size known it asks for none). On top of that, one resize request was never enough — a
+  compositor can drop or clamp it, and the counter that was meant to watch for that was only counted
+  down while the HUD was up. The app now repeats the request for a few frames after a switch, in both
+  modes, and only ever while the window is *smaller* than what the mode wants: the shrinking request
+  that enters the HUD is never re-asserted, so a rider who resizes the HUD by hand is not fought with.
 - **A round trip through the compact HUD left the profile strip as an empty sliver, then too small.**
   Switching back gives the window its old size, but the first full-view frame is still laid out in the
   HUD's 124 px tall window — and egui remembers the size it laid out, so the panel came back with the
