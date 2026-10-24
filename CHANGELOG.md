@@ -233,6 +233,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The profile strip came back as an empty sliver after a round trip through the compact HUD.**
+  Switching back with `t` gives the window its old size again, but the first full-view frame is still
+  laid out in the HUD's 124 px tall window — and egui remembers the size it laid out, so the bottom
+  panel came back with the 15 px it had in that squeezed frame. The resizable panels now have a floor
+  (60 px for the profile strip, 200 px for the side column), so the squeeze cannot be remembered.
+
 - **A second ride on the same route works.** `space` after a ride had ended
   resumed the engine standing on the last metre of the route, so the new ride was
   finished on its very first tick: the map flashed up and was gone again. The

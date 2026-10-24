@@ -140,7 +140,9 @@ cargo run -- --overlay route.gpx          # the ride opens as the HUD
 
 `t` in the ride view — or the HUD's own **Full view** button — switches between the two. In
 the HUD the map, the profile and the side column are not drawn and no tiles are fetched; the
-ride, its recording and the gears run on. Six numbers carry the HUD, across the middle and in
+ride, its recording and the gears run on. The panels have a floor, so a frame laid out while the window
+is still the HUD's size (the first frame after switching back) cannot squeeze them away — the profile
+strip returns with its height instead of as an empty sliver. Six numbers carry the HUD, across the middle and in
 large type: **speed, watts, cadence, time, distance, gear** (the unit is the label, the number the
 value; only the speed is emphasised). Under them, small, the rest: heart rate and the gradient —
 plus the gear's metres per crank turn, which rides along in its label. The six are sized to sit in

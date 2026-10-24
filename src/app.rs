@@ -2527,6 +2527,17 @@ impl eframe::App for RustbikeApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl RustbikeApp {
+    /// One frame of the ride view.
+    ///
+    /// Split off the trait method because `eframe::Frame` cannot be built outside eframe, and the part
+    /// worth testing — the panel layout — needs no window at all: a test hands in a `screen_rect` and
+    /// gets the same layout the rider sees.
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
 
         self.poll_session();
@@ -2547,15 +2558,22 @@ impl eframe::App for RustbikeApp {
 
         // The side column is added before the profile panel, so the profile
         // spans the width left of it — as in the canvas mock-up.
+        // Both panels get a floor, and that floor is not cosmetic. egui remembers what it laid out:
+        // when the compact HUD hands the window back, the first full-view frame is still laid out in
+        // the HUD's 124 px tall window, so the bottom panel is squeezed to almost nothing — and that
+        // squeezed size is what it comes back with once the window has grown again. Reported as
+        // "wo ist das Höhenprofil nach dem Umschalten mit t?".
         egui::Panel::right("ahead")
             .resizable(true)
             .default_size(self.config.ui.side_panel_width.clamp(200.0, 600.0))
+            .min_size(200.0)
             .show(ui, |ui| self.side_panel(ui));
 
         let panel_height = self.config.map.panel_height.clamp(60.0, 600.0);
         egui::Panel::bottom("profile")
             .resizable(true)
             .default_size(panel_height)
+            .min_size(60.0)
             .show(ui, |ui| {
                 let playhead = Some(self.engine.position_m());
                 // A generated profile is defined by its stretches, so the strip answers "what is being
@@ -3724,5 +3742,67 @@ mod tests {
 
         let nothing = RideSummary::default();
         assert_eq!(summary_line(Units::Metric, &nothing), "");
+    }
+    /// A round trip through the compact HUD must not squeeze the profile strip away. The HUD's window is
+    /// 124 px tall, and the first frame of the full view is still laid out in it — egui remembers what
+    /// it laid out, so without a floor on the panel the strip comes back as a sliver and the rider is
+    /// left with an empty strip of window. Reported as "wo ist das Höhenprofil nach dem Umschalten mit
+    /// t?".
+    #[test]
+    fn a_hud_round_trip_leaves_the_profile_strip_in_place() {
+        let mut root = Root::new(
+            test_config("hud-round-trip"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+
+        let ctx = egui::Context::default();
+        let big = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let hud = egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(crate::ui::overlay::MIN_W, crate::ui::overlay::MIN_H),
+        );
+        let frame = |rect: egui::Rect, app: &mut RustbikeApp| -> Vec<egui::epaint::RectShape> {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                },
+                |ui| app.draw(ui),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(shape) => Some(shape.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let _ = frame(big, &mut app);
+        app.set_overlay(&ctx, true);
+        let _ = frame(hud, &mut app); // the compact HUD: no panels at all
+        app.set_overlay(&ctx, false);
+        let _ = frame(hud, &mut app); // the window has not grown back yet: full view, HUD-sized window
+        let shapes = frame(big, &mut app); // and now the window the rider is looking at
+
+        // The strip paints its own background before it decides whether it has room to draw anything.
+        let strip = shapes
+            .iter()
+            .filter(|shape| shape.fill == egui::Color32::from_gray(28))
+            .map(|shape| shape.rect)
+            .max_by(|a, b| a.height().total_cmp(&b.height()))
+            .expect("the profile strip paints its background");
+        assert!(
+            strip.height() >= 40.0,
+            "the strip keeps its height through the HUD round trip: {strip:?} is {:.0} px tall",
+            strip.height()
+        );
     }
 }
