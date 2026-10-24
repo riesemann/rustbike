@@ -458,6 +458,14 @@ fn ghost_position(
     Some(profile.at_distance(distance_m)?.latlon)
 }
 
+/// Ground per pedal stroke in a gear: the ratio times the trainer's implied wheel.
+///
+/// `None` when the rider has switched the constant off (`wheel_m = 0`), because a made-up
+/// number is worse than none in a line meant to be compared with a real bike.
+fn metres_per_turn(ratio: f64, wheel_m: f64) -> Option<f64> {
+    (wheel_m > 0.0 && ratio > 0.0).then_some(ratio * wheel_m)
+}
+
 /// What the ride's resistance becomes after one `d`/`D` step: the constant term moves,
 /// the difficulty does not.
 ///
@@ -781,6 +789,14 @@ impl RustbikeApp {
             "ride scaled: difficulty {:.2}, surface {:+.1} % constant (crr {:.3} in the frame)",
             resistance.difficulty, resistance.surface_pct, surface_crr
         ));
+        // The start gear, in the same unit as the ride view logs on every shift: the
+        // rider can see straight away whether it is his bike's gear or a bigger one.
+        if let Some(per_turn) = app.current_metres_per_turn() {
+            app.note(format!(
+                "start gear {} - {per_turn:.1} m per crank turn (a real bike is about 5.5)",
+                app.session.as_ref().map(|s| s.gear()).unwrap_or(0)
+            ));
+        }
         if let Some(speed) = sim_speed_kmh {
             // Through `note`, so it also reaches the terminal: "is it really not
             // touching the radio?" should be answerable from the log.
@@ -794,6 +810,13 @@ impl RustbikeApp {
     /// Whether the ride is driven by the trainer rather than the fallback.
     fn live(&self) -> bool {
         self.session.is_some()
+    }
+
+    /// Ground per pedal stroke in the current gear — the number that says whether a gear
+    /// will feel like the bike outside (a real gravel bike is ~5.5 m).
+    fn current_metres_per_turn(&self) -> Option<f64> {
+        let wheel = self.config.shifting.wheel_m;
+        metres_per_turn(self.session.as_ref()?.gear_ratio(), wheel)
     }
 
     /// Speed of the fallback drive: whatever `--no-ble` asked for, else the
@@ -866,11 +889,20 @@ impl RustbikeApp {
                     notes.push(format!("{} {name}: {reason}", role.as_str()));
                 }
                 SessionEvent::Telemetry(_) => {}
-                SessionEvent::Shift { gear, harder, from } => notes.push(format!(
-                    "gear {gear}/24 ({}){}",
-                    if harder { "harder" } else { "easier" },
-                    from.map(|f| format!("  <- {f}")).unwrap_or_default()
-                )),
+                SessionEvent::Shift { gear, harder, from } => {
+                    let mut line = format!(
+                        "gear {gear}/24 ({}){}",
+                        if harder { "harder" } else { "easier" },
+                        from.map(|f| format!("  <- {f}")).unwrap_or_default()
+                    );
+                    // What the gear is worth as ground per pedal stroke: the one number
+                    // that tells a rider whether the trainer will feel like the bike
+                    // outside (see the README).
+                    if let Some(per_turn) = self.current_metres_per_turn() {
+                        line.push_str(&format!(" - {per_turn:.1} m per crank turn"));
+                    }
+                    notes.push(line);
+                }
                 SessionEvent::Note(text) => notes.push(text),
                 SessionEvent::Error(text) => {
                     self.last_error = Some(text.clone());
@@ -2674,6 +2706,30 @@ mod tests {
         assert_eq!(
             status_line_text(&status_parts(RideState::Running, &devices, true)),
             "riding · trainer KICKR CORE 3684 OK · strap H6M 23038 OK · shifter Zwift Click OK · scanning"
+        );
+    }
+
+    /// Ground per pedal stroke: ratio × the trainer's implied wheel, and nothing at all
+    /// when the rider has switched the constant off.
+    #[test]
+    fn a_gear_can_be_read_as_ground_per_pedal_stroke() {
+        // The measurement behind the default: gear 13/24 (ratio 2.61) at the trainer's
+        // implied wheel of 2.72 m is the 7.1 m per turn his ride showed.
+        let at_13 = metres_per_turn(2.61, 2.72).expect("a number");
+        assert!((at_13 - 7.1).abs() < 0.05, "{at_13}");
+        // A real gravel bike sits near 5.5 m, which is gear 10/24 (ratio 2.04).
+        let at_10 = metres_per_turn(2.04, 2.72).expect("a number");
+        assert!((at_10 - 5.55).abs() < 0.05, "{at_10}");
+
+        assert_eq!(
+            metres_per_turn(2.04, 0.0),
+            None,
+            "switched off means no line"
+        );
+        assert_eq!(
+            metres_per_turn(0.0, 2.72),
+            None,
+            "and no gear means no line"
         );
     }
 

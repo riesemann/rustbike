@@ -250,6 +250,7 @@ impl Config {
              \n\
              [shifting]\n\
              default_gear = {}   # 1..=24; the trainer has no physical gears\n\
+             wheel_m = {}   # m per crank turn = gear ratio x this (measured; a real bike is ~2.1)\n\
              send_on_connect = {}   # RideOn handshake + start gear on connect\n\
              pucks = \"{}\"   # right | left | both (Click v2: \"right\" is the reliable one)\n\
              \n\
@@ -315,6 +316,7 @@ impl Config {
             d.ble.data_timeout_secs,
             d.ble.reconnect_peers,
             d.shifting.default_gear,
+            d.shifting.wheel_m,
             d.shifting.send_on_connect,
             d.shifting.pucks.as_str(),
             d.nav.enabled,
@@ -588,6 +590,15 @@ pub struct HeartRate {
 pub struct Shifting {
     /// 1..=24; Zwift starts in the middle.
     pub default_gear: usize,
+    /// The trainer's implied wheel, in metres: what one unit of gear ratio is worth as
+    /// ground per crank turn. Metres per turn = gear ratio × this.
+    ///
+    /// It is the one empirical constant in the virtual drivetrain, and it is what makes a
+    /// gear choosable by feel: measured on this rider's KICKR CORE (gear 13/24 = ratio 2.61
+    /// gave 7.11 m per crank turn at 24 km/h and 58 rpm, so 2.72). A real gravel bike is
+    /// around 2.1, which is the number to aim for if the ride should feel like the bike
+    /// outside — see the README.
+    pub wheel_m: f64,
     /// Run the `RideOn` handshake and set the start gear on connect.
     pub send_on_connect: bool,
     /// Which Zwift Click v2 shell to connect.
@@ -597,6 +608,7 @@ pub struct Shifting {
 impl Default for Shifting {
     fn default() -> Self {
         Self {
+            wheel_m: 2.72,
             // Gear 8 of 24 (ratio 1.68) is a deliberately easy start: the ride
             // begins before a gear can be felt out, and starting in a hard gear
             // is what makes the first minute hurt.

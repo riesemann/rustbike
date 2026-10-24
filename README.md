@@ -186,6 +186,29 @@ blank timeout — recovering it means getting off the bike). The request is take
 when the ride starts and given up when it ends, and can be switched off with
 `[ui] keep_awake = false`; the log says whether the desktop granted it.
 
+### Which gear, in metres per crank turn
+
+The trainer's reported speed follows **cadence × gear ratio** — like a real drivetrain —
+while the *resistance* follows the gradient. Two separate dials, and this is the one that
+decides whether the app is faster than you are outdoors.
+
+The unit that makes it comparable is the one a bike is ridden in: **metres of ground per
+crank turn**. The app logs it at the start of every ride and on every shift —
+
+    start gear 10 - 5.5 m per crank turn (a real bike is about 5.5)
+
+`[shifting] wheel_m` is the trainer's implied wheel (2.72 m, measured here: gear 13/24,
+ratio 2.61, gave 7.11 m per turn at 24 km/h and 58 rpm), so *metres per turn = ratio ×
+wheel_m*. A gravel bike with his tyres is about **5.5 m** — measured the same way from an
+outdoor file (`speed / cadence` over the ride). That is **gear 10/24** (ratio 2.04) rather
+than 13, which is what `default_gear` is set to; from there `+`/`-` on the shell is the
+fine adjustment, and the log says what each gear is worth.
+
+Why this is the honest comparison: `speed / cadence` is built from two quantities the
+trainer *measures*, so it does not depend on trusting its power or its resistance model —
+both of which are closed firmware. Set the gear so that number matches your ride outdoors,
+and the speed on screen is the speed you ride.
+
 ### Shifting at the handlebar
 
 On a **Zwift Click v2 pair**, `+` on the right shell shifts up and **`B` on the
