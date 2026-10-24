@@ -152,14 +152,14 @@ fn run_gui(config: Config, options: rustbike::app::Options) -> Result<()> {
             .with_transparent(true)
             .with_inner_size(if overlay {
                 [
-                    config.ui.overlay_width.max(260.0),
-                    config.ui.overlay_height.max(96.0),
+                    config.ui.overlay_width.max(rustbike::ui::overlay::MIN_W),
+                    config.ui.overlay_height.max(rustbike::ui::overlay::MIN_H),
                 ]
             } else {
                 [1920.0, 1080.0]
             })
             .with_min_inner_size(if overlay {
-                [260.0, 96.0]
+                [rustbike::ui::overlay::MIN_W, rustbike::ui::overlay::MIN_H]
             } else {
                 [1280.0, 720.0]
             })

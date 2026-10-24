@@ -377,6 +377,10 @@ const WINDOW_TITLE: &str = "rustbike";
 /// HUD has to be recognisable to the compositor. See [`crate::ui::overlay`].
 const WINDOW_TITLE_OVERLAY: &str = "rustbike overlay";
 
+/// How many frames after a mode change the window's size is ignored: the compositor's answer to
+/// our request arrives a frame or two later (thirty is generous, and it costs nothing).
+const SETTLE_FRAMES: u8 = 30;
+
 pub(crate) fn state_word(state: RideState) -> &'static str {
     match state {
         RideState::Idle => "idle",
@@ -580,6 +584,18 @@ pub struct RustbikeApp {
     /// The window's size before the HUD took it over: the full view comes back the size
     /// the rider left it.
     full_size: Option<egui::Vec2>,
+    /// The size the rider gave the HUD by resizing its window. Written back to the config when the
+    /// full view returns — the window is theirs to size, and the next overlay should open the size
+    /// they left it in.
+    overlay_size: Option<egui::Vec2>,
+    /// The size the current mode asked the window for: a difference from it is the rider.
+    window_size: Option<egui::Vec2>,
+    /// The inner size seen last frame, so a resize is only believed once it holds still.
+    last_size: Option<egui::Vec2>,
+    /// Frames still to ignore after a mode change. The compositor answers our size request a frame
+    /// or two later, and until it does the window still carries the *other* mode's size — which
+    /// must not be mistaken for the rider sizing the HUD.
+    window_settle: u8,
     /// The route's stable id (a hash of its profile), so every ride recorded on
     /// this route can be recognised again later.
     route_id: String,
@@ -802,6 +818,10 @@ impl RustbikeApp {
             overlay_passthrough,
             window_mode: None,
             full_size: None,
+            overlay_size: None,
+            window_size: None,
+            last_size: None,
+            window_settle: 0,
             tuned_surface_pct: None,
             route_id,
             route_name,
@@ -2310,11 +2330,22 @@ impl RustbikeApp {
         if self.overlay == on {
             return;
         }
+        if !on {
+            // Leaving: keep the size the rider gave the HUD, then give the window back the size it
+            // had before the HUD took it.
+            self.save_overlay_size();
+        }
         self.overlay = on;
+        if on {
+            // A fresh session in the HUD: whatever size was detected last time belongs to the
+            // config now, not to this one.
+            self.overlay_size = None;
+        }
         self.sync_window(ctx);
         if on {
             self.note(format!(
-                "overlay: compact HUD on - the title is \"{WINDOW_TITLE_OVERLAY}\", so a window rule can keep it above other windows (t or the button goes back)"
+                "overlay: compact HUD on, {}x{} - resize the window as you like (it is remembered), the title is \"{WINDOW_TITLE_OVERLAY}\" so a window rule can keep it above other windows, and t or the button goes back to the full view",
+                self.config.ui.overlay_width, self.config.ui.overlay_height
             ));
         } else {
             self.note("overlay: full view".into());
@@ -2336,12 +2367,20 @@ impl RustbikeApp {
             // Remember what to come back to: the rider's own window size, not a default.
             self.full_size = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()));
             egui::vec2(
-                self.config.ui.overlay_width.max(260.0),
-                self.config.ui.overlay_height.max(96.0),
+                self.config.ui.overlay_width.max(crate::ui::overlay::MIN_W),
+                self.config.ui.overlay_height.max(crate::ui::overlay::MIN_H),
             )
         } else {
             self.full_size.unwrap_or(egui::vec2(1920.0, 1080.0))
         };
+        // The minimum has to travel with the mode: the full view is not allowed to be small, the
+        // HUD has to be allowed to be — and the minimum applies to the window, so it has to be
+        // lowered *before* the size is asked for.
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(if overlay {
+            egui::vec2(crate::ui::overlay::MIN_W, crate::ui::overlay::MIN_H)
+        } else {
+            egui::vec2(1280.0, 720.0)
+        }));
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
         ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!overlay));
         ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if overlay {
@@ -2361,6 +2400,67 @@ impl RustbikeApp {
             overlay && self.overlay_passthrough,
         ));
         self.window_mode = Some(overlay);
+        self.window_size = Some(size);
+        self.window_settle = SETTLE_FRAMES;
+    }
+
+    /// Follow the HUD's window: the rider resizes it (the compositor does that, not the app), and
+    /// the size they leave it at has to reach the config so the next overlay opens the same way.
+    ///
+    /// What is *ours* is [`Self::window_size`]; a size that differs from it, and that has stopped
+    /// moving, is theirs. Both halves matter: right after a mode change the window still carries
+    /// the other mode's size for a frame or two, and a size caught mid-drag is not a decision.
+    fn track_window_size(&mut self, ctx: &egui::Context) {
+        if !self.overlay {
+            return;
+        }
+        if self.window_settle > 0 {
+            self.window_settle -= 1;
+            return;
+        }
+        let Some(current) = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.size()))
+        else {
+            return;
+        };
+        let last_frame = self.last_size;
+        self.last_size = Some(current);
+        let Some(asked) = self.window_size else {
+            return;
+        };
+        if crate::ui::overlay::rider_resized(current, asked, last_frame) {
+            self.overlay_size = Some(current);
+            self.window_size = Some(current);
+        }
+    }
+
+    /// Put the HUD's size where the rider left it into the config — the same rule as the tuned
+    /// resistance: only when something actually changed, and only in place, so the template's
+    /// comments survive.
+    fn save_overlay_size(&mut self) {
+        let Some(size) = self.overlay_size.take() else {
+            return;
+        };
+        let width = size.x.clamp(crate::ui::overlay::MIN_W, 4096.0);
+        let height = size.y.clamp(crate::ui::overlay::MIN_H, 4096.0);
+        if (width - self.config.ui.overlay_width).abs() < 1.0
+            && (height - self.config.ui.overlay_height).abs() < 1.0
+        {
+            return;
+        }
+        self.config.ui.overlay_width = width;
+        self.config.ui.overlay_height = height;
+        let path = self.config_path.clone();
+        let values = [
+            ("ui", "overlay_width", Setting::Num(width as f64)),
+            ("ui", "overlay_height", Setting::Num(height as f64)),
+        ];
+        match Config::set_values(&path, &values) {
+            Ok(()) => self.note(format!(
+                "saved: the HUD's size {width:.0}x{height:.0} in {}",
+                path.display()
+            )),
+            Err(err) => self.note(format!("could not save the HUD's size: {err:#}")),
+        }
     }
 
     /// The compact HUD and nothing else: no map, no profile, no tile requests. The ride
@@ -2404,6 +2504,7 @@ impl eframe::App for RustbikeApp {
         self.advance(&ctx);
         self.handle_keys(&ctx);
         self.sync_window(&ctx);
+        self.track_window_size(&ctx);
 
         // The compact HUD is the whole window while it is up: the point of the mode is a few
         // numbers over something else, and the map's tiles have no business being fetched

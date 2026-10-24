@@ -1075,6 +1075,32 @@ mod tests {
         assert_eq!(SurfaceKind::from_name("swimming"), None);
     }
 
+    /// The HUD's size goes into the config under `[ui]`: the keys the code writes have to be the
+    /// ones the template carries, and the value has to come back out of the file.
+    #[test]
+    fn the_hud_size_is_written_back_under_ui() {
+        let dir = std::env::temp_dir().join("rustbike-config-overlay-size");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+        Config::ensure_file(&path).expect("template");
+
+        Config::set_values(
+            &path,
+            &[
+                ("ui", "overlay_width", Setting::Num(700.0)),
+                ("ui", "overlay_height", Setting::Num(150.0)),
+            ],
+        )
+        .expect("writes");
+
+        let text = std::fs::read_to_string(&path).expect("readable");
+        let back: Config = toml::from_str(&text).expect("parses");
+        assert_eq!(back.ui.overlay_width, 700.0);
+        assert_eq!(back.ui.overlay_height, 150.0);
+        // In place: the template's own comment stays with the value it describes.
+        assert!(text.contains("overlay_width = 700"), "{text}");
+    }
+
     #[test]
     fn the_template_parses_back_to_the_defaults() {
         let text = Config::template();

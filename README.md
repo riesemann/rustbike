@@ -143,8 +143,16 @@ large type: **speed, watts, time, distance, gear** (the unit is the label, the n
 value; only the speed is emphasised). Under them, small, the rest: cadence, heart rate and the
 gradient — plus the gear's metres per crank turn, which rides along in its label. The plate
 fills the window edge to edge and the white edge is drawn inside it, so nothing of the window
-is left empty; the size comes from `[ui] overlay_width` / `overlay_height` (560 x 124 by
-default).
+is left empty.
+
+**The HUD's window is yours to size** — it is the size you left it in next time. Drag it
+smaller and the five re-arrange: as many side by side as fit, the rest on the row below, so
+nothing is ever clipped. A borderless window is resized by the desktop, not by the app: with
+KWin's defaults, **Alt + right mouse button drag** resizes it and **Alt + left** moves it (the
+plate is also a drag handle for moving, and `t` or **Full view** brings the full view back at
+the size it had before the HUD took over). The size is remembered in `[ui]
+overlay_width` / `overlay_height` — 560 x 124 out of the box — which is written back when the
+full view returns, the same way a resistance tuned by feel is.
 
 A value the ride does not report is *absent* rather than zero: a ride without a chest strap
 has no heart-rate entry in the small line. The five keep their place either way, with a dash —

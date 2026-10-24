@@ -15,7 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the middle and in large type — **speed, watts, time, distance, gear** — with cadence, heart
   rate and the gradient small underneath; the gear's metres per crank turn ride along in its
   label. The plate fills the window edge to edge with its white edge drawn **inside**, so no
-  part of the window is left empty and nothing leans out of it. The map, the profile and the side column are not drawn and no tiles are
+  part of the window is left empty and nothing leans out of it. The HUD's window is the rider's
+  to size: resize it and the five re-arrange themselves (as many side by side as fit, the rest
+  on the next row, never clipped), the size is written back into `[ui] overlay_width` /
+  `overlay_height` when the full view returns, and the full view comes back at the size it had
+  before the HUD took the window over. The map, the profile and the side column are not drawn and no tiles are
   fetched, while the ride, its recording and the gears run on. A value the ride does not
   report stays *absent* instead of becoming zero (no strap, no heart-rate entry); the big
   five keep their place with a dash instead. Size from

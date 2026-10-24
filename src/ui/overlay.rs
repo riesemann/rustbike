@@ -1,38 +1,39 @@
-//! The compact HUD: the handful of numbers a rider glances at, in a small window that
-//! can float over something else (a video, another app).
+//! The compact HUD: the handful of numbers a rider glances at, in a small window that can float
+//! over something else (a video, another app).
 //!
 //! What it shows, in the rider's own order and in large type: speed, watts, time, distance,
-//! gear. Everything else (cadence, heart rate, gradient) sits under them in small type —
-//! the numbers the HUD exists for are the five across the middle.
+//! gear. Everything else (cadence, heart rate, gradient) sits under them in small type — the
+//! numbers the HUD exists for are the five across the middle. The HUD's window is **resizable
+//! like any window**, and the five rearrange themselves when it is resized: as many side by side
+//! as fit, the rest on the next row, so nothing runs off an edge.
 //!
-//! Three capabilities are involved and none of them is the app's own doing on Wayland, so
-//! the honest split looks like this:
+//! Three capabilities are involved and none of them is the app's own doing on Wayland, so the
+//! honest split looks like this:
 //!
 //! - **Transparent, borderless, small** — the app does ask for it (the window is created
-//!   transparency-capable in [`crate::main`] and switched by
-//!   [`egui::ViewportCommand::Decorations`] and `InnerSize`), and the compositor has to
-//!   have compositing on. The window is created that way because on Wayland a surface's
-//!   alpha mode is decided when the surface is made, not later.
-//! - **Above other windows** — under Wayland `winit`'s `set_window_level` is an empty
-//!   function body: the call succeeds and does nothing. What keeps the HUD on top is a
-//!   **window rule of the desktop** (KDE: matched by the title `rustbike overlay`), which
-//!   is why the title in this mode is its own.
-//! - **Over a fullscreen video** — KWin gives a fullscreen window a layer *above* the
-//!   "above" layer, so the HUD would be hidden behind it. The video has to run
-//!   borderless/maximized instead (to the eye the same thing, one layer lower).
+//!   transparency-capable in [`crate::main`] and switched by [`egui::ViewportCommand`]), and the
+//!   compositor has to have compositing on. The window is created that way because on Wayland a
+//!   surface's alpha mode is decided when the surface is made, not later.
+//! - **Above other windows** — under Wayland `winit`'s `set_window_level` is an empty function
+//!   body: the call succeeds and does nothing. What keeps the HUD on top is a **window rule of
+//!   the desktop** (KDE: matched by the title `rustbike overlay`), which is why the title in this
+//!   mode is its own.
+//! - **Over a fullscreen video** — KWin gives a fullscreen window a layer *above* the "above"
+//!   layer, so the HUD would be hidden behind it. The video has to run borderless/maximized
+//!   instead (to the eye the same thing, one layer lower).
 //!
-//! The mouse can be let through to whatever is underneath (`[ui] overlay_passthrough`),
-//! but that is **whole window, not per pixel**: with it on, the way back cannot be
-//! clicked and the rider needs the keyboard (`T`). That is why it defaults to off, and
-//! why the HUD always carries a visible way back to the full view.
+//! The mouse can be let through to whatever is underneath (`[ui] overlay_passthrough`), but that
+//! is **whole window, not per pixel**: with it on, the way back cannot be clicked and the rider
+//! needs the keyboard (`T`). That is why it defaults to off, and why the HUD always carries a
+//! visible way back to the full view.
 
 use egui::{Color32, Rect, StrokeKind};
 
 use crate::ride::RideState;
 use crate::units::Units;
 
-/// The plate the numbers sit on. A bare transparent window over a bright video is
-/// unreadable, so the HUD paints its own dark, translucent backdrop.
+/// The plate the numbers sit on. A bare transparent window over a bright video is unreadable, so
+/// the HUD paints its own dark, translucent backdrop.
 const BACKDROP: Color32 = Color32::from_rgba_premultiplied(18, 18, 20, 210);
 /// The speed, in the amber the telemetry bar emphasises with.
 const SPEED_COLOR: Color32 = Color32::from_rgb(255, 205, 80);
@@ -42,33 +43,57 @@ const EDGE: Color32 = Color32::from_rgba_premultiplied(255, 255, 255, 40);
 const CORNER: u8 = 10;
 const MARGIN: egui::Vec2 = egui::vec2(12.0, 8.0);
 
-/// The drag handle's id and the latch's, as constants: a widget is only recognised as the
-/// one being dragged while its id survives from one pass to the next, and the root `Ui`'s
-/// own id is not this module's to depend on.
+/// The drag handle's id and the latch's, as constants: a widget is only recognised as the one
+/// being dragged while its id survives from one pass to the next, and the root `Ui`'s own id is
+/// not this module's to depend on.
 const DRAG_ID: &str = "rustbike-overlay-drag";
 const DRAG_SENT_ID: &str = "rustbike-overlay-drag-sent";
 
+/// The five the HUD is built around.
+pub const BIG_CELLS: usize = 5;
+/// The smallest the HUD may be dragged to: below this the five cannot be read anyway.
+pub const MIN_W: f32 = 260.0;
+pub const MIN_H: f32 = 96.0;
+/// The narrowest a cell may get before the row breaks instead of squeezing: below this the
+/// numbers start to collide, and a second row is the better answer.
+const MIN_CELL_W: f32 = 104.0;
+const CELL_GAP: f32 = 10.0;
+/// Room for a cell's label, its number and — in the gear's case — a third small line.
+const CELL_H: f32 = 62.0;
+
 const VALUE_SIZE: f32 = 32.0;
 const LABEL_SIZE: f32 = 11.0;
+const NOTE_SIZE: f32 = 10.0;
 /// The line under the big five: cadence, heart rate, gradient. Small on purpose.
 const REST_SIZE: f32 = 12.0;
 const STATE_SIZE: f32 = 15.0;
 
+/// One of the five big cells: label, number, and (for the gear) a small third line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cell {
+    pub label: &'static str,
+    pub value: String,
+    /// Painted in the app's emphasis colour. The speed, because that is where the eye goes.
+    pub emphasise: bool,
+    /// A smaller line under the value — the gear's metres per crank turn.
+    pub note: Option<String>,
+}
+
 /// What the HUD shows, gathered from the ride.
 ///
-/// Every optional field is `Option` for the same reason the finish banner has a short
-/// line for a ride without a chest strap: a value the ride does not report is *absent*,
-/// not zero. `0 bpm` is a lie, and on a HUD it is a lie the rider would act on. The five big
-/// cells keep their place either way (with a dash), because a hole in the middle of the row
-/// would move the numbers the rider is reading.
+/// Every optional field is `Option` for the same reason the finish banner has a short line for a
+/// ride without a chest strap: a value the ride does not report is *absent*, not zero. `0 bpm` is
+/// a lie, and on a HUD it is a lie the rider would act on. The five big cells keep their place
+/// either way (with a dash), because a hole in the middle of the row would move the numbers the
+/// rider is reading.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hud {
     pub state: RideState,
     /// The gear, when a shifter is connected.
     pub gear: Option<usize>,
-    /// Ground per crank turn in that gear, when the config carries the trainer's implied
-    /// wheel — the unit that says whether the ride matches the bike. It rides along in the
-    /// gear label, small, so the calibration is never more than a glance away.
+    /// Ground per crank turn in that gear, when the config carries the trainer's implied wheel —
+    /// the unit that says whether the ride matches the bike. It rides along in the gear cell,
+    /// small, so the calibration is never more than a glance away.
     pub metres_per_turn: Option<f64>,
     pub speed_kmh: f64,
     pub power_w: Option<u32>,
@@ -82,54 +107,46 @@ pub struct Hud {
 }
 
 impl Hud {
-    /// The five the HUD is built around, in the rider's order: speed, watts, time, distance,
-    /// gear. The third element says "emphasise" and belongs to the speed alone.
+    /// The five the HUD is built around, in the rider's order: speed, watts, time, distance, gear.
     ///
-    /// The unit is the *label* and the number is the value, because "21.4 km/h" at this size
-    /// is too wide for a cell and the unit does not change while riding.
-    pub fn big_cells(&self) -> [(&'static str, String, bool); 5] {
+    /// The unit is the *label* and the number is the value, because "21.4 km/h" at this size is
+    /// too wide for a cell and the unit does not change while riding.
+    pub fn big_cells(&self) -> [Cell; BIG_CELLS] {
+        let (note, gear_label) = match self.metres_per_turn {
+            Some(_) => (self.gear_note(), "Gear - m/turn"),
+            None => (None, "Gear"),
+        };
         [
-            (
+            cell(
                 self.units.speed_unit(),
                 format!("{:.1}", self.units.speed(self.speed_kmh)),
-                true,
-            ),
-            (
+            )
+            .emphasised(),
+            cell(
                 "W",
                 self.power_w
                     .map(|power| power.to_string())
                     .unwrap_or_else(|| "-".into()),
-                false,
             ),
-            ("Time", Units::format_duration(self.elapsed_s), false),
-            (
+            cell("Time", Units::format_duration(self.elapsed_s)),
+            cell(
                 self.units.distance_unit(),
                 format!("{:.2}", self.units.distance(self.distance_m)),
-                false,
             ),
-            (
-                self.gear_label(),
+            cell(
+                gear_label,
                 self.gear
                     .map(|gear| format!("{gear}/24"))
                     .unwrap_or_else(|| "-".into()),
-                false,
-            ),
+            )
+            .with_note(note),
         ]
     }
 
-    /// The gear cell's label: `Gear`, with the metres per crank turn after it when the config
-    /// carries the trainer's implied wheel.
-    fn gear_label(&self) -> &'static str {
-        match self.metres_per_turn {
-            Some(_) => "Gear - m/turn",
-            None => "Gear",
-        }
-    }
-
-    /// The metres per crank turn, printed under the gear's label: `6.0`.
+    /// The metres per crank turn, printed under the gear's label: `6.0 m/turn`.
     fn gear_note(&self) -> Option<String> {
         self.metres_per_turn
-            .map(|per_turn| format!("{per_turn:.1}"))
+            .map(|per_turn| format!("{per_turn:.1} m/turn"))
     }
 
     /// The line under the big five, in reading order: only what the ride really reports, so a
@@ -147,12 +164,60 @@ impl Hud {
     }
 }
 
+fn cell(label: &'static str, value: String) -> Cell {
+    Cell {
+        label,
+        value,
+        emphasise: false,
+        note: None,
+    }
+}
+
+impl Cell {
+    fn emphasised(mut self) -> Self {
+        self.emphasise = true;
+        self
+    }
+
+    fn with_note(mut self, note: Option<String>) -> Self {
+        self.note = note;
+        self
+    }
+}
+
+/// How many of the five fit side by side in a window this wide.
+///
+/// The HUD is resizable, so the row has to **break** rather than run off the right edge: as many
+/// cells as the width holds at [`MIN_CELL_W`], never more than there are, never fewer than one.
+fn cells_per_row(available: f32, min_cell: f32) -> usize {
+    if !available.is_finite() || min_cell <= 0.0 {
+        return 1;
+    }
+    ((available / min_cell).floor() as usize).clamp(1, BIG_CELLS)
+}
+
+/// Whether the window size seen this frame is the **rider resizing** the HUD, rather than our own
+/// request taking effect.
+///
+/// Both halves are needed. A size that is still the one this mode asked for is ours; and a size
+/// that changed since the previous frame is still moving (a drag in progress, or the compositor
+/// answering us), so it is not a decision yet. What is left — different from ours, and holding
+/// still — is the rider's.
+pub(crate) fn rider_resized(
+    current: egui::Vec2,
+    asked: egui::Vec2,
+    last_frame: Option<egui::Vec2>,
+) -> bool {
+    last_frame.is_some_and(|last| (last - current).length() < 1.0)
+        && (current - asked).length() > 1.0
+}
+
 /// The plate as grab handles: all of `area` except `hole`.
 ///
-/// The window has no title bar, so the plate is what the rider grabs. Everything has to drag
-/// — including a press that lands on a label, which egui counts as an interactive widget and
-/// would otherwise keep for itself — while the way back keeps its own clicks. Hence: the
-/// handle goes *over* the content (registered later) and is cut around the button.
+/// The window has no title bar, so the plate is what the rider grabs. Everything has to drag —
+/// including a press that lands on a label, which egui counts as an interactive widget and would
+/// otherwise keep for itself — while the way back keeps its own clicks. Hence: the handle goes
+/// *over* the content (registered later) and is cut around the button.
 fn handle_rects(area: Rect, hole: Rect) -> Vec<Rect> {
     if !area.intersects(hole) {
         return vec![area];
@@ -192,15 +257,15 @@ fn handle_rects(area: Rect, hole: Rect) -> Vec<Rect> {
     rects
 }
 
-/// Draw the HUD into the whole window. Returns `true` when the rider asked for the full
-/// view back — the small button in the corner is the escape hatch that has to exist,
-/// because a click-through window cannot be left by clicking on it.
+/// Draw the HUD into the whole window. Returns `true` when the rider asked for the full view
+/// back — the small button in the corner is the escape hatch that has to exist, because a
+/// click-through window cannot be left by clicking on it.
 pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
     let mut leave = false;
-    // The plate **is** the window: painted here instead of by a `Frame`, because a frame takes
-    // its size from its content — and then the plate ends above the window's bottom edge
-    // (leaving a band of nothing under it) and leans over the right one. The stroke is drawn
-    // inside, so the white line stays within the plate instead of sticking out of it.
+    // The plate **is** the window: painted here instead of by a `Frame`, because a frame takes its
+    // size from its content — and then the plate ends above the window's bottom edge (leaving a
+    // band of nothing under it) and leans over the right one. The stroke is drawn inside, so the
+    // white line stays within the plate instead of sticking out of it.
     let plate = ui.available_rect_before_wrap();
     let painter = ui.painter().clone();
     painter.rect_filled(plate, CORNER, BACKDROP);
@@ -234,31 +299,37 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
                     });
                 });
                 ui.add_space(2.0);
-                // The five across the window, one column each: label above, number below.
-                ui.columns(cells.len(), |columns| {
-                    for (column, (label, value, emphasise)) in columns.iter_mut().zip(&cells) {
-                        column.vertical_centered(|ui| {
-                            ui.label(egui::RichText::new(*label).weak().size(LABEL_SIZE));
-                            let number = egui::RichText::new(value).strong().size(VALUE_SIZE);
-                            ui.label(if *emphasise {
-                                number.color(SPEED_COLOR)
-                            } else {
-                                number
-                            });
-                        });
+
+                // The five across the window — as many side by side as this window holds, the
+                // rest on the row below. Resizing the HUD re-arranges them instead of clipping
+                // them, which is the whole point of a window the rider can size.
+                let available = ui.available_width();
+                let per_row = cells_per_row(available, MIN_CELL_W);
+                let cell_w =
+                    ((available - CELL_GAP * (per_row as f32 - 1.0)) / per_row as f32).max(48.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = CELL_GAP;
+                    for cell in &cells {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(cell_w, CELL_H),
+                            egui::Layout::top_down(egui::Align::Center),
+                            |ui| {
+                                ui.label(egui::RichText::new(cell.label).weak().size(LABEL_SIZE));
+                                let number =
+                                    egui::RichText::new(&cell.value).strong().size(VALUE_SIZE);
+                                ui.label(if cell.emphasise {
+                                    number.color(SPEED_COLOR)
+                                } else {
+                                    number
+                                });
+                                if let Some(note) = &cell.note {
+                                    ui.label(egui::RichText::new(note).weak().size(NOTE_SIZE));
+                                }
+                            },
+                        );
                     }
                 });
-                // The gear's metres per crank turn, small, right under its own cell.
-                if let Some(note) = hud.gear_note() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                        ui.add_space(MARGIN.x);
-                        ui.label(
-                            egui::RichText::new(format!("{note} m/turn"))
-                                .weak()
-                                .size(LABEL_SIZE),
-                        );
-                    });
-                }
+
                 // Everything else, small: it is there to be glanced at, not read.
                 let rest = hud.rest();
                 if !rest.is_empty() {
@@ -274,8 +345,8 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
     );
 
     // The handles come *after* the plate's content: a widget registered later sits on top, and
-    // only then does a press on a number drag the window instead of being swallowed by the
-    // label it is drawn on.
+    // only then does a press on a number drag the window instead of being swallowed by the label
+    // it is drawn on.
     let grabbed = handle_rects(plate, way_back)
         .into_iter()
         .enumerate()
@@ -284,12 +355,11 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
                 .drag_started()
         });
 
-    // And the move goes to the compositor - **once per press**. `StartDrag` hands the pointer
-    // to an interactive move (`xdg_toplevel.move`), and the compositor keeps it until the
-    // button is released: asking again on every frame of the same drag re-grabs the pointer,
-    // and the window ends up glued to the cursor with nothing able to put it down again. So
-    // the latch holds one command until the pointer is really up (a compositor's grab can
-    // swallow the release event).
+    // And the move goes to the compositor - **once per press**. `StartDrag` hands the pointer to
+    // an interactive move (`xdg_toplevel.move`), and the compositor keeps it until the button is
+    // released: asking again on every frame of the same drag re-grabs the pointer, and the window
+    // ends up glued to the cursor with nothing able to put it down again. So the latch holds one
+    // command until the pointer is really up (a compositor's grab can swallow the release event).
     let latch = egui::Id::new(DRAG_SENT_ID);
     if !ui.input(|input| input.pointer.any_down()) {
         ui.ctx()
@@ -339,15 +409,46 @@ mod tests {
         }
     }
 
+    /// A frame of the HUD, drawn through a bare `egui::Context` — no window, no GPU.
+    fn draw(hud: &Hud, size: egui::Vec2) -> egui::FullOutput {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::pos2(0.0, 0.0), size)),
+                ..Default::default()
+            },
+            |ui| {
+                assert!(!show(ui, hud), "the way back was not clicked");
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    /// The rows the *big numbers* are on: their y positions, told apart from the small text by the
+    /// height of their glyphs. One row means the five sit side by side.
+    fn number_rows(output: &egui::FullOutput) -> usize {
+        let mut rows: Vec<f32> = Vec::new();
+        for clipped in &output.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape
+                && text.galley.size().y > 20.0
+                && !rows.iter().any(|y| (y - text.pos.y).abs() < 2.0)
+            {
+                rows.push(text.pos.y);
+            }
+        }
+        rows.len()
+    }
+
     /// The five the HUD is built around keep their place with a dash when the ride reports
-    /// nothing — a hole in the row would move the numbers the rider is reading — while the
-    /// small line under them only carries what exists.
+    /// nothing — a hole in the row would move the numbers the rider is reading — while the small
+    /// line under them only carries what exists.
     #[test]
     fn a_missing_value_is_a_dash_in_the_big_row_and_absent_in_the_small_one() {
         let empty = nothing_reported();
         let cells = empty.big_cells();
-        assert_eq!(cells[1], ("W", "-".to_owned(), false));
-        assert_eq!(cells[4], ("Gear", "-".to_owned(), false));
+        assert_eq!(cells[1].value, "-", "watts without a session");
+        assert_eq!(cells[4].value, "-", "gear without a shifter");
         assert_eq!(
             empty.rest().iter().map(|(l, _)| *l).collect::<Vec<_>>(),
             ["grade"],
@@ -371,11 +472,11 @@ mod tests {
     #[test]
     fn the_big_row_keeps_the_rider_s_order_and_units() {
         let cells = hud().big_cells();
-        let labels: Vec<&str> = cells.iter().map(|(label, _, _)| *label).collect();
+        let labels: Vec<&str> = cells.iter().map(|cell| cell.label).collect();
         assert_eq!(labels, ["km/h", "W", "Time", "km", "Gear - m/turn"]);
-        let values: Vec<&str> = cells.iter().map(|(_, value, _)| value.as_str()).collect();
+        let values: Vec<&str> = cells.iter().map(|cell| cell.value.as_str()).collect();
         assert_eq!(values, ["21.4", "154", "12:34", "4.12", "11/24"]);
-        let emphasised: Vec<bool> = cells.iter().map(|(_, _, strong)| *strong).collect();
+        let emphasised: Vec<bool> = cells.iter().map(|cell| cell.emphasise).collect();
         assert_eq!(emphasised, [true, false, false, false, false]);
 
         // The units follow the config, not the numbers.
@@ -384,22 +485,26 @@ mod tests {
             ..hud()
         };
         let cells = imperial.big_cells();
-        assert_eq!(cells[0], ("mph", "13.3".to_owned(), true));
-        assert_eq!(cells[3].0, "mi");
+        assert_eq!(cells[0].label, "mph");
+        assert_eq!(cells[0].value, "13.3");
+        assert_eq!(cells[3].label, "mi");
     }
 
     /// The gear cell says what the gear is worth for a real bike, and drops that half when the
     /// config carries no wheel constant.
     #[test]
     fn the_gear_cell_keeps_the_metres_per_crank_turn() {
-        assert_eq!(hud().big_cells()[4].0, "Gear - m/turn");
-        assert_eq!(hud().gear_note().as_deref(), Some("6.0"));
+        let gear = &hud().big_cells()[4];
+        assert_eq!(gear.label, "Gear - m/turn");
+        assert_eq!(gear.note.as_deref(), Some("6.0 m/turn"));
+
         let without_wheel = Hud {
             metres_per_turn: None,
             ..hud()
         };
-        assert_eq!(without_wheel.big_cells()[4].0, "Gear");
-        assert_eq!(without_wheel.gear_note(), None);
+        let gear = &without_wheel.big_cells()[4];
+        assert_eq!(gear.label, "Gear");
+        assert_eq!(gear.note, None);
     }
 
     /// The small line under the big five is in reading order: cadence, heart rate, gradient.
@@ -417,16 +522,44 @@ mod tests {
         assert_eq!(line, ["cadence 72 rpm", "HR 141 bpm", "grade +1.2 %"]);
     }
 
-    /// The handles cover the plate and leave exactly the way back alone: none of them overlaps
-    /// it (its clicks stay its own) and together they add up to the plate minus the button.
+    /// How many cells a window width holds: it breaks the row rather than squeezing the numbers
+    /// into each other, and never reports more than there are cells.
+    #[test]
+    fn the_row_holds_as_many_cells_as_the_width_allows() {
+        assert_eq!(cells_per_row(560.0, MIN_CELL_W), 5, "all five fit");
+        assert_eq!(cells_per_row(470.0, MIN_CELL_W), 4);
+        assert_eq!(cells_per_row(300.0, MIN_CELL_W), 2);
+        assert_eq!(cells_per_row(120.0, MIN_CELL_W), 1);
+        assert_eq!(cells_per_row(0.0, MIN_CELL_W), 1, "never zero");
+        assert_eq!(cells_per_row(f32::NAN, MIN_CELL_W), 1);
+        assert_eq!(cells_per_row(560.0, 0.0), 1, "a zero cell is nonsense");
+    }
+
+    /// Resizing the HUD re-arranges the numbers instead of clipping them: at 560 px the five sit
+    /// side by side, and a narrow window gives them a second row.
+    #[test]
+    fn a_narrow_hud_breaks_the_row_instead_of_clipping_it() {
+        let wide = draw(&hud(), egui::vec2(560.0, 124.0));
+        let narrow = draw(&hud(), egui::vec2(300.0, 200.0));
+        assert_eq!(number_rows(&wide), 1, "the five on one row");
+        assert!(
+            number_rows(&narrow) > number_rows(&wide),
+            "a narrow HUD needs more than one row: {} vs {}",
+            number_rows(&narrow),
+            number_rows(&wide)
+        );
+    }
+
+    /// The handles cover the plate and leave exactly the way back alone: none of them overlaps it
+    /// (its clicks stay its own) and together they add up to the plate minus the button.
     #[test]
     fn the_handles_cover_everything_but_the_way_back() {
         let area = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(560.0, 124.0));
         let button = Rect::from_min_max(egui::pos2(470.0, 8.0), egui::pos2(550.0, 28.0));
         let handles = handle_rects(area, button);
 
-        // Touching edges are fine (the bands around the button share them); an overlap with
-        // area would swallow its clicks.
+        // Touching edges are fine (the bands around the button share them); an overlap with area
+        // would swallow its clicks.
         assert!(
             handles
                 .iter()
@@ -444,9 +577,9 @@ mod tests {
         assert_eq!(handle_rects(area, Rect::NOTHING), vec![area]);
     }
 
-    /// One drag is one `StartDrag`, not one per frame — and a press on a label drags too.
-    /// Both were bugs: a repeated `StartDrag` re-grabs the pointer and the window cannot be put
-    /// down again, and a handle registered *before* the content is not hit where the text is.
+    /// One drag is one `StartDrag`, not one per frame — and a press on a label drags too. Both
+    /// were bugs: a repeated `StartDrag` re-grabs the pointer and the window cannot be put down
+    /// again, and a handle registered *before* the content is not hit where the text is.
     #[test]
     fn dragging_asks_the_compositor_once_per_press_and_from_anywhere_on_the_plate() {
         let ctx = egui::Context::default();
@@ -478,8 +611,8 @@ mod tests {
             output.textures_delta.clear();
         };
 
-        // A first pass with no input: egui hit-tests against the previous frame's widgets, so
-        // the press has to have something to land on.
+        // A first pass with no input: egui hit-tests against the previous frame's widgets, so the
+        // press has to have something to land on.
         frame(vec![]);
         // Pressed on the state word — a label, and exactly where a handle registered before the
         // content would fail to be hit.
@@ -503,23 +636,43 @@ mod tests {
         assert_eq!(sent.get(), 2, "a second drag is a second move");
     }
 
-    /// The plate **is** the window and its white edge is drawn inside it. Both were wrong once:
-    /// a `Frame` takes its size from its content, so the plate ended above the window's bottom
-    /// edge (a band of nothing left under the white box) and leaned out over the right side.
+    /// A HUD the rider resized is recognised, our own size is not, and a size still moving is not
+    /// believed yet.
+    #[test]
+    fn only_a_settled_size_that_is_not_ours_counts_as_the_rider_s() {
+        let asked = egui::vec2(560.0, 124.0);
+        let wider = egui::vec2(700.0, 124.0);
+        assert!(
+            !rider_resized(asked, asked, Some(asked)),
+            "our own size is not the rider's"
+        );
+        assert!(
+            !rider_resized(wider, asked, None),
+            "the first frame of anything is not believed"
+        );
+        // The rider drags the window wider: the frame the new size appears is still a drag, the
+        // one after it holds still - and that is the one that counts.
+        assert!(
+            !rider_resized(wider, asked, Some(asked)),
+            "a size that has only just appeared is not a decision yet"
+        );
+        assert!(
+            !rider_resized(wider, asked, Some(egui::vec2(690.0, 124.0))),
+            "still moving"
+        );
+        assert!(
+            rider_resized(wider, asked, Some(wider)),
+            "not ours, and holding still"
+        );
+    }
+
+    /// The plate **is** the window and its white edge is drawn inside it. Both were wrong once: a
+    /// `Frame` takes its size from its content, so the plate ended above the window's bottom edge
+    /// (a band of nothing left under the white box) and leaned out over the right side.
     #[test]
     fn the_plate_fills_the_window_with_its_edge_inside() {
-        let ctx = egui::Context::default();
-        let hud = hud();
-        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(560.0, 124.0));
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(screen),
-                ..Default::default()
-            },
-            |ui| {
-                assert!(!show(ui, &hud), "the way back was not clicked");
-            },
-        );
+        let screen = egui::vec2(560.0, 124.0);
+        let output = draw(&hud(), screen);
 
         let plate = output
             .shapes
@@ -530,8 +683,7 @@ mod tests {
             })
             .expect("the HUD paints its plate");
         assert!(
-            (plate.width() - screen.width()).abs() < 1.0
-                && (plate.height() - screen.height()).abs() < 1.0,
+            (plate.width() - screen.x).abs() < 1.0 && (plate.height() - screen.y).abs() < 1.0,
             "the plate has to be the window, edge to edge: {plate:?} in {screen:?}"
         );
 
@@ -548,12 +700,8 @@ mod tests {
             })
             .expect("the plate paints its hairline");
         assert!(
-            screen.contains_rect(edge),
+            Rect::from_min_size(egui::pos2(0.0, 0.0), screen).contains_rect(edge),
             "the white edge stays inside the window: {edge:?}"
         );
-
-        // A window would upload these and free what it is done with; there is no window here,
-        // and epaint asserts that a delta is dealt with before it is dropped.
-        output.textures_delta.clear();
     }
 }
