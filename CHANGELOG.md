@@ -11,12 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A compact HUD, for laying over a video.** `t` in the ride view — or the HUD's own
   **Full view** button — switches the window between the full view and a small, borderless,
-  transparent HUD carrying the state, the speed, the gear in metres per crank turn, power,
-  cadence, heart rate, time, distance and the gradient; `--overlay` opens a ride that way
-  directly. The map, the profile and the side column are not drawn and no tiles are
+  transparent HUD; `--overlay` opens a ride that way directly. Five numbers carry it, across
+  the middle and in large type — **speed, watts, time, distance, gear** — with cadence, heart
+  rate and the gradient small underneath; the gear's metres per crank turn ride along in its
+  label. The plate fills the window edge to edge with its white edge drawn **inside**, so no
+  part of the window is left empty and nothing leans out of it. The map, the profile and the side column are not drawn and no tiles are
   fetched, while the ride, its recording and the gears run on. A value the ride does not
-  report stays *absent* instead of becoming zero (no strap, no heart-rate cell). Size from
-  `[ui] overlay_width`/`overlay_height`, mouse-through as an opt-in
+  report stays *absent* instead of becoming zero (no strap, no heart-rate entry); the big
+  five keep their place with a dash instead. Size from
+  `[ui] overlay_width`/`overlay_height` (560 x 124), mouse-through as an opt-in
   (`--overlay-passthrough`), and the window title is its own (`rustbike overlay`) because
   keeping a window above others on Wayland is a **window rule of the desktop** — `winit`'s
   window-level call is an empty function body there — and a rule is matched by the title.

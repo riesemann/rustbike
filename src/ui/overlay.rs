@@ -1,6 +1,10 @@
 //! The compact HUD: the handful of numbers a rider glances at, in a small window that
 //! can float over something else (a video, another app).
 //!
+//! What it shows, in the rider's own order and in large type: speed, watts, time, distance,
+//! gear. Everything else (cadence, heart rate, gradient) sits under them in small type —
+//! the numbers the HUD exists for are the five across the middle.
+//!
 //! Three capabilities are involved and none of them is the app's own doing on Wayland, so
 //! the honest split looks like this:
 //!
@@ -22,7 +26,7 @@
 //! clicked and the rider needs the keyboard (`T`). That is why it defaults to off, and
 //! why the HUD always carries a visible way back to the full view.
 
-use egui::{Color32, Rect};
+use egui::{Color32, Rect, StrokeKind};
 
 use crate::ride::RideState;
 use crate::units::Units;
@@ -34,6 +38,9 @@ const BACKDROP: Color32 = Color32::from_rgba_premultiplied(18, 18, 20, 210);
 const SPEED_COLOR: Color32 = Color32::from_rgb(255, 205, 80);
 /// The hairline that separates the plate from the video behind it.
 const EDGE: Color32 = Color32::from_rgba_premultiplied(255, 255, 255, 40);
+/// The plate's corner radius, and the margin the numbers keep from its edge.
+const CORNER: u8 = 10;
+const MARGIN: egui::Vec2 = egui::vec2(12.0, 8.0);
 
 /// The drag handle's id and the latch's, as constants: a widget is only recognised as the
 /// one being dragged while its id survives from one pass to the next, and the root `Ui`'s
@@ -41,22 +48,27 @@ const EDGE: Color32 = Color32::from_rgba_premultiplied(255, 255, 255, 40);
 const DRAG_ID: &str = "rustbike-overlay-drag";
 const DRAG_SENT_ID: &str = "rustbike-overlay-drag-sent";
 
-const SPEED_SIZE: f32 = 44.0;
-const VALUE_SIZE: f32 = 18.0;
+const VALUE_SIZE: f32 = 32.0;
 const LABEL_SIZE: f32 = 11.0;
+/// The line under the big five: cadence, heart rate, gradient. Small on purpose.
+const REST_SIZE: f32 = 12.0;
+const STATE_SIZE: f32 = 15.0;
 
 /// What the HUD shows, gathered from the ride.
 ///
 /// Every optional field is `Option` for the same reason the finish banner has a short
 /// line for a ride without a chest strap: a value the ride does not report is *absent*,
-/// not zero. `0 bpm` is a lie, and on a HUD it is a lie the rider would act on.
+/// not zero. `0 bpm` is a lie, and on a HUD it is a lie the rider would act on. The five big
+/// cells keep their place either way (with a dash), because a hole in the middle of the row
+/// would move the numbers the rider is reading.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hud {
     pub state: RideState,
     /// The gear, when a shifter is connected.
     pub gear: Option<usize>,
     /// Ground per crank turn in that gear, when the config carries the trainer's implied
-    /// wheel — the unit that says whether the ride matches the bike.
+    /// wheel — the unit that says whether the ride matches the bike. It rides along in the
+    /// gear label, small, so the calibration is never more than a glance away.
     pub metres_per_turn: Option<f64>,
     pub speed_kmh: f64,
     pub power_w: Option<u32>,
@@ -70,39 +82,68 @@ pub struct Hud {
 }
 
 impl Hud {
-    /// The big number, unit included (`19.2 km/h`).
-    pub fn speed_text(&self) -> String {
-        self.units.format_speed(self.speed_kmh)
+    /// The five the HUD is built around, in the rider's order: speed, watts, time, distance,
+    /// gear. The third element says "emphasise" and belongs to the speed alone.
+    ///
+    /// The unit is the *label* and the number is the value, because "21.4 km/h" at this size
+    /// is too wide for a cell and the unit does not change while riding.
+    pub fn big_cells(&self) -> [(&'static str, String, bool); 5] {
+        [
+            (
+                self.units.speed_unit(),
+                format!("{:.1}", self.units.speed(self.speed_kmh)),
+                true,
+            ),
+            (
+                "W",
+                self.power_w
+                    .map(|power| power.to_string())
+                    .unwrap_or_else(|| "-".into()),
+                false,
+            ),
+            ("Time", Units::format_duration(self.elapsed_s), false),
+            (
+                self.units.distance_unit(),
+                format!("{:.2}", self.units.distance(self.distance_m)),
+                false,
+            ),
+            (
+                self.gear_label(),
+                self.gear
+                    .map(|gear| format!("{gear}/24"))
+                    .unwrap_or_else(|| "-".into()),
+                false,
+            ),
+        ]
     }
 
-    /// The gear with the one figure that makes it comparable to a real bike:
-    /// `13/24 - 7.1 m`. Without the wheel constant it is just the gear.
-    pub fn gear_text(&self) -> String {
-        match (self.gear, self.metres_per_turn) {
-            (Some(gear), Some(per_turn)) => format!("{gear}/24 - {per_turn:.1} m"),
-            (Some(gear), None) => format!("{gear}/24"),
-            (None, _) => "-".to_owned(),
+    /// The gear cell's label: `Gear`, with the metres per crank turn after it when the config
+    /// carries the trainer's implied wheel.
+    fn gear_label(&self) -> &'static str {
+        match self.metres_per_turn {
+            Some(_) => "Gear - m/turn",
+            None => "Gear",
         }
     }
 
-    /// The small cells beside the speed, in reading order: label and value. Only what the
-    /// ride really reports, so a ride without a strap is one cell shorter instead of
-    /// showing a heart rate of zero.
-    pub fn cells(&self) -> Vec<(&'static str, String)> {
-        let mut cells = vec![("Gear", self.gear_text())];
-        if let Some(power) = self.power_w {
-            cells.push(("Power", format!("{power} W")));
-        }
+    /// The metres per crank turn, printed under the gear's label: `6.0`.
+    fn gear_note(&self) -> Option<String> {
+        self.metres_per_turn
+            .map(|per_turn| format!("{per_turn:.1}"))
+    }
+
+    /// The line under the big five, in reading order: only what the ride really reports, so a
+    /// ride without a strap is one entry shorter instead of showing a heart rate of zero.
+    pub fn rest(&self) -> Vec<(&'static str, String)> {
+        let mut rest = Vec::new();
         if let Some(cadence) = self.cadence_rpm {
-            cells.push(("Cadence", format!("{cadence} rpm")));
+            rest.push(("cadence", format!("{cadence} rpm")));
         }
         if let Some(hr) = self.heart_rate_bpm {
-            cells.push(("HR", format!("{hr} bpm")));
+            rest.push(("HR", format!("{hr} bpm")));
         }
-        cells.push(("Time", Units::format_duration(self.elapsed_s)));
-        cells.push(("Distance", self.units.format_distance(self.distance_m)));
-        cells.push(("Grade", format!("{:+.1} %", self.grade_pct)));
-        cells
+        rest.push(("grade", format!("{:+.1} %", self.grade_pct)));
+        rest
     }
 }
 
@@ -156,58 +197,86 @@ fn handle_rects(area: Rect, hole: Rect) -> Vec<Rect> {
 /// because a click-through window cannot be left by clicking on it.
 pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
     let mut leave = false;
-    let area = ui.available_rect_before_wrap();
+    // The plate **is** the window: painted here instead of by a `Frame`, because a frame takes
+    // its size from its content — and then the plate ends above the window's bottom edge
+    // (leaving a band of nothing under it) and leans over the right one. The stroke is drawn
+    // inside, so the white line stays within the plate instead of sticking out of it.
+    let plate = ui.available_rect_before_wrap();
+    let painter = ui.painter().clone();
+    painter.rect_filled(plate, CORNER, BACKDROP);
+    painter.rect_stroke(
+        plate,
+        CORNER,
+        egui::Stroke::new(1.0, EDGE),
+        StrokeKind::Inside,
+    );
+
     // Where the way back ended up, so the drag handle can leave it alone.
     let mut way_back = Rect::NOTHING;
+    let cells = hud.big_cells();
 
-    // The plate fills the window, margin and all.
-    let plate = egui::Frame::new()
-        .fill(BACKDROP)
-        .stroke(egui::Stroke::new(1.0, EDGE))
-        .corner_radius(10.0)
-        .inner_margin(egui::Margin::symmetric(12, 8));
-
-    plate.show(ui, |ui| {
-        ui.set_width(area.width() - 24.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(crate::app::state_word(hud.state))
-                    .size(15.0)
-                    .color(crate::app::state_color(hud.state)),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let button = ui.small_button("Full view");
-                way_back = button.rect;
-                if button.clicked() {
-                    leave = true;
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(plate.shrink2(MARGIN)),
+        |ui| {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(crate::app::state_word(hud.state))
+                            .size(STATE_SIZE)
+                            .color(crate::app::state_color(hud.state)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let button = ui.small_button("Full view");
+                        way_back = button.rect;
+                        if button.clicked() {
+                            leave = true;
+                        }
+                    });
+                });
+                ui.add_space(2.0);
+                // The five across the window, one column each: label above, number below.
+                ui.columns(cells.len(), |columns| {
+                    for (column, (label, value, emphasise)) in columns.iter_mut().zip(&cells) {
+                        column.vertical_centered(|ui| {
+                            ui.label(egui::RichText::new(*label).weak().size(LABEL_SIZE));
+                            let number = egui::RichText::new(value).strong().size(VALUE_SIZE);
+                            ui.label(if *emphasise {
+                                number.color(SPEED_COLOR)
+                            } else {
+                                number
+                            });
+                        });
+                    }
+                });
+                // The gear's metres per crank turn, small, right under its own cell.
+                if let Some(note) = hud.gear_note() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                        ui.add_space(MARGIN.x);
+                        ui.label(
+                            egui::RichText::new(format!("{note} m/turn"))
+                                .weak()
+                                .size(LABEL_SIZE),
+                        );
+                    });
+                }
+                // Everything else, small: it is there to be glanced at, not read.
+                let rest = hud.rest();
+                if !rest.is_empty() {
+                    let line = rest
+                        .iter()
+                        .map(|(label, value)| format!("{label} {value}"))
+                        .collect::<Vec<_>>()
+                        .join("   ·   ");
+                    ui.label(egui::RichText::new(line).weak().size(REST_SIZE));
                 }
             });
-        });
-        ui.add_space(2.0);
-        ui.label(
-            egui::RichText::new(hud.speed_text())
-                .strong()
-                .size(SPEED_SIZE)
-                .color(SPEED_COLOR),
-        );
-        // The rest as one flowing line: it wraps where the window is narrow and stays one
-        // line where it is wide, and the rider adds nothing to it.
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 14.0;
-            for (label, value) in hud.cells() {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.label(egui::RichText::new(label).weak().size(LABEL_SIZE));
-                    ui.label(egui::RichText::new(value).strong().size(VALUE_SIZE));
-                });
-            }
-        });
-    });
+        },
+    );
 
-    // The handles come *after* the plate: a widget registered later sits on top, and only then
-    // does a press on the state word or on a cell drag the window instead of being swallowed
-    // by that label.
-    let grabbed = handle_rects(area, way_back)
+    // The handles come *after* the plate's content: a widget registered later sits on top, and
+    // only then does a press on a number drag the window instead of being swallowed by the
+    // label it is drawn on.
+    let grabbed = handle_rects(plate, way_back)
         .into_iter()
         .enumerate()
         .any(|(index, rect)| {
@@ -259,92 +328,101 @@ mod tests {
         }
     }
 
-    /// Every value the ride does not report is *absent*, and one that is reported is not
-    /// rounded to nothing: a HUD is read at a glance, so "0 bpm" without a strap would be a
-    /// lie the rider acts on.
+    fn nothing_reported() -> Hud {
+        Hud {
+            gear: None,
+            metres_per_turn: None,
+            power_w: None,
+            cadence_rpm: None,
+            heart_rate_bpm: None,
+            ..hud()
+        }
+    }
+
+    /// The five the HUD is built around keep their place with a dash when the ride reports
+    /// nothing — a hole in the row would move the numbers the rider is reading — while the
+    /// small line under them only carries what exists.
     #[test]
-    fn a_value_the_ride_does_not_report_is_absent() {
-        let cells = hud().cells();
-        assert!(
-            !cells.iter().any(|(label, _)| *label == "HR"),
-            "no strap, no heart rate: {cells:?}"
+    fn a_missing_value_is_a_dash_in_the_big_row_and_absent_in_the_small_one() {
+        let empty = nothing_reported();
+        let cells = empty.big_cells();
+        assert_eq!(cells[1], ("W", "-".to_owned(), false));
+        assert_eq!(cells[4], ("Gear", "-".to_owned(), false));
+        assert_eq!(
+            empty.rest().iter().map(|(l, _)| *l).collect::<Vec<_>>(),
+            ["grade"],
+            "no strap, no cadence, no heart rate"
         );
+
         let with_strap = Hud {
             heart_rate_bpm: Some(141),
             ..hud()
         };
         assert!(
             with_strap
-                .cells()
+                .rest()
                 .iter()
                 .any(|(label, value)| *label == "HR" && value == "141 bpm")
         );
     }
 
-    /// Without a shifter the gear reads as a dash, not as `0/24`.
+    /// The big row reads speed, watts, time, distance, gear — in that order, the unit as the
+    /// label and the number as the value, and only the speed emphasised.
     #[test]
-    fn no_shifter_is_a_dash_not_a_zero() {
-        let hud = Hud {
-            gear: None,
-            metres_per_turn: None,
-            ..hud()
-        };
-        assert_eq!(hud.cells()[0], ("Gear", "-".to_owned()));
-        assert_eq!(hud.gear_text(), "-");
-    }
+    fn the_big_row_keeps_the_rider_s_order_and_units() {
+        let cells = hud().big_cells();
+        let labels: Vec<&str> = cells.iter().map(|(label, _, _)| *label).collect();
+        assert_eq!(labels, ["km/h", "W", "Time", "km", "Gear - m/turn"]);
+        let values: Vec<&str> = cells.iter().map(|(_, value, _)| value.as_str()).collect();
+        assert_eq!(values, ["21.4", "154", "12:34", "4.12", "11/24"]);
+        let emphasised: Vec<bool> = cells.iter().map(|(_, _, strong)| *strong).collect();
+        assert_eq!(emphasised, [true, false, false, false, false]);
 
-    /// The gear carries the figure that makes it comparable to a real bike (metres per crank
-    /// turn), and falls back to the bare gear when the config has no wheel constant.
-    #[test]
-    fn the_gear_carries_metres_per_crank_turn() {
-        assert_eq!(hud().gear_text(), "11/24 - 6.0 m");
-        let without_wheel = Hud {
-            metres_per_turn: None,
-            ..hud()
-        };
-        assert_eq!(without_wheel.gear_text(), "11/24");
-    }
-
-    /// The big number is the ride's speed in the configured units.
-    #[test]
-    fn the_speed_reads_in_the_configured_units() {
-        assert_eq!(hud().speed_text(), "21.4 km/h");
+        // The units follow the config, not the numbers.
         let imperial = Hud {
             units: Units::Imperial,
             ..hud()
         };
-        assert_eq!(imperial.speed_text(), "13.3 mph");
+        let cells = imperial.big_cells();
+        assert_eq!(cells[0], ("mph", "13.3".to_owned(), true));
+        assert_eq!(cells[3].0, "mi");
     }
 
-    /// The cells keep one reading order: gear, the effort, the time, the ground covered, the
-    /// gradient — so the HUD does not move under the rider's eyes mid-ride.
+    /// The gear cell says what the gear is worth for a real bike, and drops that half when the
+    /// config carries no wheel constant.
     #[test]
-    fn the_cells_keep_their_reading_order() {
-        let labels: Vec<&str> = hud().cells().iter().map(|(label, _)| *label).collect();
-        assert_eq!(
-            labels,
-            ["Gear", "Power", "Cadence", "Time", "Distance", "Grade"]
-        );
-        let values: Vec<String> = hud().cells().into_iter().map(|(_, value)| value).collect();
-        assert_eq!(
-            values,
-            [
-                "11/24 - 6.0 m",
-                "154 W",
-                "72 rpm",
-                "12:34",
-                "4.12 km",
-                "+1.2 %"
-            ]
-        );
+    fn the_gear_cell_keeps_the_metres_per_crank_turn() {
+        assert_eq!(hud().big_cells()[4].0, "Gear - m/turn");
+        assert_eq!(hud().gear_note().as_deref(), Some("6.0"));
+        let without_wheel = Hud {
+            metres_per_turn: None,
+            ..hud()
+        };
+        assert_eq!(without_wheel.big_cells()[4].0, "Gear");
+        assert_eq!(without_wheel.gear_note(), None);
+    }
+
+    /// The small line under the big five is in reading order: cadence, heart rate, gradient.
+    #[test]
+    fn the_rest_line_reads_cadence_heart_rate_grade() {
+        let with_strap = Hud {
+            heart_rate_bpm: Some(141),
+            ..hud()
+        };
+        let line: Vec<String> = with_strap
+            .rest()
+            .into_iter()
+            .map(|(label, value)| format!("{label} {value}"))
+            .collect();
+        assert_eq!(line, ["cadence 72 rpm", "HR 141 bpm", "grade +1.2 %"]);
     }
 
     /// The handles cover the plate and leave exactly the way back alone: none of them overlaps
     /// it (its clicks stay its own) and together they add up to the plate minus the button.
     #[test]
     fn the_handles_cover_everything_but_the_way_back() {
-        let area = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(470.0, 170.0));
-        let button = Rect::from_min_max(egui::pos2(380.0, 8.0), egui::pos2(460.0, 28.0));
+        let area = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(560.0, 124.0));
+        let button = Rect::from_min_max(egui::pos2(470.0, 8.0), egui::pos2(550.0, 28.0));
         let handles = handle_rects(area, button);
 
         // Touching edges are fine (the bands around the button share them); an overlap with
@@ -373,7 +451,7 @@ mod tests {
     fn dragging_asks_the_compositor_once_per_press_and_from_anywhere_on_the_plate() {
         let ctx = egui::Context::default();
         let hud = hud();
-        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(470.0, 170.0));
+        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(560.0, 124.0));
         let button = |pressed: bool, at: egui::Pos2| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -411,38 +489,71 @@ mod tests {
         ]);
         assert_eq!(sent.get(), 1, "the drag starts and asks once");
         // The same drag, still held: the window must not be handed over again.
-        frame(vec![egui::Event::PointerMoved(egui::pos2(120.0, 16.0))]);
-        frame(vec![egui::Event::PointerMoved(egui::pos2(260.0, 20.0))]);
+        frame(vec![egui::Event::PointerMoved(egui::pos2(200.0, 16.0))]);
+        frame(vec![egui::Event::PointerMoved(egui::pos2(340.0, 20.0))]);
         assert_eq!(sent.get(), 1, "the same drag stays one command");
 
         // Released, then a new drag: the latch has to re-arm.
-        frame(vec![button(false, egui::pos2(260.0, 20.0))]);
+        frame(vec![button(false, egui::pos2(340.0, 20.0))]);
         frame(vec![
-            egui::Event::PointerMoved(egui::pos2(300.0, 120.0)),
-            button(true, egui::pos2(300.0, 120.0)),
+            egui::Event::PointerMoved(egui::pos2(300.0, 110.0)),
+            button(true, egui::pos2(300.0, 110.0)),
         ]);
-        frame(vec![egui::Event::PointerMoved(egui::pos2(360.0, 140.0))]);
+        frame(vec![egui::Event::PointerMoved(egui::pos2(400.0, 118.0))]);
         assert_eq!(sent.get(), 2, "a second drag is a second move");
     }
 
-    /// The HUD draws through a bare `egui::Context` — no window, no GPU. What this pins is
-    /// that the layout runs through and paints something: an empty `shapes` would be a HUD
-    /// that silently shows nothing.
+    /// The plate **is** the window and its white edge is drawn inside it. Both were wrong once:
+    /// a `Frame` takes its size from its content, so the plate ended above the window's bottom
+    /// edge (a band of nothing left under the white box) and leaned out over the right side.
     #[test]
-    fn the_hud_paints_something_without_a_window() {
+    fn the_plate_fills_the_window_with_its_edge_inside() {
         let ctx = egui::Context::default();
         let hud = hud();
-        let mut asked_to_leave = true;
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            asked_to_leave = show(ui, &hud);
-        });
-        assert!(!asked_to_leave, "nothing was clicked, so nothing was asked");
-        assert!(
-            !output.shapes.is_empty(),
-            "the HUD has to paint its plate and its numbers"
+        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(560.0, 124.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                assert!(!show(ui, &hud), "the way back was not clicked");
+            },
         );
-        // A window would upload these and free what it is done with; there is no window
-        // here, and epaint asserts that a delta is dealt with before it is dropped.
+
+        let plate = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.fill == BACKDROP => Some(rect.rect),
+                _ => None,
+            })
+            .expect("the HUD paints its plate");
+        assert!(
+            (plate.width() - screen.width()).abs() < 1.0
+                && (plate.height() - screen.height()).abs() < 1.0,
+            "the plate has to be the window, edge to edge: {plate:?} in {screen:?}"
+        );
+
+        let edge = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.stroke.color == EDGE && rect.stroke_kind == StrokeKind::Inside =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .expect("the plate paints its hairline");
+        assert!(
+            screen.contains_rect(edge),
+            "the white edge stays inside the window: {edge:?}"
+        );
+
+        // A window would upload these and free what it is done with; there is no window here,
+        // and epaint asserts that a delta is dealt with before it is dropped.
         output.textures_delta.clear();
     }
 }

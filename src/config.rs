@@ -729,7 +729,8 @@ pub struct Ui {
     /// does not go black mid-ride (see [`crate::awake`]).
     pub keep_awake: bool,
     /// The compact HUD's window, in logical pixels (`T` in the ride view, or `--overlay`).
-    /// Small on purpose: it is read at a glance over something else.
+    /// Small on purpose: it is read at a glance over something else, and the plate fills it
+    /// edge to edge — the height is the row of big numbers plus their small line.
     pub overlay_width: f32,
     pub overlay_height: f32,
     /// Let the mouse through to whatever is underneath the HUD. **The whole window, not
@@ -748,8 +749,8 @@ impl Default for Ui {
             emojis: false,
             text_scale: 1.6,
             side_panel_width: 340.0,
-            overlay_width: 470.0,
-            overlay_height: 170.0,
+            overlay_width: 560.0,
+            overlay_height: 124.0,
             overlay_passthrough: false,
             keep_awake: true,
         }

@@ -138,11 +138,17 @@ cargo run -- --overlay route.gpx          # the ride opens as the HUD
 
 `t` in the ride view — or the HUD's own **Full view** button — switches between the two. In
 the HUD the map, the profile and the side column are not drawn and no tiles are fetched; the
-ride, its recording and the gears run on. What is left is the state, the speed, the gear in
-metres per crank turn, power, cadence, heart rate, time, distance and the gradient, and the
-size comes from `[ui] overlay_width` / `overlay_height` (470 x 170 by default). A value the
-ride does not report is *absent* rather than zero: a ride without a chest strap is one cell
-shorter instead of showing `0 bpm`.
+ride, its recording and the gears run on. Five numbers carry the HUD, across the middle and in
+large type: **speed, watts, time, distance, gear** (the unit is the label, the number the
+value; only the speed is emphasised). Under them, small, the rest: cadence, heart rate and the
+gradient — plus the gear's metres per crank turn, which rides along in its label. The plate
+fills the window edge to edge and the white edge is drawn inside it, so nothing of the window
+is left empty; the size comes from `[ui] overlay_width` / `overlay_height` (560 x 124 by
+default).
+
+A value the ride does not report is *absent* rather than zero: a ride without a chest strap
+has no heart-rate entry in the small line. The five keep their place either way, with a dash —
+a hole in the row would move the numbers the rider is reading.
 
 Three things about putting it over another window, and only the first is the app's own:
 
