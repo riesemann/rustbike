@@ -1295,9 +1295,11 @@ impl RustbikeApp {
     ///
     /// The steepness bar said how hard the next stretch is; this says what it
     /// *does* — the rider can watch the route develop, waves and all, which is
-    /// the thing they would simply see outdoors. It is vertically exaggerated
-    /// (the auto-fit sees to that) and the factor is printed, because a profile
-    /// that is stretched without saying so is a lie.
+    /// the thing they would simply see outdoors. The height auto-fits the window
+    /// it shows, so the waves stay readable instead of flattening into a line,
+    /// and the white line marks the wheels. The shaded band is the stretch the
+    /// verdict averages over ([`SHIFT_LOOKAHEAD_NEAR_M`]..[`SHIFT_LOOKAHEAD_FAR_M`]),
+    /// drawn so the rider can see the road the arrow is talking about.
     fn profile_excerpt_ui(&self, ui: &mut egui::Ui, scale: f32) {
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(ui.available_width().max(60.0), 110.0 * scale),

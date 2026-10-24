@@ -155,13 +155,21 @@ it for about a day, after which it stays up — that is the only way to avoid th
 reconnect entirely.
 
 The right-hand column carries the shifting hint: an arrow and a green-to-red
-colour for what the next 150 m do to the gradient, how many gears that is worth,
-and underneath it a magnified window on the real elevation profile — the stretch
-behind and ahead of the wheels, coloured by gradient. Riding outdoors the rider
-sees all of this for free; on the trainer the hint puts it back, so the small
-waves are shifted for before they arrive rather than ground out a gear too hard.
-The profile window is vertically exaggerated to make the waves readable, and says
-by how much.
+colour for how hard the road ahead is, how many gears the change is worth, and
+underneath it a magnified window on the real elevation profile — the stretch
+behind and ahead of the wheels, coloured by gradient.
+
+Both halves of the comparison are **stretches, not points**, and the picture says
+so. "Now" is the gradient averaged over the 75 m just ridden, "ahead" the average
+over the 100-300 m in front of the wheels. In the profile window the white line
+marks where the wheels are and the **shaded band is exactly those 100-300 m** the
+verdict averages over — the same stretch the hint is judging, drawn, so the rider
+can see the road the arrow is talking about. Reading the road as an average is
+what makes the hint say "this is a climb" rather than "this metre is 3 % steeper
+than the last one". The window's height is auto-fitted to the stretch it shows,
+which is what keeps the small waves readable. Riding outdoors the rider sees all
+of this for free; on the trainer the hint puts it back, so the small waves are
+shifted for before they arrive rather than ground out a gear too hard.
 
 ## Headless check (no hardware, no window)
 
