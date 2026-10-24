@@ -42,6 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The debug commentary stays out of the window.** The ride log — the journal
+  and TCX paths, the screen-awake notes, the BLE conversation — goes to the
+  terminal only, where it can be piped and searched; the window keeps the ride's
+  numbers. A fault is the exception and still shows on screen. The status line
+  dropped its "no Bluetooth: simulated drive at ..." tail (the SIMULATION line
+  below it already says it) and its "nav view" note, and the elevation excerpt no
+  longer prints its own internals (`- 500-500 m - vertical x7`) under itself.
 - `time` gained its `local-offset` feature, so the history shows the rider's local
   time rather than UTC (falling back to UTC if the system will not say).
 - Closing the window in the middle of a ride writes out what was ridden instead
