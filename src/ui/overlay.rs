@@ -1,11 +1,11 @@
 //! The compact HUD: the handful of numbers a rider glances at, in a small window that can float
 //! over something else (a video, another app).
 //!
-//! What it shows, in the rider's own order and in large type: speed, watts, time, distance,
-//! gear. Everything else (cadence, heart rate, gradient) sits under them in small type — the
-//! numbers the HUD exists for are the five across the middle. The HUD's window is **resizable
-//! like any window**, and the five rearrange themselves when it is resized: as many side by side
-//! as fit, the rest on the next row, so nothing runs off an edge.
+//! What it shows, in the rider's own order and in large type: speed, watts, cadence, time, distance,
+//! gear. Heart rate and the gradient sit under them in small type — the numbers the HUD exists for
+//! are the six across the middle. The HUD's window is **resizable like any window**, and the six
+//! rearrange themselves when it is resized: as many side by side as fit, the rest on the next row,
+//! so nothing runs off an edge.
 //!
 //! Three capabilities are involved and none of them is the app's own doing on Wayland, so the
 //! honest split looks like this:
@@ -49,14 +49,14 @@ const MARGIN: egui::Vec2 = egui::vec2(12.0, 8.0);
 const DRAG_ID: &str = "rustbike-overlay-drag";
 const DRAG_SENT_ID: &str = "rustbike-overlay-drag-sent";
 
-/// The five the HUD is built around.
-pub const BIG_CELLS: usize = 5;
+/// The numbers the HUD is built around.
+pub const BIG_CELLS: usize = 6;
 /// The smallest the HUD may be dragged to: below this the five cannot be read anyway.
 pub const MIN_W: f32 = 260.0;
 pub const MIN_H: f32 = 96.0;
 /// The narrowest a cell may get before the row breaks instead of squeezing: below this the
 /// numbers start to collide, and a second row is the better answer.
-const MIN_CELL_W: f32 = 104.0;
+const MIN_CELL_W: f32 = 90.0;
 const CELL_GAP: f32 = 10.0;
 /// Room for a cell's label, its number and — in the gear's case — a third small line.
 const CELL_H: f32 = 62.0;
@@ -128,6 +128,12 @@ impl Hud {
                     .map(|power| power.to_string())
                     .unwrap_or_else(|| "-".into()),
             ),
+            cell(
+                "rpm",
+                self.cadence_rpm
+                    .map(|cadence| cadence.to_string())
+                    .unwrap_or_else(|| "-".into()),
+            ),
             cell("Time", Units::format_duration(self.elapsed_s)),
             cell(
                 self.units.distance_unit(),
@@ -149,13 +155,10 @@ impl Hud {
             .map(|per_turn| format!("{per_turn:.1} m/turn"))
     }
 
-    /// The line under the big five, in reading order: only what the ride really reports, so a
-    /// ride without a strap is one entry shorter instead of showing a heart rate of zero.
+    /// The line under the big ones, in reading order: only what the ride really reports, so a ride
+    /// without a strap is one entry shorter instead of showing a heart rate of zero.
     pub fn rest(&self) -> Vec<(&'static str, String)> {
         let mut rest = Vec::new();
-        if let Some(cadence) = self.cadence_rpm {
-            rest.push(("cadence", format!("{cadence} rpm")));
-        }
         if let Some(hr) = self.heart_rate_bpm {
             rest.push(("HR", format!("{hr} bpm")));
         }
@@ -300,9 +303,9 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
                 });
                 ui.add_space(2.0);
 
-                // The five across the window — as many side by side as this window holds, the
-                // rest on the row below. Resizing the HUD re-arranges them instead of clipping
-                // them, which is the whole point of a window the rider can size.
+                // The six across the window — as many side by side as this window holds, the rest
+                // on the row below. Resizing the HUD re-arranges them instead of clipping them,
+                // which is the whole point of a window the rider can size.
                 let available = ui.available_width();
                 let per_row = cells_per_row(available, MIN_CELL_W);
                 let cell_w =
@@ -440,7 +443,7 @@ mod tests {
         rows.len()
     }
 
-    /// The five the HUD is built around keep their place with a dash when the ride reports
+    /// The six the HUD is built around keep their place with a dash when the ride reports
     /// nothing — a hole in the row would move the numbers the rider is reading — while the small
     /// line under them only carries what exists.
     #[test]
@@ -448,7 +451,8 @@ mod tests {
         let empty = nothing_reported();
         let cells = empty.big_cells();
         assert_eq!(cells[1].value, "-", "watts without a session");
-        assert_eq!(cells[4].value, "-", "gear without a shifter");
+        assert_eq!(cells[2].value, "-", "cadence without a session");
+        assert_eq!(cells[5].value, "-", "gear without a shifter");
         assert_eq!(
             empty.rest().iter().map(|(l, _)| *l).collect::<Vec<_>>(),
             ["grade"],
@@ -467,17 +471,17 @@ mod tests {
         );
     }
 
-    /// The big row reads speed, watts, time, distance, gear — in that order, the unit as the
-    /// label and the number as the value, and only the speed emphasised.
+    /// The big row reads speed, watts, cadence, time, distance, gear — in that order, the unit as
+    /// the label and the number as the value, and only the speed emphasised.
     #[test]
     fn the_big_row_keeps_the_rider_s_order_and_units() {
         let cells = hud().big_cells();
         let labels: Vec<&str> = cells.iter().map(|cell| cell.label).collect();
-        assert_eq!(labels, ["km/h", "W", "Time", "km", "Gear - m/turn"]);
+        assert_eq!(labels, ["km/h", "W", "rpm", "Time", "km", "Gear - m/turn"]);
         let values: Vec<&str> = cells.iter().map(|cell| cell.value.as_str()).collect();
-        assert_eq!(values, ["21.4", "154", "12:34", "4.12", "11/24"]);
+        assert_eq!(values, ["21.4", "154", "72", "12:34", "4.12", "11/24"]);
         let emphasised: Vec<bool> = cells.iter().map(|cell| cell.emphasise).collect();
-        assert_eq!(emphasised, [true, false, false, false, false]);
+        assert_eq!(emphasised, [true, false, false, false, false, false]);
 
         // The units follow the config, not the numbers.
         let imperial = Hud {
@@ -487,14 +491,14 @@ mod tests {
         let cells = imperial.big_cells();
         assert_eq!(cells[0].label, "mph");
         assert_eq!(cells[0].value, "13.3");
-        assert_eq!(cells[3].label, "mi");
+        assert_eq!(cells[4].label, "mi");
     }
 
     /// The gear cell says what the gear is worth for a real bike, and drops that half when the
     /// config carries no wheel constant.
     #[test]
     fn the_gear_cell_keeps_the_metres_per_crank_turn() {
-        let gear = &hud().big_cells()[4];
+        let gear = &hud().big_cells()[5];
         assert_eq!(gear.label, "Gear - m/turn");
         assert_eq!(gear.note.as_deref(), Some("6.0 m/turn"));
 
@@ -502,14 +506,15 @@ mod tests {
             metres_per_turn: None,
             ..hud()
         };
-        let gear = &without_wheel.big_cells()[4];
+        let gear = &without_wheel.big_cells()[5];
         assert_eq!(gear.label, "Gear");
         assert_eq!(gear.note, None);
     }
 
-    /// The small line under the big five is in reading order: cadence, heart rate, gradient.
+    /// The small line under the six is in reading order: heart rate, gradient — the cadence moved
+    /// up into the big row, where the rider reads it next to the watts.
     #[test]
-    fn the_rest_line_reads_cadence_heart_rate_grade() {
+    fn the_rest_line_keeps_what_the_big_row_does_not_carry() {
         let with_strap = Hud {
             heart_rate_bpm: Some(141),
             ..hud()
@@ -519,35 +524,64 @@ mod tests {
             .into_iter()
             .map(|(label, value)| format!("{label} {value}"))
             .collect();
-        assert_eq!(line, ["cadence 72 rpm", "HR 141 bpm", "grade +1.2 %"]);
+        assert_eq!(line, ["HR 141 bpm", "grade +1.2 %"]);
+        assert!(
+            !hud().rest().iter().any(|(label, _)| *label == "cadence"),
+            "the cadence is a big number now, not a small one"
+        );
     }
 
     /// How many cells a window width holds: it breaks the row rather than squeezing the numbers
     /// into each other, and never reports more than there are cells.
     #[test]
     fn the_row_holds_as_many_cells_as_the_width_allows() {
-        assert_eq!(cells_per_row(560.0, MIN_CELL_W), 5, "all five fit");
-        assert_eq!(cells_per_row(470.0, MIN_CELL_W), 4);
-        assert_eq!(cells_per_row(300.0, MIN_CELL_W), 2);
+        assert_eq!(cells_per_row(620.0, MIN_CELL_W), 6, "all six fit");
+        assert_eq!(cells_per_row(470.0, MIN_CELL_W), 5);
+        assert_eq!(cells_per_row(300.0, MIN_CELL_W), 3);
         assert_eq!(cells_per_row(120.0, MIN_CELL_W), 1);
         assert_eq!(cells_per_row(0.0, MIN_CELL_W), 1, "never zero");
         assert_eq!(cells_per_row(f32::NAN, MIN_CELL_W), 1);
-        assert_eq!(cells_per_row(560.0, 0.0), 1, "a zero cell is nonsense");
+        assert_eq!(cells_per_row(620.0, 0.0), 1, "a zero cell is nonsense");
     }
 
-    /// Resizing the HUD re-arranges the numbers instead of clipping them: at 560 px the five sit
-    /// side by side, and a narrow window gives them a second row.
+    /// Resizing the HUD re-arranges the numbers instead of clipping them: at the default 620 px the
+    /// six sit side by side, and a narrow window gives them a second row.
     #[test]
     fn a_narrow_hud_breaks_the_row_instead_of_clipping_it() {
-        let wide = draw(&hud(), egui::vec2(560.0, 124.0));
+        let wide = draw(&hud(), egui::vec2(620.0, 124.0));
         let narrow = draw(&hud(), egui::vec2(300.0, 200.0));
-        assert_eq!(number_rows(&wide), 1, "the five on one row");
+        assert_eq!(number_rows(&wide), 1, "the six on one row");
         assert!(
             number_rows(&narrow) > number_rows(&wide),
             "a narrow HUD needs more than one row: {} vs {}",
             number_rows(&narrow),
             number_rows(&wide)
         );
+    }
+
+    /// At the default width the six numbers do not touch each other: a HUD whose values overlap is
+    /// a HUD nobody can read, and "as many as fit" is only right if they fit.
+    #[test]
+    fn the_big_numbers_do_not_overlap() {
+        let output = draw(&hud(), egui::vec2(620.0, 124.0));
+        let mut boxes: Vec<egui::Rect> = Vec::new();
+        for clipped in &output.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape
+                && text.galley.size().y > 20.0
+            {
+                boxes.push(egui::Rect::from_min_size(text.pos, text.galley.size()));
+            }
+        }
+        assert_eq!(boxes.len(), 6, "six numbers, one box each: {boxes:?}");
+        for (index, one) in boxes.iter().enumerate() {
+            for other in &boxes[index + 1..] {
+                assert_eq!(
+                    one.intersect(*other).area(),
+                    0.0,
+                    "{one:?} and {other:?} overlap"
+                );
+            }
+        }
     }
 
     /// The handles cover the plate and leave exactly the way back alone: none of them overlaps it
@@ -584,7 +618,7 @@ mod tests {
     fn dragging_asks_the_compositor_once_per_press_and_from_anywhere_on_the_plate() {
         let ctx = egui::Context::default();
         let hud = hud();
-        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(560.0, 124.0));
+        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(620.0, 124.0));
         let button = |pressed: bool, at: egui::Pos2| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -640,7 +674,7 @@ mod tests {
     /// believed yet.
     #[test]
     fn only_a_settled_size_that_is_not_ours_counts_as_the_rider_s() {
-        let asked = egui::vec2(560.0, 124.0);
+        let asked = egui::vec2(620.0, 124.0);
         let wider = egui::vec2(700.0, 124.0);
         assert!(
             !rider_resized(asked, asked, Some(asked)),
@@ -671,7 +705,7 @@ mod tests {
     /// (a band of nothing left under the white box) and leaned out over the right side.
     #[test]
     fn the_plate_fills_the_window_with_its_edge_inside() {
-        let screen = egui::vec2(560.0, 124.0);
+        let screen = egui::vec2(620.0, 124.0);
         let output = draw(&hud(), screen);
 
         let plate = output

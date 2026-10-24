@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The ride can be ended by hand.** `e` stops the ride where it is and takes the finish line's own
+  path — the ride is written out, the summary is computed, the end screen comes up — instead of a
+  second way of leaving a ride that behaves differently. A session that is over early (an interval
+  block done, an hour up) is a ride like any other; only the best-time comparison stays honest about
+  it, since a shorter ride is not a faster one.
+- **The HUD carries the cadence as a big number**, next to the watts, because that is where a rider
+  looks when the effort is the thing being set: six cells across the middle now (speed, watts,
+  cadence, time, distance, gear), with heart rate and the gradient small underneath. The default
+  window is 620 x 124, wide enough for the six in one row; resized narrower, they wrap as before.
+
 - **Training profiles on the start screen.** Four built-in sessions above the rider's own files —
   `Flat 20 km`, `Rolling 40 km`, `Climb 10 km` and `Intervals 3 x 2 km` — each a list of stretches
   (this far, at this gradient) from which the ride's track is generated: a straight line with the

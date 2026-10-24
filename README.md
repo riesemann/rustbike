@@ -121,6 +121,8 @@ s        rescan for the shifter pucks (they only advertise once tapped)
 d  D     the ride's rolling resistance: d takes 0.1 % off, D (shift) puts 0.1 % on —
          the "this feels wrong" knob, see below. What felt right is written back to
          the config when the ride ends
+e        end the ride here: the ride is written out exactly as at the finish line, and the
+         end screen comes up with what was ridden
 t        the compact HUD and back — a small, borderless, transparent window with the few
          numbers, for laying over something else (see "A HUD over a video")
 ```
@@ -138,20 +140,21 @@ cargo run -- --overlay route.gpx          # the ride opens as the HUD
 
 `t` in the ride view — or the HUD's own **Full view** button — switches between the two. In
 the HUD the map, the profile and the side column are not drawn and no tiles are fetched; the
-ride, its recording and the gears run on. Five numbers carry the HUD, across the middle and in
-large type: **speed, watts, time, distance, gear** (the unit is the label, the number the
-value; only the speed is emphasised). Under them, small, the rest: cadence, heart rate and the
-gradient — plus the gear's metres per crank turn, which rides along in its label. The plate
+ride, its recording and the gears run on. Six numbers carry the HUD, across the middle and in
+large type: **speed, watts, cadence, time, distance, gear** (the unit is the label, the number the
+value; only the speed is emphasised). Under them, small, the rest: heart rate and the gradient —
+plus the gear's metres per crank turn, which rides along in its label. The six are sized to sit in
+one row in the default window; make it narrower and they wrap. The plate
 fills the window edge to edge and the white edge is drawn inside it, so nothing of the window
 is left empty.
 
 **The HUD's window is yours to size** — it is the size you left it in next time. Drag it
-smaller and the five re-arrange: as many side by side as fit, the rest on the row below, so
+smaller and the six re-arrange: as many side by side as fit, the rest on the row below, so
 nothing is ever clipped. A borderless window is resized by the desktop, not by the app: with
 KWin's defaults, **Alt + right mouse button drag** resizes it and **Alt + left** moves it (the
 plate is also a drag handle for moving, and `t` or **Full view** brings the full view back at
 the size it had before the HUD took over). The size is remembered in `[ui]
-overlay_width` / `overlay_height` — 560 x 124 out of the box — which is written back when the
+overlay_width` / `overlay_height` — 620 x 124 out of the box — which is written back when the
 full view returns, the same way a resistance tuned by feel is.
 
 A value the ride does not report is *absent* rather than zero: a ride without a chest strap

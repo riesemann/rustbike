@@ -2200,6 +2200,7 @@ impl RustbikeApp {
         let mut scale_by: Option<f32> = None;
         let mut toggle_history = false;
         let mut toggle_overlay = false;
+        let mut end_ride = false;
         ctx.input(|input| {
             if input.key_pressed(egui::Key::Space) {
                 match self.engine.state() {
@@ -2276,7 +2277,17 @@ impl RustbikeApp {
             if input.key_pressed(egui::Key::T) {
                 toggle_overlay = true;
             }
+            // `e`: end the ride where it is. A rider who has had enough, or whose session is over,
+            // gets the same end as the finish line does — the engine's own finish, so the ride is
+            // written out, the summary is computed and the end screen comes up.
+            if input.key_pressed(egui::Key::E) {
+                end_ride = true;
+            }
         });
+        if end_ride && matches!(self.engine.state(), RideState::Running | RideState::Paused) {
+            self.engine.finish();
+            self.note("ride ended by hand - the end screen says what was ridden".into());
+        }
         if toggle_overlay {
             self.set_overlay(ctx, !self.overlay);
         }
@@ -3086,6 +3097,47 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures")
             .join(name)
+    }
+
+    /// `e` ends the ride where it is. What the rider gets is the finish line's own path — the engine
+    /// finishes, so the ride is written out and the end screen comes up — rather than a second way of
+    /// leaving a ride that behaves differently.
+    #[test]
+    fn e_ends_the_ride_by_hand() {
+        let mut root = Root::new(
+            test_config("end-by-hand"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+        assert_eq!(app.engine.state(), RideState::Running);
+
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::E,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::default(),
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                app.handle_keys(ui.ctx());
+            },
+        );
+        output.textures_delta.clear();
+
+        assert_eq!(
+            app.engine.state(),
+            RideState::Finished,
+            "the ride is over, so the end screen is what comes up"
+        );
     }
 
     /// A built-in training profile starts a ride like any route does: its track is generated from

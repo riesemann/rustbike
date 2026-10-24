@@ -276,6 +276,33 @@ mod tests {
         assert_eq!(climb.grade_at(50_000.0), 1.0, "past the end: the last one");
     }
 
+    /// A profile is the same route every time: the id a best-time comparison keys on comes from the
+    /// elevation profile, and the generated one is the same shape on Tuesday as it was on Monday.
+    /// So a built-in session carries a leaderboard and a ghost like a file does.
+    #[test]
+    fn a_profile_is_the_same_route_every_time() {
+        let config = ProfileConfig::default();
+        let id = |profile: &TrainingProfile| {
+            crate::record::route_id(&ElevationProfile::from_route(&route(profile), &config))
+        };
+        for profile in PROFILES {
+            let first = id(profile);
+            let again = id(profile);
+            assert_eq!(first, again, "{} changed its id", profile.name);
+            assert!(!first.is_empty());
+        }
+        // And two profiles are two routes.
+        for pair in PROFILES.windows(2) {
+            assert_ne!(
+                id(&pair[0]),
+                id(&pair[1]),
+                "{} and {} share an id",
+                pair[0].name,
+                pair[1].name
+            );
+        }
+    }
+
     /// The generated route is as long as the profile, and the gradient the ride reads off it — the
     /// same smoothing the app rides — is the gradient the profile asked for.
     #[test]

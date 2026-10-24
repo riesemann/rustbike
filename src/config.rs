@@ -749,7 +749,7 @@ impl Default for Ui {
             emojis: false,
             text_scale: 1.6,
             side_panel_width: 340.0,
-            overlay_width: 560.0,
+            overlay_width: 620.0,
             overlay_height: 124.0,
             overlay_passthrough: false,
             keep_awake: true,
