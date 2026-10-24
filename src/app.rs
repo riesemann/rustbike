@@ -307,6 +307,9 @@ pub struct RustbikeApp {
     /// until it is done — a state the log used to be silent about, which is what
     /// makes "the slope never arrived" undiagnosable after the fact.
     slope_held_noted: bool,
+    /// Whether the end of the route has been announced (once, in the log; the
+    /// banner itself follows the engine's state).
+    finish_noted: bool,
 
     nav_enabled: bool,
     nav_zoom: u8,
@@ -430,6 +433,7 @@ impl RustbikeApp {
             ],
             ready_at: None,
             slope_held_noted: false,
+            finish_noted: false,
             nav_enabled,
             nav_zoom,
             fit_pending: true,
@@ -647,6 +651,22 @@ impl RustbikeApp {
                 }
             }
         }
+        // The route is done. The banner follows the state on its own; this is
+        // the one line in the log that outlives the window, and it says the two
+        // numbers a rider wants after an hour (the engine has no averages yet,
+        // they come with the end screen in M4).
+        if self.engine.state() == RideState::Finished && !self.finish_noted {
+            self.finish_noted = true;
+            let units = crate::units::Units::from_name(&self.config.ui.units);
+            self.note(format!(
+                "finish - {} in {}",
+                units.format_distance(self.engine.position_m()),
+                crate::units::Units::format_duration(self.engine.elapsed_s())
+            ));
+            // One more frame: a finished ride repaints for no other reason, and
+            // the banner is drawn in this frame's panels.
+            ctx.request_repaint();
+        }
         // The hint's verdict is folded forward with the same clock as the ride,
         // so its hold is measured in seconds the rider would recognise.
         self.update_shift_hint(dt);
@@ -764,6 +784,7 @@ impl RustbikeApp {
         }
         ui.label(egui::RichText::new(status).size(15.0 * scale));
         self.checklist_ui(ui, scale);
+        self.finish_ui(ui, scale);
         // A fault stays visible for good; the running commentary is only there
         // until the ride is under way.
         if let Some(error) = &self.last_error {
@@ -1163,6 +1184,39 @@ impl RustbikeApp {
         }
     }
 
+    /// The finish banner: the ride reached the end of the route.
+    ///
+    /// Same shape as "READY - GO!" at the start, because this is the moment that
+    /// answers it — a rider who has just spent half an hour on the bike looks up
+    /// and has to see at a glance that the route is done and what he rode. It
+    /// stays up (space starts a new ride) instead of fading: unlike the start
+    /// banner there is nothing to wait for after it, only something to read.
+    ///
+    /// Text only, in ASCII: egui's default font set has no check mark and no
+    /// arrows (pitfall no. 1 in the notes), and this line must never arrive as a
+    /// row of boxes.
+    fn finish_ui(&self, ui: &mut egui::Ui, scale: f32) {
+        if self.engine.state() != RideState::Finished {
+            return;
+        }
+        let units = crate::units::Units::from_name(&self.config.ui.units);
+        ui.label(
+            egui::RichText::new("FINISHED")
+                .size(46.0 * scale)
+                .strong()
+                .color(egui::Color32::from_rgb(240, 205, 70)),
+        );
+        ui.label(
+            egui::RichText::new(format!(
+                "{} in {} - the route is done",
+                units.format_distance(self.engine.position_m()),
+                crate::units::Units::format_duration(self.engine.elapsed_s())
+            ))
+            .size(18.0 * scale)
+            .color(egui::Color32::from_gray(205)),
+        );
+    }
+
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let mut shift: Option<i32> = None;
         let mut rescan = false;
@@ -1172,7 +1226,12 @@ impl RustbikeApp {
                 match self.engine.state() {
                     RideState::Running => self.engine.pause(),
                     RideState::Paused => self.engine.resume(),
-                    _ => self.engine.start(),
+                    _ => {
+                        self.engine.start();
+                        // A finished ride leaves its banner up; a new one takes
+                        // it down (and gets a fresh log line at its own end).
+                        self.finish_noted = false;
+                    }
                 }
             }
             if input.key_pressed(egui::Key::F) {

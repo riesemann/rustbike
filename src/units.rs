@@ -134,6 +134,22 @@ impl Units {
     pub fn format_elevation(self, meters: f64) -> String {
         format!("{:.0} {}", self.elevation(meters), self.elevation_unit())
     }
+
+    /// A ready-to-print duration — `33:46`, or `1:02:05` once it runs past an
+    /// hour.
+    ///
+    /// Not a unit conversion but a format, and it lives here so that the finish
+    /// banner and the log agree on how a ride's length is written (the log writes
+    /// `[mm:ss]` from the very same numbers).
+    pub fn format_duration(seconds: f64) -> String {
+        let total = seconds.max(0.0).round() as u64;
+        let (hours, minutes, secs) = (total / 3600, (total % 3600) / 60, total % 60);
+        if hours > 0 {
+            format!("{hours}:{minutes:02}:{secs:02}")
+        } else {
+            format!("{minutes}:{secs:02}")
+        }
+    }
 }
 
 #[cfg(test)]
@@ -186,5 +202,17 @@ mod tests {
         assert_eq!(Units::from_name("Imperial"), Units::Imperial);
         assert_eq!(Units::from_name("metric"), Units::Metric);
         assert_eq!(Units::from_name("nonsense"), Units::Metric);
+    }
+
+    /// The finish banner and the log write a ride's length from the same
+    /// numbers, so the format has to hold past the hour mark and never go
+    /// negative (a rounded-down sample can hand in -0.4 s).
+    #[test]
+    fn a_duration_is_written_the_way_the_rider_reads_it() {
+        assert_eq!(Units::format_duration(2026.0), "33:46");
+        assert_eq!(Units::format_duration(59.0), "0:59");
+        assert_eq!(Units::format_duration(3600.0), "1:00:00");
+        assert_eq!(Units::format_duration(3725.4), "1:02:05");
+        assert_eq!(Units::format_duration(-3.0), "0:00", "never negative");
     }
 }
