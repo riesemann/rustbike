@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The status line shows the ride's state and the BLE connection state.** It opens
   with the state, and **every state has its own colour** so it reads at a glance:
   `idle` gray, `riding` green, `paused` amber, `finished` a calm cyan (the palette's
-  own blue is the playhead's and the position marker's). Then each of the three roles
+  own blue belongs to the map's position marker). Then each of the three roles
   (trainer, strap, shifter) with the device it is talking to and a **green tick**, or a
   **red cross** while it is missing — a dropped puck is visible in the window instead
   of only in the terminal log. The marks are painted, not typed: egui's default font
@@ -55,6 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows on the map — `r` retries it), and the detail (firmware, battery, packet counts,
   rescan counters) stays in the log. `scanning` stays too — that one is feedback about
   the ride's own hardware.
+- **The elevation strip's playhead is white.** The line marking where the ride is
+  was the map arrow's blue; on the strip it lands on a field of colour — every column
+  is the gradient — and at a glance from the saddle it disappeared in it. White is the
+  one tone the strip's green-to-red ramp never produces, and it is the same signal the
+  shifting hint's excerpt draws at the wheels, so "where I am" reads the same in both
+  views. (The map's own marker keeps its blue: it sits on a map, not on a colour ramp.)
 - **The shifting hint dropped its numbers line.** "-0.6 % now, -0.5 % over the next
   100-300 m" sat under the verdict in the right-hand column: two gradients for the
   rider to compare against the arrow they were already looking at. The stretch it

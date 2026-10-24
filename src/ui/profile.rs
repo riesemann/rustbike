@@ -9,9 +9,15 @@ use egui::{Color32, FontId, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 use crate::route::profile::{ElevationProfile, ProfileReading, steepness};
 
-/// Colour of the playhead — the same blue as the arrow on the map, because it
-/// marks the same position.
-pub const PLAYHEAD_COLOR: Color32 = Color32::from_rgb(25, 70, 210);
+/// Colour of the playhead — white, the one tone the strip's own green-to-red ramp
+/// never produces.
+///
+/// It used to be the map arrow's blue, because it marks the same position. That
+/// holds on the map, where the arrow sits on a map; on this strip the same blue
+/// lands on a field of colour (the columns are the gradient) and disappeared in it
+/// at a glance from the saddle. White also matches the line the shifting hint's
+/// excerpt draws at the wheels, so "where I am" is one signal in both views.
+pub const PLAYHEAD_COLOR: Color32 = Color32::WHITE;
 
 /// What `show` reports back: the widget response plus the reading under the
 /// pointer, so the caller can drive a map marker from the same position.
@@ -259,5 +265,19 @@ mod tests {
         );
         let redness = |c: Color32| c.r() as i32 - c.g() as i32;
         assert!(redness(flat) < redness(mid) && redness(mid) < redness(steep));
+    }
+
+    /// The playhead has to be findable at a glance on a strip whose every column is
+    /// already a colour, so it must not be a colour the ramp itself produces.
+    #[test]
+    fn the_playhead_is_a_tone_the_gradient_ramp_never_makes() {
+        assert_eq!(PLAYHEAD_COLOR, Color32::WHITE);
+        for step in 0..=100 {
+            let ramp = gradient_color(step as f32 / 100.0);
+            assert_ne!(
+                ramp, PLAYHEAD_COLOR,
+                "the ramp reaches the playhead colour at {step} %"
+            );
+        }
     }
 }

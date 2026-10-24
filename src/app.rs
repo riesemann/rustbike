@@ -376,8 +376,8 @@ fn state_word(state: RideState) -> &'static str {
 /// The colour the status line paints each state in, so the state is readable
 /// without reading: `idle` gray (nothing is running), `riding` the app's green,
 /// `paused` its amber (a stopped ride wants a glance), and `finished` a calm cyan
-/// of its own — the palette's blue is the playhead's and the position marker's, and
-/// sharing it would say "here I am" instead of "done".
+/// of its own — the palette's blue belongs to the map's position marker, and a state
+/// wearing it would say "here I am" instead of "done".
 fn state_color(state: RideState) -> egui::Color32 {
     match state {
         RideState::Idle => egui::Color32::from_gray(150),
