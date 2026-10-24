@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-10-24
 
 ### Added
 
@@ -19,11 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to size: resize it and the five re-arrange themselves (as many side by side as fit, the rest
   on the next row, never clipped), the size is written back into `[ui] overlay_width` /
   `overlay_height` when the full view returns, and the full view comes back at the size it had
-  before the HUD took the window over. The map, the profile and the side column are not drawn and no tiles are
-  fetched, while the ride, its recording and the gears run on. A value the ride does not
+  before the HUD took the window over (560 x 124 out of the box, from `[ui] overlay_width` /
+  `overlay_height`). The map, the profile and the side column are not drawn and no tiles are fetched,
+  while the ride, its recording and the gears run on. A value the ride does not
   report stays *absent* instead of becoming zero (no strap, no heart-rate entry); the big
-  five keep their place with a dash instead. Size from
-  `[ui] overlay_width`/`overlay_height` (560 x 124), mouse-through as an opt-in
+  five keep their place with a dash instead. Mouse-through is an opt-in
   (`--overlay-passthrough`), and the window title is its own (`rustbike overlay`) because
   keeping a window above others on Wayland is a **window rule of the desktop** — `winit`'s
   window-level call is an empty function body there — and a rule is matched by the title.
