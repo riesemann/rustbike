@@ -19,9 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A training profile is ridden without a map.** Its track is a straight line with no place behind
   it, so the ride view draws the session as a line instead: the kilometres as ticks under it, an
   arrow standing **over** the line with its tip pointing down at the rider's position, the finish as a
-  heavier tick with its word under the line, and everything written under that line with a gap and a
-  size to match — the kilometre captions, `x km / y km` at the left and the distance left to ride at
-  the right, with no words: the space on and above the line belongs to the marker — and the
+  heavier tick, the kilometre captions under the line with a gap and a size to read off the bike, and
+  on a row of its own below them the two numbers a rider reads at a glance: `x km / y km` beginning at
+  the line's start, the distance left to ride ending at its end, no words. Nothing is written on or
+  above the line — that space belongs to the marker — and the
   reference ride's position as a ring in the route's colour, hanging over the line the way the arrow
   does, which is the ghost a route ride gets as a ring on the map. Two rides on the same profile are two rides on the same route (the id comes
   from the elevation profile), so a built-in session carries a best time and a ghost from its first

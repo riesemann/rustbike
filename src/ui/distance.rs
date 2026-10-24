@@ -53,6 +53,10 @@ const _: () = assert!(
 /// Two labels closer than this run into each other, so every other one is dropped. Kept in step with
 /// the caption size: bigger numbers need more room between them.
 const LABEL_GAP_PX: f32 = LABEL_SIZE * 3.2;
+/// The two numbers at the sides get a row of their own, one clear step below the kilometre captions:
+/// they are the biggest thing on the bar, and on the captions' own line they crowded the ticks near
+/// the ends.
+const VALUE_GAP: f32 = 14.0;
 
 /// What the bar draws.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -101,6 +105,16 @@ pub fn fraction(at_m: f64, total_m: f64) -> f32 {
     (at_m / total_m).clamp(0.0, 1.0) as f32
 }
 
+/// The caption for a tick: whole kilometres, or one decimal when the step is finer than the unit —
+/// a route a kilometre long gets a dozen ticks, and rounding them all to "0" says nothing.
+fn tick_label(at_m: f64, step_m: f64) -> String {
+    if step_m < 1_000.0 {
+        format!("{:.1}", at_m / 1000.0)
+    } else {
+        format!("{:.0}", at_m / 1000.0)
+    }
+}
+
 /// Draw the bar into the space it is given. The rider's arrow is drawn last, so a ghost that has
 /// been overtaken never hides where the rider is.
 pub fn show(ui: &mut egui::Ui, bar: &Bar) {
@@ -113,7 +127,7 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
     // and the road with the captions below it. Worked out from the pieces rather than nudged by eye,
     // so it stays centred in whatever space the ride view hands over if any of them changes.
     let above = MARK_H;
-    let below = BAR_H + LABEL_GAP + SIDE_SIZE;
+    let below = BAR_H + LABEL_GAP + LABEL_SIZE + VALUE_GAP + SIDE_SIZE;
     let y = area.center().y - (below - above) / 2.0 + BAR_H / 2.0;
     if right - left < 80.0 {
         return; // no room for a line, let alone the numbers
@@ -124,7 +138,22 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
     );
     painter.rect_filled(track, 6.0, ROAD);
 
-    // The kilometres. The step comes from the profile's length, the labels are thinned out when the
+    // The numbers at the sides are the bar's headline, and they get the line's own ends: the left one
+    // begins where the line begins, the right one ends where the line ends — anchored to the area's
+    // edges they looked like they belonged to the window, not to the ride. They sit on their own row
+    // below the kilometre captions, because on that row they crowded the ticks near the ends.
+    let baseline = track.max.y + LABEL_GAP;
+    let value_top = baseline + LABEL_SIZE + VALUE_GAP;
+    let ridden = bar.units.format_distance(bar.position_m);
+    let total = bar.units.format_distance(bar.total_m);
+    let left_text = format!("{ridden} / {total}");
+    // What is left, without the words: the numbers are the bar's own language, and "to go" was one
+    // more thing to read while pedalling.
+    let right_text = bar
+        .units
+        .format_distance((bar.total_m - bar.position_m).max(0.0));
+
+    // The kilometres. The step comes from the profile's length, the captions are thinned out when the
     // ticks end up too close for their text.
     let step = tick_step_m(bar.total_m);
     let step_px = (right - left) * (step / bar.total_m).min(1.0) as f32;
@@ -139,9 +168,9 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
         );
         if index.is_multiple_of(every) && at > 0.0 && at < bar.total_m {
             painter.text(
-                egui::pos2(x, track.max.y + LABEL_GAP),
+                egui::pos2(x, baseline),
                 Align2::CENTER_TOP,
-                format!("{:.0}", at / 1000.0),
+                tick_label(at, step),
                 FontId::proportional(LABEL_SIZE),
                 TICK,
             );
@@ -150,21 +179,14 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
         index += 1;
     }
 
-    // The finish: a heavier tick, and its word under the line where the kilometres are — above the
-    // line is the marker's side now.
+    // The finish: a heavier tick and nothing else. Its word is gone — the number at the line's end
+    // already says what the end is, and two things in one place is one thing too many.
     painter.line_segment(
         [
             egui::pos2(right, track.min.y - 6.0),
             egui::pos2(right, track.max.y + 6.0),
         ],
         Stroke::new(2.0, TICK),
-    );
-    painter.text(
-        egui::pos2(right, track.max.y + LABEL_GAP),
-        Align2::CENTER_TOP,
-        "finish",
-        FontId::proportional(LABEL_SIZE),
-        TICK,
     );
 
     // The reference ride, in the route's own colour, cased so it reads wherever it stands. It hangs
@@ -178,8 +200,7 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
         painter.circle_stroke(ring, RING_R, Stroke::new(2.0, bar.route_color));
     }
 
-    // The rider: an arrow with its tip on the line, pointing down at where the ride is, and the two
-    // numbers that say where that is.
+    // The rider: an arrow with its tip on the line, pointing down at where the ride is.
     let x = left + (right - left) * fraction(bar.position_m, bar.total_m);
     painter.add(egui::Shape::convex_polygon(
         vec![
@@ -190,26 +211,20 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
         YOU,
         Stroke::new(1.0, CASING),
     ));
-    let ridden = bar.units.format_distance(bar.position_m);
-    let total = bar.units.format_distance(bar.total_m);
-    // What is left, without the words: the numbers are the bar's own language, and "to go" was one
-    // more thing to read while pedalling.
-    let left_to_ride = bar
-        .units
-        .format_distance((bar.total_m - bar.position_m).max(0.0));
-    // Under the line with the kilometre captions, on the same baseline: the line and the space above
-    // it belong to the marker, everything a rider reads sits together below it.
+
+    // The row below the captions, each number at its own end of the line: what a rider reads with one
+    // glance down.
     painter.text(
-        egui::pos2(area.min.x, track.max.y + LABEL_GAP),
+        egui::pos2(left, value_top),
         Align2::LEFT_TOP,
-        format!("{ridden} / {total}"),
+        left_text,
         FontId::proportional(SIDE_SIZE),
         Color32::from_gray(225),
     );
     painter.text(
-        egui::pos2(area.max.x, track.max.y + LABEL_GAP),
+        egui::pos2(right, value_top),
         Align2::RIGHT_TOP,
-        left_to_ride,
+        right_text,
         FontId::proportional(SIDE_SIZE),
         Color32::from_gray(225),
     );
@@ -246,6 +261,22 @@ mod tests {
                 _ => None,
             })
             .expect("the road is painted")
+    }
+
+    /// Every word the bar painted, as `(font size, drawn rectangle)` — so the tests can argue about
+    /// where the numbers ended up instead of about the constants that put them there.
+    fn texts(output: &egui::FullOutput) -> Vec<(f32, Rect)> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some((
+                    text.galley.job.sections[0].format.font_id.size,
+                    text.visual_bounding_rect(),
+                )),
+                _ => None,
+            })
+            .collect()
     }
 
     fn bar(ghost_m: Option<f64>) -> Bar {
@@ -368,17 +399,7 @@ mod tests {
     fn nothing_textual_sits_on_or_above_the_line() {
         let output = draw(&bar(Some(3_000.0)));
         let road = road_rect(&output);
-        let lines: Vec<(f32, Rect)> = output
-            .shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) => Some((
-                    text.galley.job.sections[0].format.font_id.size,
-                    text.visual_bounding_rect(),
-                )),
-                _ => None,
-            })
-            .collect();
+        let lines = texts(&output);
 
         assert!(lines.len() >= 4, "the bar writes its numbers: {lines:?}");
         for (size, drawn) in &lines {
@@ -420,6 +441,103 @@ mod tests {
             "the bar's middle is at {centre}, the space's at {}",
             area.center().y
         );
+    }
+
+    /// The two headline numbers sit at the line's own ends — the left one where the line begins, the
+    /// right one where it ends — and on their own row under the kilometre captions.
+    #[test]
+    fn the_side_numbers_sit_at_the_lines_ends() {
+        let output = draw(&bar(None));
+        let road = road_rect(&output);
+        let all = texts(&output);
+        let sides: Vec<Rect> = all
+            .iter()
+            .filter(|(size, _)| *size == SIDE_SIZE)
+            .map(|(_, rect)| *rect)
+            .collect();
+        assert_eq!(
+            sides.len(),
+            2,
+            "the ridden/total pair and what is left: {all:?}"
+        );
+
+        let left_side = sides
+            .iter()
+            .min_by(|a, b| a.min.x.total_cmp(&b.min.x))
+            .unwrap();
+        let right_side = sides
+            .iter()
+            .max_by(|a, b| a.min.x.total_cmp(&b.min.x))
+            .unwrap();
+        // A glyph's ink starts a hair inside its layout box, so "at the end" means within a couple of
+        // pixels: the ink is what the eye compares, which is why it is what gets measured here.
+        const AT_THE_END: f32 = 2.0;
+        assert!(
+            (left_side.min.x - road.min.x).abs() <= AT_THE_END,
+            "the left number begins where the line begins: {left_side:?} vs {}",
+            road.min.x
+        );
+        assert!(
+            (right_side.max.x - road.max.x).abs() <= AT_THE_END,
+            "the right number ends where the line ends: {right_side:?} vs {}",
+            road.max.x
+        );
+
+        let captions_top = all
+            .iter()
+            .filter(|(size, _)| *size == LABEL_SIZE)
+            .map(|(_, rect)| rect.min.y)
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            captions_top.is_finite(),
+            "the kilometre captions are painted"
+        );
+        for side in &sides {
+            assert!(
+                side.min.y >= captions_top + 4.0,
+                "the headline row sits below the captions: {side:?} vs {captions_top}"
+            );
+        }
+    }
+
+    /// Nothing the bar writes runs into anything else, and nothing is glued to the edge of the space it
+    /// was handed — the two things that made the first version look wrong on screen.
+    #[test]
+    fn the_numbers_neither_overlap_nor_touch_the_edge() {
+        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 400.0));
+        for total_m in [5_000.0, 20_000.0, 40_000.0, 100_000.0] {
+            for position in [0.0, 0.37, 1.0] {
+                let mut shaped = bar(None);
+                shaped.total_m = total_m;
+                shaped.position_m = total_m * position;
+                let rects: Vec<Rect> = texts(&draw(&shaped))
+                    .into_iter()
+                    .map(|(_, rect)| rect)
+                    .collect();
+
+                for (index, rect) in rects.iter().enumerate() {
+                    assert!(
+                        area.contains_rect(*rect),
+                        "a number at {rect:?} is outside the bar's space ({total_m} m, {position})"
+                    );
+                    for other in &rects[index + 1..] {
+                        assert!(
+                            !rect.intersects(*other),
+                            "two numbers overlap at {total_m} m / {position}: {rect:?} and {other:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// A tick finer than a kilometre carries a decimal: rounding a dozen of them to "0" says nothing.
+    #[test]
+    fn a_tick_under_a_kilometre_carries_a_decimal() {
+        assert_eq!(tick_label(2_000.0, 2_000.0), "2");
+        assert_eq!(tick_label(20_000.0, 10_000.0), "20");
+        assert_eq!(tick_label(200.0, 200.0), "0.2");
+        assert_eq!(tick_label(800.0, 200.0), "0.8");
     }
 
     /// The bar paints its road and its ticks, and the ghost appears exactly when there is one — the
