@@ -250,7 +250,8 @@ impl Config {
              \n\
              [shifting]\n\
              default_gear = {}   # 1..=24; the trainer has no physical gears\n\
-             wheel_m = {}   # m per crank turn = gear ratio x this (measured; a real bike is ~2.1)\n\
+             wheel_m = {}   # m per crank turn = gear ratio x this (measured on this trainer)\n\
+             bike_m = {}   # your bike's m per crank turn, for the hint in the log\n\
              send_on_connect = {}   # RideOn handshake + start gear on connect\n\
              pucks = \"{}\"   # right | left | both (Click v2: \"right\" is the reliable one)\n\
              \n\
@@ -317,6 +318,7 @@ impl Config {
             d.ble.reconnect_peers,
             d.shifting.default_gear,
             d.shifting.wheel_m,
+            d.shifting.bike_m,
             d.shifting.send_on_connect,
             d.shifting.pucks.as_str(),
             d.nav.enabled,
@@ -590,6 +592,12 @@ pub struct HeartRate {
 pub struct Shifting {
     /// 1..=24; Zwift starts in the middle.
     pub default_gear: usize,
+    /// The rider's own bike, in metres of ground per crank turn — the number a gear is
+    /// compared against in the log, so "too fast" has a size. `0` switches the hint off.
+    ///
+    /// Measured the same way as the trainer's: `speed / cadence` over an outdoor file of the
+    /// same rider (5.5 m for a gravel bike at a touring pace).
+    pub bike_m: f64,
     /// The trainer's implied wheel, in metres: what one unit of gear ratio is worth as
     /// ground per crank turn. Metres per turn = gear ratio × this.
     ///
@@ -608,6 +616,7 @@ pub struct Shifting {
 impl Default for Shifting {
     fn default() -> Self {
         Self {
+            bike_m: 5.5,
             wheel_m: 2.72,
             // Gear 8 of 24 (ratio 1.68) is a deliberately easy start: the ride
             // begins before a gear can be felt out, and starting in a hard gear

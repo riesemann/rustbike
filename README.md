@@ -193,16 +193,22 @@ while the *resistance* follows the gradient. Two separate dials, and this is the
 decides whether the app is faster than you are outdoors.
 
 The unit that makes it comparable is the one a bike is ridden in: **metres of ground per
-crank turn**. The app logs it at the start of every ride and on every shift —
+crank turn**. The app logs it at the start of every ride and on every shift, always against the rider's
+own bike (`[shifting] bike_m`, measured the same way from an outdoor file) —
 
-    start gear 10 - 5.5 m per crank turn (a real bike is about 5.5)
+    start gear 11 - 6.0 m per crank turn (your bike: 5.5)
+    gear 13/24 (harder)  <- Zwift Click v2 (right shell) - 7.1 m per crank turn (your bike: 5.5)
 
 `[shifting] wheel_m` is the trainer's implied wheel (2.72 m, measured here: gear 13/24,
 ratio 2.61, gave 7.11 m per turn at 24 km/h and 58 rpm), so *metres per turn = ratio ×
-wheel_m*. A gravel bike with his tyres is about **5.5 m** — measured the same way from an
-outdoor file (`speed / cadence` over the ride). That is **gear 10/24** (ratio 2.04) rather
-than 13, which is what `default_gear` is set to; from there `+`/`-` on the shell is the
-fine adjustment, and the log says what each gear is worth.
+wheel_m*. A gravel bike with these tyres is about **5.5 m**: **gear 10/24** (ratio 2.04). Riding in
+gear 13 (ratio 2.61) means 7.1 m per turn — 30 % more ground per stroke than the bike, which
+is what "the app is too fast" looks like in numbers. `+`/`-` on the shell is the adjustment,
+and the log says what each gear is worth.
+
+Shifting up is the natural answer to a ride that feels too easy, and it is also what breaks
+the speed: the gear has to be chosen for the speed it gives, and the effort then set
+separately with `d`/`D` (below). Two dials, each with its own job.
 
 Why this is the honest comparison: `speed / cadence` is built from two quantities the
 trainer *measures*, so it does not depend on trusting its power or its resistance model —

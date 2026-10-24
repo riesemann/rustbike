@@ -466,6 +466,17 @@ fn metres_per_turn(ratio: f64, wheel_m: f64) -> Option<f64> {
     (wheel_m > 0.0 && ratio > 0.0).then_some(ratio * wheel_m)
 }
 
+/// A gear in the units a rider can hold against his own bike: `"7.1 m per crank turn (your
+/// bike: 5.5)"`. The comparison is the point — the bare number says nothing, and "4 km/h too
+/// fast" is not something anyone can shift to.
+fn crank_turn_note(per_turn: f64, bike_m: f64) -> String {
+    if bike_m > 0.0 {
+        format!("{per_turn:.1} m per crank turn (your bike: {bike_m:.1})")
+    } else {
+        format!("{per_turn:.1} m per crank turn")
+    }
+}
+
 /// What the ride's resistance becomes after one `d`/`D` step: the constant term moves,
 /// the difficulty does not.
 ///
@@ -793,8 +804,9 @@ impl RustbikeApp {
         // rider can see straight away whether it is his bike's gear or a bigger one.
         if let Some(per_turn) = app.current_metres_per_turn() {
             app.note(format!(
-                "start gear {} - {per_turn:.1} m per crank turn (a real bike is about 5.5)",
-                app.session.as_ref().map(|s| s.gear()).unwrap_or(0)
+                "start gear {} - {}",
+                app.session.as_ref().map(|s| s.gear()).unwrap_or(0),
+                crank_turn_note(per_turn, app.config.shifting.bike_m)
             ));
         }
         if let Some(speed) = sim_speed_kmh {
@@ -899,7 +911,13 @@ impl RustbikeApp {
                     // that tells a rider whether the trainer will feel like the bike
                     // outside (see the README).
                     if let Some(per_turn) = self.current_metres_per_turn() {
-                        line.push_str(&format!(" - {per_turn:.1} m per crank turn"));
+                        // Every shift repeats the comparison, because shifting up is how a
+                        // rider answers a ride that feels too easy — and it is also how the
+                        // speed stops matching the bike.
+                        line.push_str(&format!(
+                            " - {}",
+                            crank_turn_note(per_turn, self.config.shifting.bike_m)
+                        ));
                     }
                     notes.push(line);
                 }
@@ -2731,6 +2749,14 @@ mod tests {
             None,
             "and no gear means no line"
         );
+
+        // The line says what the gear is worth *against the rider's own bike*, because a
+        // number on its own cannot be acted on: his "4 km/h too fast" is 1.1 m per turn.
+        assert_eq!(
+            crank_turn_note(7.10, 5.5),
+            "7.1 m per crank turn (your bike: 5.5)"
+        );
+        assert_eq!(crank_turn_note(7.10, 0.0), "7.1 m per crank turn");
     }
 
     /// The by-feel knob: one step of 0.1 % on the constant term, clamped, and no change

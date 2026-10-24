@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gradient, and on a nearly flat route the old difficulty multiplier could not make a
   ride cost what the rider's real one does. `[surface] mode = "crr"` sends it in FTMS's
   Crr field instead (never both). `--surface` and `--difficulty` override one run.
+- **The gear line names the rider's own bike.** `[shifting] bike_m` (5.5 m for a gravel
+  bike, measured from an outdoor file as `speed / cadence`) is printed next to every gear, at
+  the start and on every shift, so the log says how far a gear is from the bike that the ride
+  should feel like. `default_gear` is 11 (6.0 m per turn, the rider's own "4 km/h too fast"
+  measured at his cadence).
 - **Metres per crank turn, in the log.** The trainer's speed follows cadence × gear
   ratio, so the number that says whether a gear feels like the bike outside is ground per
   pedal stroke: `[shifting] wheel_m` (the trainer's implied wheel, measured) times the gear
