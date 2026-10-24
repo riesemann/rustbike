@@ -17,6 +17,7 @@ use crate::config::{Config, Profile as ProfileConfig, Surface, SurfaceKind, Surf
 use crate::library::Library;
 use crate::ride::Resistance;
 use crate::training::{self, TrainingProfile};
+use crate::ui::settings::{SettingsAction, SettingsScreen};
 
 /// What the start screen wants the window to do next.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,6 +35,11 @@ pub enum StartAction {
 pub struct StartScreen {
     library: Library,
     selected: usize,
+    /// The settings page, while it is open. `None` means the route list is what is up.
+    settings: Option<SettingsScreen>,
+    /// The config as the screen has it: kept so the settings page can be opened from the list, and
+    /// so what it saved can be picked up again. The fields below mirror the parts the list needs.
+    config: Config,
     /// The surfaces and their rolling resistance, as the config has them.
     surface: Surface,
     /// The surface chosen for this ride; starts at the config's.
@@ -63,6 +69,8 @@ impl StartScreen {
         let library = Library::load(&config.data_dir().join("routes"), &config.profile);
         let difficulty = difficulty_override.unwrap_or(config.difficulty.scale);
         Self {
+            settings: None,
+            config: config.clone(),
             selected: library
                 .first_usable()
                 .map(|index| index + training::PROFILES.len())
@@ -133,6 +141,59 @@ impl StartScreen {
     /// Report a failure from the outside (a route that would not load).
     pub fn fail(&mut self, text: String) {
         self.say(format!("cannot ride it: {text}"));
+    }
+
+    /// The settings page, while it is open: its keys, and then the page itself.
+    fn settings_ui(&mut self, ui: &mut Ui) -> StartAction {
+        let mut action = StartAction::None;
+        let mut save = false;
+        let mut leave = false;
+        ui.input(|input| {
+            if input.key_pressed(egui::Key::Escape) {
+                leave = true;
+            }
+            if input.key_pressed(egui::Key::S) {
+                save = true;
+            }
+            if input.key_pressed(egui::Key::Q) {
+                action = StartAction::Quit;
+            }
+        });
+        let Some(settings) = self.settings.as_mut() else {
+            return action;
+        };
+        if save {
+            settings.save();
+        }
+        match settings.ui(ui) {
+            SettingsAction::Back => leave = true,
+            SettingsAction::Quit => action = StartAction::Quit,
+            SettingsAction::None => {}
+        }
+        if leave {
+            // What was saved is what the list runs with; what was not saved stays in the file as it
+            // was, so leaving with changes pending costs nothing.
+            self.pick_up_settings();
+            self.settings = None;
+        }
+        action
+    }
+
+    /// Mirror the values the settings page saved into the fields this screen keeps its own copy of.
+    fn pick_up_settings(&mut self) {
+        let Some(settings) = self.settings.as_ref() else {
+            return;
+        };
+        let config = settings.config().clone();
+        self.surface = config.surface;
+        self.kind = config.surface.kind;
+        self.difficulty = config.difficulty.scale;
+        self.configured_difficulty = config.difficulty.scale;
+        self.configured_kind = config.surface.kind;
+        self.profile_cfg = config.profile.clone();
+        self.scale = config.ui.text_scale.clamp(0.6, 4.0);
+        self.import_dir = crate::config::expand_tilde(&config.paths.import_dir);
+        self.config = config;
     }
 
     /// The rows of the screen: the built-in training profiles first, then the files in the
@@ -282,6 +343,7 @@ impl StartScreen {
 
     fn handle_keys(&mut self, ui: &Ui) -> StartAction {
         let mut action = StartAction::None;
+        let mut open_settings = false;
         ui.input(|input| {
             if input.key_pressed(egui::Key::Escape) || input.key_pressed(egui::Key::Q) {
                 action = StartAction::Quit;
@@ -294,6 +356,9 @@ impl StartScreen {
             }
             if input.key_pressed(egui::Key::I) {
                 self.import();
+            }
+            if input.key_pressed(egui::Key::C) {
+                open_settings = true;
             }
             for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
                 let key = match index {
@@ -320,10 +385,16 @@ impl StartScreen {
                 }
             }
         });
+        if open_settings {
+            self.settings = Some(SettingsScreen::new(&self.config, &self.config_path));
+        }
         action
     }
 
     pub fn ui(&mut self, ui: &mut Ui) -> StartAction {
+        if self.settings.is_some() {
+            return self.settings_ui(ui);
+        }
         // The window is created transparency-capable, because on Wayland a surface's alpha mode is
         // decided when the surface is made — and the compact HUD, which floats over a video, needs
         // it. So **every screen paints its own background**: the ride view gets its from its panels,
@@ -451,6 +522,7 @@ impl StartScreen {
         ui.add_space(6.0 * scale);
         let mut start_clicked = false;
         let mut import_clicked = false;
+        let mut config_clicked = false;
         ui.horizontal(|ui| {
             start_clicked = ui
                 .add_enabled(
@@ -461,9 +533,15 @@ impl StartScreen {
             import_clicked = ui
                 .button(RichText::new("Import (i)").size(18.0 * scale))
                 .clicked();
+            config_clicked = ui
+                .button(RichText::new("Config (c)").size(18.0 * scale))
+                .clicked();
         });
         if import_clicked {
             self.import();
+        }
+        if config_clicked {
+            self.settings = Some(SettingsScreen::new(&self.config, &self.config_path));
         }
         // The button takes the same path as the key, so a file that cannot be read
         // says why instead of closing the screen.
@@ -474,7 +552,7 @@ impl StartScreen {
         ui.add_space(4.0);
         ui.label(
             RichText::new(
-                "up/down choose   enter ride   1/2/3 surface   +/- difficulty   i import   esc quit",
+                "up/down choose   enter ride   1/2/3 surface   +/- difficulty   i import   c settings   esc quit",
             )
             .size(13.0 * scale)
             .weak(),
@@ -570,6 +648,52 @@ mod tests {
             "the start screen has to paint the window opaquely, or the desktop shows through"
         );
         output.textures_delta.clear();
+    }
+
+    /// `c` opens the settings page and Escape comes back to the route list — leaving the page is not
+    /// leaving the app, which is what the route list's own Escape does.
+    #[test]
+    fn c_opens_the_settings_page_and_escape_returns_to_the_list() {
+        let (config, config_path, _library, _shelf) = scratch("settings");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        assert!(screen.settings.is_none(), "the list is what is up");
+
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let key = |key: egui::Key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        };
+        // One frame: what the screen asked for, and whether the settings page was up afterwards.
+        let mut frame = |events: Vec<egui::Event>| -> (StartAction, bool) {
+            let input = egui::RawInput {
+                screen_rect: Some(rect),
+                events,
+                ..Default::default()
+            };
+            let mut action = StartAction::None;
+            let mut output = ctx.run_ui(input, |ui| {
+                action = screen.ui(ui);
+            });
+            output.textures_delta.clear();
+            (action, screen.settings.is_some())
+        };
+
+        let (action, open) = frame(vec![key(egui::Key::C)]);
+        assert_eq!(action, StartAction::None);
+        assert!(open, "c opens the page");
+        // The page's own keys: Escape goes back to the list, not out of the app.
+        assert_eq!(frame(vec![]).0, StartAction::None);
+        let (action, open) = frame(vec![key(egui::Key::Escape)]);
+        assert_eq!(action, StartAction::None);
+        assert!(!open, "escape comes back to the list");
+        assert!(
+            !config_path.exists(),
+            "opening and leaving the page writes nothing"
+        );
     }
 
     /// The rows are the built-in profiles first, then the files: one selection runs through both,

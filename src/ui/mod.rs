@@ -8,5 +8,6 @@ pub mod distance;
 pub mod map;
 pub mod overlay;
 pub mod profile;
+pub mod settings;
 pub mod start;
 pub mod tiles;

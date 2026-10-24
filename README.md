@@ -321,7 +321,8 @@ are riding it on** — and this is where both are made.
 ```
 up/down  choose a row (j/k work too)     enter  ride it
 1/2/3    street | gravel | mtb           +/-    difficulty, in steps of 0.05
-i        import route files              esc    quit
+i        import route files              c      settings (weight, surfaces, display, gearing)
+esc      quit
 ```
 
 The list is the **library**: every `.gpx`/`.tcx` in `<data_dir>/routes`, parsed so a row
@@ -360,6 +361,19 @@ the map. Two rides on the same profile are two rides on the same route (the id c
 elevation profile), so a built-in session has a best time and a ghost from its first ride on. The
 elevation profile — the shape of the session — is the real part, and it stays where it was, under
 the map's place.
+
+### Settings: the constants, without an editor
+
+`c` — or the **Config** button — opens a second page: the rider (weight, bike, birth date, maximum
+heart rate), what the ride costs (the three rolling resistances and the difficulty), the display
+(units, text size, the compact HUD's size and its mouse-through), the gearing the trainer is told
+about (start gear, its implied wheel, your bike's metres per crank turn) and where routes are
+imported from.
+
+It edits a **draft** and writes **only what you changed**, in place — the same writer the
+feel-tuned resistance uses — so the file keeps its comments, a page nobody touched writes nothing at
+all, and **Esc** leaves with the changes unsaved (the list then runs with what the file really says).
+`s` or the Save button writes them.
 
 ### What the surface is for
 

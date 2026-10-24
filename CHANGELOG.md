@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A settings page on the start screen.** `c` — or the **Config** button — opens it: the rider
+  (weight, bike, birth date, maximum heart rate), what the ride costs (the three rolling resistances,
+  the difficulty), the display (units, text size, the compact HUD's size and mouse-through), the
+  gearing the trainer is told about (start gear, its implied wheel, the rider's own metres per crank
+  turn) and where routes are imported from. It edits a draft and writes **only what changed**, in
+  place and through the same writer a feel-tuned resistance uses, so the file keeps its comments and a
+  page nobody touched writes nothing at all; Escape leaves the changes alone.
 - **A training profile is ridden without a map.** Its track is a straight line with no place behind
   it, so the ride view draws the session as a line instead: the kilometres as ticks, an arrow for the
   rider's position, the finish at the right, `x km / y km` and `z km to go` at the sides — and the
