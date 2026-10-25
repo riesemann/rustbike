@@ -151,6 +151,40 @@ impl SettingsScreen {
         // on this desktop. The key keeps working for a hand-edited config, and `--overlay-passthrough`
         // still implies it; there is just no switch for it on a page.
 
+        // Publishing the ride. The credentials are deliberately *not* here: this page never writes a
+        // password, so there is nothing to diff.
+        if now.mqtt.enabled != before.mqtt.enabled {
+            out.push(("mqtt", "enabled", Setting::Bool(now.mqtt.enabled)));
+        }
+        text(
+            &mut out,
+            "mqtt",
+            "broker",
+            &now.mqtt.broker,
+            &before.mqtt.broker,
+        );
+        number(
+            &mut out,
+            "mqtt",
+            "port",
+            now.mqtt.port as f64,
+            before.mqtt.port as f64,
+        );
+        text(
+            &mut out,
+            "mqtt",
+            "base_topic",
+            &now.mqtt.base_topic,
+            &before.mqtt.base_topic,
+        );
+        number(
+            &mut out,
+            "mqtt",
+            "interval_s",
+            now.mqtt.interval_s,
+            before.mqtt.interval_s,
+        );
+
         // The gearing the trainer is told about.
         if now.shifting.default_gear != before.shifting.default_gear {
             out.push((
@@ -386,6 +420,60 @@ impl SettingsScreen {
                                 .margin(crate::ui::style::field_margin(ui))
                                 .desired_width(360.0)
                                 .hint_text("~/Dokumente/GPX-Data"),
+                        );
+                    });
+                    section(ui, "MQTT (HOME ASSISTANT)", scale);
+                    row(ui, "Publish", |ui| {
+                        ui.selectable_value(&mut self.draft.mqtt.enabled, false, "off");
+                        ui.selectable_value(&mut self.draft.mqtt.enabled, true, "on");
+                        help(ui, "every value also goes to the broker below", scale);
+                    });
+                    row(ui, "Broker", |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.draft.mqtt.broker)
+                                .margin(crate::ui::style::field_margin(ui))
+                                .desired_width(220.0)
+                                .hint_text("192.168.1.10"),
+                        );
+                        help(ui, "name or address, without a protocol", scale);
+                    });
+                    row(ui, "Port", |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.draft.mqtt.port)
+                                .range(1..=65535)
+                                .speed(1.0),
+                        );
+                    });
+                    row(ui, "Base topic", |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.draft.mqtt.base_topic)
+                                .margin(crate::ui::style::field_margin(ui))
+                                .desired_width(180.0),
+                        );
+                    });
+                    row(ui, "Every", |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.draft.mqtt.interval_s)
+                                .range(0.2..=60.0)
+                                .speed(0.1)
+                                .max_decimals(1)
+                                .suffix(" s"),
+                        );
+                        help(
+                            ui,
+                            "between two state messages; a change goes at once",
+                            scale,
+                        );
+                    });
+                    // The credentials are the one thing this page does not offer. They are written into
+                    // the file by hand, and a password typed into a form is a password that ends up in a
+                    // screenshot, a log line or a commit. Saying so on the page is part of the feature:
+                    // a form that is silently missing a field reads as an unfinished form.
+                    row(ui, "Credentials", |ui| {
+                        help(
+                            ui,
+                            "username and password stay in config.toml, written by hand",
+                            scale,
                         );
                     });
                     ui.add_space(10.0);
@@ -799,6 +887,11 @@ mod tests {
         page.draft.shifting.wheel_m = 2.15;
         page.draft.shifting.bike_m = 6.4;
         page.draft.paths.import_dir = "/tmp/gpx".into();
+        page.draft.mqtt.enabled = true;
+        page.draft.mqtt.broker = "192.168.1.44".into();
+        page.draft.mqtt.port = 1884;
+        page.draft.mqtt.base_topic = "bike".into();
+        page.draft.mqtt.interval_s = 2.5;
         // `paths.data_dir` is the one key the page does **not** own — it says where the app's data
         // lives, and a page that moved it would point the app at a directory nobody chose. The scratch
         // config carries its own so that no test touches the rider's data, so it goes back to the
@@ -808,7 +901,7 @@ mod tests {
         let written = page.changed();
         assert_eq!(
             written.len(),
-            16,
+            21,
             "a field was added to the page without being added here: {written:?}"
         );
         page.save().expect("a line about the save");

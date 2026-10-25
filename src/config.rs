@@ -361,6 +361,10 @@ impl Config {
 pub enum Setting {
     Num(f64),
     Text(String),
+    /// A TOML boolean. A page that offers a switch has to write a bool: the file once got
+    /// `overlay_passthrough = "true"` from a page that only knew numbers and strings, and the next
+    /// start refused to run at all (`invalid type: string "true", expected a boolean`).
+    Bool(bool),
 }
 
 impl Setting {
@@ -369,6 +373,7 @@ impl Setting {
         match self {
             Self::Num(number) => format!("{number}"),
             Self::Text(text) => format!("\"{text}\""),
+            Self::Bool(flag) => format!("{flag}"),
         }
     }
 }
