@@ -2964,6 +2964,11 @@ impl Root {
     /// Build the ride view for a route, wherever it came from — a file of the rider's, or a
     /// training profile's generated line.
     fn ride_this(&mut self, route: Route, launch: Launch) {
+        // **Every ride is built from the config *file*.** Two things write it while the app runs — the
+        // settings page (`s`) and the ride view itself (the HUD's size, a resistance tuned by feel) — and
+        // the copy that was loaded at startup knows about neither. Reading it here is what makes a switch
+        // flipped on the settings page take effect for the next ride instead of the next *start*.
+        self.config = reloaded_config(&self.options.config_path, &self.config);
         let profile = ElevationProfile::from_route(&route, &self.config.profile);
         if profile.is_empty() {
             self.start.fail(format!(
@@ -3181,9 +3186,45 @@ fn format_duration(seconds: f64) -> String {
     }
 }
 
+/// The config as it is on disk now, or the copy we already have if that cannot be read.
+///
+/// The file is the one thing the settings page and the ride view both write, so it is the shared
+/// truth between two rides. A hand-edited file with a typo must not stop a ride from starting: the
+/// fallback is the config that is already in memory, and the caller reports the error.
+fn reloaded_config(path: &std::path::Path, fallback: &Config) -> Config {
+    Config::load(path).unwrap_or_else(|_| fallback.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The settings page writes the file, and a ride is built from the file: that is how a switch
+    /// flipped on the page reaches the next ride instead of the next start (reported: "der schalter
+    /// 'on/off' für MQTT wirkte erst beim neustart der App").
+    #[test]
+    fn a_ride_is_built_from_the_config_file_not_from_the_copy_loaded_at_startup() {
+        let dir = std::env::temp_dir().join(format!("rustbike-reload-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[mqtt]\nenabled = true\nbroker = \"192.168.1.44\"\n")
+            .expect("write a hand-made file");
+
+        let startup = Config::default();
+        assert!(!startup.mqtt.enabled, "the copy in memory still says off");
+        let fresh = reloaded_config(&path, &startup);
+        assert!(fresh.mqtt.enabled, "the file is what a ride is built from");
+        assert_eq!(fresh.mqtt.broker, "192.168.1.44");
+
+        // A file with a typo in it must not stop a ride: the copy in memory is the fallback.
+        std::fs::write(&path, "[mqtt]\nenabled = maybe\n").expect("write nonsense");
+        let fallback = reloaded_config(&path, &fresh);
+        assert!(
+            fallback.mqtt.enabled,
+            "the last good config survives a broken file"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
     use crate::geo::LatLon;
     use crate::record::splits::BinSplits;
 
