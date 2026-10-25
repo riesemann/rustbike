@@ -6,7 +6,7 @@
 //! `--mqtt` mode prints the whole conversation to stdout, so the payloads can be read
 //! (and compared against HA) before anything goes live.
 //!
-//! Three rules the payloads follow:
+//! Four rules the payloads follow:
 //!
 //! - **A value that is not there reads `unknown`, never `0`.** Without a power meter the
 //!   power entity must say "no data", or an automation switches a fan on for a zero that
@@ -14,6 +14,13 @@
 //! - **Availability is the app's own liveness** (`{base}/status`, retained, with a Last
 //!   Will of `offline`): a killed process takes its entities down instead of leaving the
 //!   last gradient in HA forever.
+//! - **An entity that can have no value must not be a *measurement*.** Home Assistant treats a
+//!   sensor with a `device_class` or a `state_class` as numerical, and turns the honest `unknown`
+//!   of a missing reading into *unavailable* — which looks exactly like a broken configuration.
+//!   Measured on the user's HA: `heart_rate` came back the moment a real number arrived, and the
+//!   batteries, the signal strengths and the best-time delta said "unavailable" for as long as
+//!   their retained state was `unknown`. Entities that can be empty therefore carry neither, and
+//!   keep their unit and their icon.
 //! - **Stable ids.** `unique_id` is derived from the object id, and a test pins the whole
 //!   list: renaming an entity in the code fails the test instead of silently creating a
 //!   second entity in someone's Home Assistant.
@@ -273,13 +280,15 @@ pub fn entities() -> Vec<Entity> {
             Some("measurement"),
             "mdi:rotate-right",
         ),
+        // No `state_class`: without a strap there is no heart rate at all, and HA would turn the
+        // `unknown` into "unavailable" instead of "no value yet".
         entity(
             Metric::HeartRate,
             "heart_rate",
             "Heart rate",
             Some("bpm"),
             None,
-            Some("measurement"),
+            None,
             "mdi:heart-pulse",
         ),
         entity(
@@ -309,13 +318,14 @@ pub fn entities() -> Vec<Entity> {
             Some("measurement"),
             "mdi:timer-outline",
         ),
+        // Same reason: a route with no reference ride has no delta, so this is not a measurement.
         entity(
             Metric::BestDelta,
             "best_delta",
             "Against the best ride",
             Some("s"),
-            Some("duration"),
-            Some("measurement"),
+            None,
+            None,
             "mdi:trophy-outline",
         ),
     ];
@@ -330,12 +340,14 @@ pub fn entities() -> Vec<Entity> {
             None,
             "mdi:bluetooth-connect",
         ));
+        // A device that is not connected has no battery reading — the same rule as above, so the
+        // entity stays a plain value with a unit.
         list.push(entity(
             Metric::Battery(role),
             &format!("{id}_battery"),
             &format!("{} battery", role_label(role)),
             Some("%"),
-            Some("battery"),
+            None,
             None,
             "mdi:battery",
         ));
@@ -344,8 +356,8 @@ pub fn entities() -> Vec<Entity> {
             &format!("{id}_signal"),
             &format!("{} signal", role_label(role)),
             Some("dBm"),
-            Some("signal_strength"),
-            Some("measurement"),
+            None,
+            None,
             "mdi:signal",
         ));
     }
@@ -851,6 +863,37 @@ mod tests {
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), entities().len(), "every id is unique");
+    }
+
+    /// The rule that cost a debugging round on the user's Home Assistant. It is structural, so a
+    /// future entity cannot quietly reintroduce it: either an entity always has a value (then it
+    /// may be a measurement with statistics), or it can be empty (then it carries neither a
+    /// `device_class` nor a `state_class`, or HA answers its `unknown` with "unavailable").
+    #[test]
+    fn an_entity_that_can_be_empty_is_not_a_measurement() {
+        for entity in entities() {
+            let always_has_a_value = matches!(
+                entity.metric,
+                Metric::RideState
+                    | Metric::RideRunning
+                    | Metric::Connected(_)
+                    | Metric::Speed
+                    | Metric::Gradient
+                    | Metric::Power
+                    | Metric::Cadence
+                    | Metric::Distance
+                    | Metric::Elapsed
+            );
+            if !always_has_a_value {
+                assert!(
+                    entity.spec.device_class.is_none() && entity.spec.state_class.is_none(),
+                    "{} can have no value, so it must carry neither a device_class ({:?}) nor a                      state_class ({:?}): HA would report it as unavailable",
+                    entity.object_id,
+                    entity.spec.device_class,
+                    entity.spec.state_class
+                );
+            }
+        }
     }
 
     #[test]
