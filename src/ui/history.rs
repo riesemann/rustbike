@@ -648,13 +648,19 @@ fn draw_row(
         };
         let galley = if index == NAME_COLUMN {
             // The one cell that is cut: a name longer than its column ends in an ellipsis instead of
-            // pushing the numbers out of the window.
-            painter.layout_job(egui::text::LayoutJob::simple(
-                row.cells[index].clone(),
-                font.clone(),
-                colour,
-                width,
-            ))
+            // pushing the numbers out of the window. `truncate_at_width` and not `LayoutJob::simple(…,
+            // width)`: the simple form *wraps* onto a second line (measured: a 46-character name at
+            // 120 px width came back as four rows), which would make that one row taller than its
+            // neighbours instead of cutting the name.
+            painter.layout_job(egui::text::LayoutJob {
+                wrap: egui::text::TextWrapping::truncate_at_width(width),
+                ..egui::text::LayoutJob::simple(
+                    row.cells[index].clone(),
+                    font.clone(),
+                    colour,
+                    width,
+                )
+            })
         } else {
             painter.layout_no_wrap(row.cells[index].clone(), font.clone(), colour)
         };
@@ -1046,6 +1052,77 @@ mod tests {
             })
             .collect();
         assert_eq!(buttons, buttons_again, "the foot does not move again");
+    }
+
+    /// The name column is **cut**, not wrapped: a route with a long name must not make its row taller than
+    /// the others. `LayoutJob::simple(text, font, colour, width)` looks like it truncates and does not — it
+    /// wraps (measured: a 46-character name in a 120 px column came back as four rows), so the cell uses
+    /// `TextWrapping::truncate_at_width`.
+    #[test]
+    fn a_long_route_name_stays_in_one_row() {
+        let (config, rides) = scratch("long-name");
+        write_ride(
+            &rides,
+            "ride-long",
+            "Somewhere else entirely with a very long route name that will not fit",
+            "not-a-profile",
+            1_700_000_000.0,
+            12_400.0,
+        );
+        let mut screen = HistoryScreen::new();
+        screen.load(&config, &config.data_dir().join("rides"));
+        // A narrow window, so the name column really is too small for the name.
+        let (shapes, _) = frame_narrow(&mut screen, &config, 700.0);
+
+        let names: Vec<&egui::epaint::TextShape> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with("Somewhere else") => {
+                    Some(text)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names.len(), 1, "the row is named once");
+        assert_eq!(
+            names[0].galley.rows.len(),
+            1,
+            "the name is cut to its column, not wrapped: {names:?}"
+        );
+        // And the row itself did not grow: the name sits on the same line as the numbers beside it, which a
+        // wrapped name (a four-row galley centred on the row) would not.
+        let distance = shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().ends_with(" km") => Some(text.pos.y),
+                _ => None,
+            })
+            .expect("the row's distance is drawn");
+        assert!(
+            (names[0].pos.y - distance).abs() < 0.5,
+            "the name is on its row's line: {} against {distance}",
+            names[0].pos.y
+        );
+    }
+
+    /// One frame of the list in a drawing area of a chosen width.
+    fn frame_narrow(
+        screen: &mut HistoryScreen,
+        config: &Config,
+        width: f32,
+    ) -> (Vec<egui::epaint::ClippedShape>, HistoryAction) {
+        let mut action = HistoryAction::None;
+        let mut output = egui::Context::default().run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 900.0))),
+                ..Default::default()
+            },
+            |ui| {
+                action = screen.show(ui, config, false);
+            },
+        );
+        output.textures_delta.clear();
+        (output.shapes, action)
     }
 
     /// A row that is picked **rides that route again** — the one thing this list is uniquely good for.
