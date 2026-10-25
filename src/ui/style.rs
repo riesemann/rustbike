@@ -228,6 +228,24 @@ pub const PAGE_PAD: f32 = 22.0;
 /// rider looks for it once.
 pub const FOOTNOTE_PT: f32 = 10.0;
 
+/// One **status line**: what a screen answers to, where its files are, what it last did.
+///
+/// Uniform on purpose, and smaller than everything else a screen lists — it is the state of a screen rather
+/// than its content, and it is the same line in the bottom corner of every page (the settings page's
+/// footnote, the start screen's foot, the ride list's foot, a fault that has to stay visible).
+pub fn status_line(ui: &mut Ui, text: &str, scale: f32) {
+    ui.label(egui::RichText::new(text).weak().size(FOOTNOTE_PT * scale));
+}
+
+/// The same line, in the colour a fault is written in: a status line a rider has to notice.
+pub fn status_error(ui: &mut Ui, text: &str, scale: f32) {
+    ui.label(
+        egui::RichText::new(text)
+            .size(FOOTNOTE_PT * scale)
+            .color(Color32::from_rgb(235, 110, 100)),
+    );
+}
+
 /// A heading that groups what comes under it. **White**, not the weak grey it used to be: it is a
 /// screen's structure, and at the same weight as the field labels under it, it read as one more label.
 pub fn section_label(ui: &mut Ui, title: &str, scale: f32) {

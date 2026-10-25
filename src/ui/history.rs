@@ -42,7 +42,12 @@ pub enum HistoryAction {
 /// than a path to a file the rider may have moved since.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Again {
-    File(PathBuf),
+    /// The ride's own track, and the name the ride gave the route — carried along so that a page which
+    /// asks about it (the start screen asks before it starts anything) has something to name.
+    File {
+        path: PathBuf,
+        name: String,
+    },
     Profile(&'static TrainingProfile),
 }
 
@@ -232,13 +237,15 @@ impl HistoryScreen {
                 }
             }
 
+            let name = meta
+                .route_name
+                .clone()
+                .unwrap_or_else(|| "(unnamed route)".to_string());
             let picture = self.picture_of(ride, config);
             rows.push(Row {
                 cells: [
                     crate::history::format_started(meta.started_at_unix, offset),
-                    meta.route_name
-                        .clone()
-                        .unwrap_or_else(|| "(unnamed route)".to_string()),
+                    name.clone(),
                     units.format_distance(meta.distance_m),
                     Units::format_duration(meta.duration_s),
                     summary
@@ -262,7 +269,7 @@ impl HistoryScreen {
                 ],
                 gap_colour,
                 picture,
-                again: self.again_of(ride).expect("a ride is always repeatable"),
+                again: self.again_of(ride, name),
             });
         }
         self.rows = rows;
@@ -270,20 +277,20 @@ impl HistoryScreen {
     }
 
     /// What a ride in the list can be ridden again as.
-    fn again_of(&self, ride: &RideEntry) -> Option<Again> {
+    fn again_of(&self, ride: &RideEntry, name: String) -> Again {
         if let Some((_, profile)) = self
             .profile_ids
             .iter()
             .find(|(id, _)| *id == ride.meta.route_id)
         {
-            return Some(Again::Profile(profile));
+            return Again::Profile(profile);
         }
         // The ride's own track is the route that was ridden, so it is rideable as long as the file is
         // there at all — and the file is what the list was just read from.
-        if ride.tcx.is_file() {
-            return Some(Again::File(ride.tcx.clone()));
+        Again::File {
+            path: ride.tcx.clone(),
+            name,
         }
-        None
     }
 
     /// The shape of one ride, as its picture draws it: one gradient per column.
@@ -366,25 +373,15 @@ impl HistoryScreen {
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("History").size(30.0 * scale).strong());
-            if let Some(failed) = &self.failed {
-                ui.label(
-                    egui::RichText::new(format!("the ride directory could not be read: {failed}"))
-                        .size(ROW_PT * scale)
-                        .color(Color32::from_rgb(235, 110, 100)),
-                );
-            } else {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} rides - {} in total",
-                        self.rides.len(),
-                        units.format_distance(
-                            self.rides.iter().map(|ride| ride.meta.distance_m).sum()
-                        )
-                    ))
-                    .size(16.0 * scale)
-                    .weak(),
-                );
-            }
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} rides - {} in total",
+                    self.rides.len(),
+                    units.format_distance(self.rides.iter().map(|ride| ride.meta.distance_m).sum())
+                ))
+                .size(16.0 * scale)
+                .weak(),
+            );
         });
         ui.add_space(10.0);
         ui.separator();
@@ -395,7 +392,7 @@ impl HistoryScreen {
         if self.rows.is_empty() {
             ui.label(
                 egui::RichText::new("no rides yet - a finished ride lands here")
-                    .size(ROW_PT * scale)
+                    .size(crate::ui::style::FOOTNOTE_PT * scale)
                     .weak(),
             );
         }
@@ -411,12 +408,17 @@ impl HistoryScreen {
             .show(ui, |ui| {
                 // A ride that cannot be read is named, not hidden: the file is on disk, so a rider who
                 // sees the count and not the ride would ask.
-                for broken in &self.unreadable {
-                    ui.label(
-                        egui::RichText::new(format!("unreadable: {broken}"))
-                            .size(ROW_PT * scale)
-                            .color(Color32::from_rgb(235, 110, 100)),
+                // A fault, and a ride that cannot be read, are status lines like everything else in a
+                // foot: same size, same corner — the colour is what makes them a fault.
+                if let Some(failed) = &self.failed {
+                    crate::ui::style::status_error(
+                        ui,
+                        &format!("the ride directory could not be read: {failed}"),
+                        scale,
                     );
+                }
+                for broken in &self.unreadable {
+                    crate::ui::style::status_error(ui, &format!("unreadable: {broken}"), scale);
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -443,8 +445,9 @@ impl HistoryScreen {
                     .clicked();
                 });
                 ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(if pickable {
+                crate::ui::style::status_line(
+                    ui,
+                    &if pickable {
                         format!(
                             "up/down choose, double click rides it again - the files live in {}",
                             self.dir.display()
@@ -454,9 +457,8 @@ impl HistoryScreen {
                             "h or esc closes this - the files live in {}",
                             self.dir.display()
                         )
-                    })
-                    .size(ROW_PT * scale)
-                    .weak(),
+                    },
+                    scale,
                 );
             });
         let foot_height = foot.response.rect.height();
@@ -499,7 +501,10 @@ impl HistoryScreen {
             cells: COLUMNS.map(|(heading, _)| heading.to_string()),
             gap_colour: None,
             picture: Vec::new(),
-            again: Again::File(PathBuf::new()),
+            again: Again::File {
+                path: PathBuf::new(),
+                name: String::new(),
+            },
         };
         let (head_rect, _) =
             ui.allocate_exact_size(egui::vec2(table, row_height), egui::Sense::hover());
@@ -886,11 +891,11 @@ mod tests {
         );
     }
 
-    /// What the list says when there is nothing in it, or when a ride cannot be read, is the **same size
-    /// as the rows around it** — they are lines of the same list, and a message twice the size of the list
-    /// it interrupts is a message that shouts.
+    /// What the list says about itself — that there is nothing in it, that a sidecar could not be read, and
+    /// what the keys do — is a **status line**, the same small line every screen keeps in its foot: the
+    /// same size, in the bottom corner, and smaller than the rides it is about.
     #[test]
-    fn the_list_speaks_at_the_size_of_its_rows() {
+    fn the_list_speaks_in_the_same_small_line_as_every_screen() {
         let (config, rides) = scratch("messages");
         write_ride(
             &rides,
@@ -921,8 +926,16 @@ mod tests {
                 .map(|text| text.galley.job.sections[0].format.font_id.size)
                 .unwrap_or_else(|| panic!("nothing in the list starts with {starts:?}"))
         };
-        assert_eq!(size_of("unreadable:"), ROW_PT * scale);
+        assert_eq!(
+            size_of("unreadable:"),
+            crate::ui::style::FOOTNOTE_PT * scale,
+            "a fault is a status line like the others"
+        );
         assert_eq!(size_of("Somewhere"), ROW_PT * scale);
+        assert!(
+            size_of("unreadable:") < size_of("Somewhere"),
+            "a status line is smaller than the list it is about"
+        );
 
         // The same for a list with nothing in it.
         let (empty, _) = scratch("empty");
@@ -940,7 +953,11 @@ mod tests {
             .find(|text| text.galley.text().starts_with("no rides yet"))
             .map(|text| text.galley.job.sections[0].format.font_id.size)
             .expect("the empty list says so");
-        assert_eq!(said, ROW_PT * config.ui.text_scale.clamp(0.6, 4.0));
+        assert_eq!(
+            said,
+            crate::ui::style::FOOTNOTE_PT * config.ui.text_scale.clamp(0.6, 4.0),
+            "what the list says about itself is a status line"
+        );
     }
 
     /// The foot of the page is inside the window whatever the list does: a full archive cannot push the
@@ -1057,7 +1074,10 @@ mod tests {
         let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(Key::Enter)]);
         assert_eq!(
             action,
-            HistoryAction::Again(Again::File(config.data_dir().join("rides/ride-file.tcx")))
+            HistoryAction::Again(Again::File {
+                path: config.data_dir().join("rides/ride-file.tcx"),
+                name: "Somewhere else".to_string(),
+            })
         );
 
         // Escape leaves, and the ride view's list — which only reads — never picks anything.
@@ -1158,7 +1178,10 @@ mod tests {
         let (_, action) = frame(&ctx, &mut screen, &config, true, click(false));
         assert_eq!(
             action,
-            HistoryAction::Again(Again::File(config.data_dir().join("rides/ride-file.tcx"))),
+            HistoryAction::Again(Again::File {
+                path: config.data_dir().join("rides/ride-file.tcx"),
+                name: "Somewhere else".to_string(),
+            }),
             "the second click on a picked row rides it"
         );
         let _ = built_in;

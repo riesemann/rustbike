@@ -413,13 +413,13 @@ impl SettingsScreen {
 impl SettingsScreen {
     fn footnote(&self, ui: &mut Ui, scale: f32) {
         ui.add_space(4.0);
-        ui.label(
-            RichText::new(format!(
+        crate::ui::style::status_line(
+            ui,
+            &format!(
                 "{}  -  only what you change is written, in place",
                 self.path.display()
-            ))
-            .weak()
-            .size(crate::ui::style::FOOTNOTE_PT * scale),
+            ),
+            scale,
         );
     }
 }

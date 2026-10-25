@@ -21,6 +21,7 @@ use crate::ride::{Inputs, Resistance, RideEngine, RideState};
 use crate::route::Route;
 use crate::route::climb::ClimbList;
 use crate::route::profile::{ElevationProfile, ProfileReading, ProfileSample};
+use crate::ui::dialog::{Dialog, DialogAction};
 use crate::ui::map::{self, MapState, PositionMarker};
 use crate::ui::profile as profile_view;
 use crate::ui::tiles::TileStore;
@@ -534,6 +535,15 @@ const STEP_STRAP: usize = 1;
 const STEP_PUCKS: usize = 2;
 const STEP_SLOPE: usize = 3;
 
+/// What a box over a ride is asking for: what its affirmative answer means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    /// Keep the ride that just ended: write it out.
+    Save,
+    /// Nothing: a box that only has to be read.
+    Nothing,
+}
+
 pub struct RustbikeApp {
     config: Config,
     route: Route,
@@ -634,6 +644,10 @@ pub struct RustbikeApp {
     reference: Option<crate::compare::RouteReference>,
     /// The ride list, drawn in the place of the map: loaded when it is opened (`h`).
     history: crate::ui::history::HistoryScreen,
+    /// A box over the ride, and what its affirmative answer means: the question a finished ride asks
+    /// ("save ride?"), and the news about where it was written. The box takes the mouse and
+    /// `enter`/`escape` and leaves every other key to the ride — the rider's hands are on the bike.
+    dialog: Option<(Dialog, Ask)>,
 
     /// How *this* ride ended against the best from before it (seconds, negative =
     /// faster). Taken when the ride finishes — before the reference is reloaded, or
@@ -847,6 +861,10 @@ impl RustbikeApp {
             save_failed: false,
             exported: None,
             history_open: false,
+            // No box at the start of a ride: whether now is the time is asked on the page the route was
+            // picked on (the start screen asks before it starts anything), and a ride that is already
+            // running is not news.
+            dialog: None,
             reference: None,
             history: crate::ui::history::HistoryScreen::new(),
             finish_vs_best: None,
@@ -1148,7 +1166,19 @@ impl RustbikeApp {
             }
             self.finish_vs_best = vs_best;
             self.note(line);
-            self.finish_recording();
+            // The ride is over, and whether it is kept is the rider's call — so it is asked, and the
+            // writing happens on the answer ("save ride?"). A ride that is not kept leaves its journal
+            // behind (the raw samples are on disk already) but no TCX and no sidecar, so it never shows up
+            // in the history.
+            let line = format!(
+                "{} in {}",
+                units.format_distance(self.engine.position_m()),
+                Units::format_duration(self.engine.elapsed_s())
+            );
+            self.dialog = Some((
+                Dialog::question("Save ride?", &line, "OK", "Discard"),
+                Ask::Save,
+            ));
             // The ride is over: what felt right is worth keeping.
             self.save_tuned();
             // One more frame: a finished ride repaints for no other reason, and
@@ -1296,11 +1326,7 @@ impl RustbikeApp {
         // searched; the window would only repeat it. A fault is the exception and
         // stays visible for good.
         if let Some(error) = &self.last_error {
-            ui.label(
-                egui::RichText::new(error)
-                    .size(14.0 * scale)
-                    .color(egui::Color32::from_rgb(235, 110, 100)),
-            );
+            crate::ui::style::status_error(ui, error, scale);
         }
     }
 
@@ -1913,7 +1939,7 @@ impl RustbikeApp {
                 self.leave_to_routes = true;
             }
             if let Some(line) = &self.exported {
-                ui.label(egui::RichText::new(line).size(15.0 * scale).weak());
+                crate::ui::style::status_line(ui, line, scale);
             }
         });
     }
@@ -1996,6 +2022,10 @@ impl RustbikeApp {
                 if !summary.is_empty() {
                     self.note(summary);
                 }
+                self.dialog = Some((
+                    Dialog::notice("Ride saved", format!("{}", done.tcx.display())),
+                    Ask::Nothing,
+                ));
                 self.finished = Some(done);
                 // A ride that just became the best is the new reference.
                 self.refresh_reference();
@@ -2006,6 +2036,10 @@ impl RustbikeApp {
                     journal.display()
                 );
                 self.note(format!("error: {text}"));
+                self.dialog = Some((
+                    Dialog::notice("Ride not written", text.clone()),
+                    Ask::Nothing,
+                ));
                 self.last_error = Some(text);
                 self.save_failed = true;
             }
@@ -2545,6 +2579,53 @@ impl RustbikeApp {
     /// worth testing — the panel layout — needs no window at all: a test hands in a `screen_rect` and
     /// gets the same layout the rider sees.
     fn draw(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+
+        // A box over the ride answers its own keys, taken out of the input before the ride reads them: the
+        // rider's hands stay free either way, but `escape` should not both dismiss the box and close the
+        // ride list behind it.
+        let answered = self
+            .dialog
+            .as_ref()
+            .map(|(dialog, _)| dialog.keys(&ctx))
+            .unwrap_or(DialogAction::None);
+
+        self.screens(ui);
+        self.answer_dialog(&ctx, answered);
+    }
+
+    /// The two things a box can be answered with, in the order the frame needs them: what the keys said
+    /// before the ride was drawn, and what the mouse said inside the box.
+    fn answer_dialog(&mut self, ctx: &egui::Context, from_keys: DialogAction) {
+        let scale = self.config.ui.text_scale.clamp(0.6, 4.0);
+        let mut answer = from_keys;
+        if let Some((dialog, _)) = &mut self.dialog
+            && answer == DialogAction::None
+        {
+            answer = dialog.show(ctx, scale);
+        }
+        if answer == DialogAction::None {
+            return;
+        }
+        // Taken out first, so that what the answer does can raise the next box (the ride is written, and
+        // says where) without it being cleared a line later.
+        let Some((_, ask)) = self.dialog.take() else {
+            return;
+        };
+        match (answer, ask) {
+            (DialogAction::Yes, Ask::Save) => self.finish_recording(),
+            (DialogAction::No, Ask::Save) => {
+                // Not kept. The recorder goes without being finalized: no TCX, no sidecar, and what is left
+                // of the ride is the journal that was written as it happened.
+                self.recorder = None;
+                self.note("ride not saved - the journal is kept".to_string());
+            }
+            _ => {}
+        }
+    }
+
+    /// The panels of the ride view: the map (or the list, or the end screen) and the three strips around it.
+    fn screens(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
 
         self.poll_session();
@@ -3934,6 +4015,196 @@ mod tests {
             stuck.config.ui.overlay_width, before,
             "the big window is not the HUD's size, so nothing about it is written to the config"
         );
+    }
+
+    /// A ride does **not** announce itself: whether now is the time is asked on the page the route was
+    /// picked on. What a finished ride does ask is whether it should be kept — "save ride?" — with the
+    /// numbers the rider is deciding about, and only the affirmative answer writes it out.
+    #[test]
+    fn a_finished_ride_asks_whether_it_should_be_kept() {
+        let mut root = Root::new(
+            test_config("ride-save-ask"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+        assert!(app.dialog.is_none(), "a ride that is running is not news");
+
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |app: &mut RustbikeApp, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.draw(ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let says = |output: &egui::FullOutput, needle: &str| {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(needle),
+                _ => false,
+            })
+        };
+
+        // `e` ends the ride; the question is raised by the frame after the engine says it is over, and the
+        // box is filled in the frame after that. Nothing is written on the way.
+        let _ = frame(&mut app, key(egui::Key::E));
+        assert_eq!(app.engine.state(), RideState::Finished);
+        let _ = frame(&mut app, vec![]);
+        assert!(
+            app.dialog.is_some(),
+            "the ride asks whether it should be kept"
+        );
+        let _ = frame(&mut app, vec![]);
+        let output = frame(&mut app, vec![]);
+        assert!(says(&output, "Save ride?"), "the question is drawn");
+        assert!(says(&output, "km in"), "with the numbers it is about");
+        assert!(
+            !says(&output, "Ride saved"),
+            "and nothing has been written yet"
+        );
+
+        // OK writes it out and says where.
+        let _ = frame(&mut app, key(egui::Key::Enter));
+        let _ = frame(&mut app, vec![]);
+        let output = frame(&mut app, vec![]);
+        assert!(
+            says(&output, "Ride saved") && says(&output, ".tcx"),
+            "the file is named in the box, over the end screen"
+        );
+    }
+
+    /// The other answer to that question: a ride that is not kept leaves its journal behind — the samples
+    /// are already on disk — but no TCX and no sidecar, so it is not in the history either.
+    #[test]
+    fn a_ride_that_is_not_kept_leaves_only_its_journal() {
+        let config = test_config("ride-discard");
+        let rides = config.data_dir().join("rides");
+        let mut root = Root::new(
+            config,
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+
+        let ctx = egui::Context::default();
+        let frame = |app: &mut RustbikeApp, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(1400.0, 900.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.draw(ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let _ = frame(&mut app, key_of(egui::Key::E));
+        let _ = frame(&mut app, vec![]);
+        // `escape` is the other answer.
+        let _ = frame(&mut app, key_of(egui::Key::Escape));
+        assert!(app.dialog.is_none(), "the question is answered");
+        assert_eq!(app.engine.state(), RideState::Finished, "the ride is over");
+        assert!(app.recorder.is_none(), "and the recorder is gone with it");
+
+        let written: Vec<String> = std::fs::read_dir(&rides)
+            .expect("the ride directory")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(
+            written.iter().any(|name| name.ends_with(".jsonl")),
+            "the journal of what was ridden is kept: {written:?}"
+        );
+        assert!(
+            !written.iter().any(|name| name.ends_with(".tcx")),
+            "but no ride was written: {written:?}"
+        );
+    }
+
+    /// The keys of a box, spelled out once for the tests above.
+    fn key_of(key: egui::Key) -> Vec<egui::Event> {
+        vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        }]
+    }
+
+    /// A box over a ride leaves the ride's own keys alone: the rider's hands are on the bike, so a notice
+    /// can never take the shifting away mid-ride.
+    #[test]
+    fn a_box_over_a_ride_leaves_the_ride_keys_alone() {
+        let mut root = Root::new(
+            test_config("ride-keys"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+        app.dialog = Some((Dialog::notice("Something to read", ""), Ask::Nothing));
+
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1400.0, 900.0),
+                )),
+                events: key_of(egui::Key::Space),
+                ..Default::default()
+            },
+            |ui| app.draw(ui),
+        );
+        output.textures_delta.clear();
+        assert_eq!(
+            app.engine.state(),
+            RideState::Paused,
+            "space still pauses: the box does not own the ride's keys"
+        );
+        assert!(app.dialog.is_some(), "and space is not the box's key");
+
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1400.0, 900.0),
+                )),
+                events: key_of(egui::Key::Escape),
+                ..Default::default()
+            },
+            |ui| app.draw(ui),
+        );
+        output.textures_delta.clear();
+        assert!(app.dialog.is_none(), "escape reads the box");
     }
 
     /// The end screen's buttons carry the same shape as everywhere else — the export in amber, history

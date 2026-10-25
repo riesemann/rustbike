@@ -121,8 +121,8 @@ s        rescan for the shifter pucks (they only advertise once tapped)
 d  D     the ride's rolling resistance: d takes 0.1 % off, D (shift) puts 0.1 % on —
          the "this feels wrong" knob, see below. What felt right is written back to
          the config when the ride ends
-e        end the ride here: the ride is written out exactly as at the finish line, and the
-         end screen comes up with what was ridden
+e        end the ride here: it asks whether to keep it ("save ride?" — the file is written as it
+         would be at the finish line), and the end screen comes up with what was ridden
 t        the compact HUD and back — a small, borderless, transparent window with the few
          numbers, for laying over something else (see "A HUD over a video")
 ```
@@ -131,6 +131,48 @@ Shifting from the keyboard needs a session (any BLE connection): the gears live
 in the app, so `+`/`-` work even without a puck, but `--no-ble` has no session
 and no gears. `.`/`,` are unshifted on a German keyboard; `[`/`]` need AltGr
 there, which is why they are only the fallback.
+
+### One small line in the foot
+
+Every screen keeps the same small print in its foot: what its keys do, where its files live, what it last
+did — and a fault in the colour a fault is written in. One size (`FOOTNOTE_PT`, ten points before the
+rider's own scaling), one corner, and smaller than anything the screen lists: it is the state of a
+screen, not its content. A status line is what a screen says about *itself*; a box (below) is a screen
+asking **you** something, and the two are deliberately not the same thing.
+
+### Boxes: a question, or a piece of news
+
+Two things are worth interrupting a rider for, and both are one box in the middle of the window: a
+**question** that can be answered wrongly, and a **notice** the rider is owed. The box is an
+`egui::Modal` — it dims what is behind it and takes the mouse, so nothing behind it can be clicked by
+accident — painted in the app's own form: the navy plate, a hairline instead of a shadow, the same radius
+and the same two buttons as every page.
+
+`OK` — the button that answers — sits at the box's left edge and the other one at its right, as far apart as
+the box is wide; OK is always in the same place, whichever question it is. `enter` answers with the button that acts, `escape` with the way out (for a notice either key just reads
+it), and a click beside the box is the way out as well. Both keys are taken **out of the frame's input** before
+the screen behind is drawn: egui's modal layer blocks the mouse but not `input.key_pressed`, and a screen
+that read the keyboard behind the box would act on the same `escape` — which would both dismiss the box
+and quit the app.
+
+Where they are used: leaving the app is a question rather than a key ("Quit rustbike?", with *Stay* as the
+way out); an import answers with what it did ("3 routes saved", or that there was nothing new); picking a
+row in the ride list **asks before it starts anything** ("Start now?" with the route named, *OK* / *Cancel*)
+— a ride should not begin because a list was clicked, and the answer is the moment the rider gets up. Picking
+a row in the **route list** — a built-in session or a file — asks exactly the same way, so the two lists are
+one behaviour: `enter` or the Ride button asks, and only *OK* starts. A route that cannot be read is the one
+case that is not a question: it is a line in the foot with the reason. And a
+ride that is written out says where it went ("Ride saved", with the file), or why it could not be.
+
+A ride that is over asks whether it should be **kept** ("save ride?", with the distance and the time it is
+about). *OK* writes the TCX and its sidecar, as the finish line would, and the box then says where they went.
+*Discard* writes neither: the journal that was being written as the ride happened stays on disk, and that is
+all that is left of it — which is why a ride ended by hand for a test does not end up in the history.
+
+A ride deliberately does **not** announce itself: "Ride running" was reported as noise, because whether now
+is the time was already answered on the page the route was picked on. And a box that is up during a ride
+leaves the ride's own keys alone — only `enter` and `escape` belong to the box — because the rider's hands
+are on the bike.
 
 ### A HUD over a video
 
@@ -354,10 +396,10 @@ decisions belong before a ride rather than inside it — **which route**, and **
 are riding it on** — and this is where both are made.
 
 ```
-up/down  choose a row (j/k work too)     enter  ride it
+up/down  choose a row (j/k work too)     enter  start it — asked first
 1/2/3    street | gravel | mtb           +/-    difficulty, in steps of 0.05
 i        import route files              c      settings (weight, surfaces, display, gearing)
-h        the ride list                   esc    quit
+h        the ride list                   esc    quit (asked first)
 ```
 
 **History** opens the same ride list the ride view shows (the table described above),

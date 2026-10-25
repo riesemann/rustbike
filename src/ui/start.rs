@@ -17,6 +17,7 @@ use crate::config::{Config, Profile as ProfileConfig, Surface, SurfaceKind, Surf
 use crate::library::Library;
 use crate::ride::Resistance;
 use crate::training::{self, TrainingProfile};
+use crate::ui::dialog::{Dialog, DialogAction};
 use crate::ui::history::{Again, HistoryAction, HistoryScreen};
 use crate::ui::profile::{PREVIEW, preview, preview_grades};
 use crate::ui::settings::{SettingsAction, SettingsScreen};
@@ -34,6 +35,62 @@ pub enum StartAction {
     Profile(&'static TrainingProfile, Resistance),
 }
 
+/// A route as the list and the question name it: what it is called, how long it is, how much it climbs.
+///
+/// One function for both, because the question the list asks ("Start now?") has to be about the row the
+/// rider picked: two spellings of the same route would eventually disagree, and the box would name
+/// something the list does not.
+fn route_summary(name: &str, distance_m: Option<f64>, ascent_m: Option<f64>) -> String {
+    match distance_m {
+        Some(distance_m) => format!(
+            "{}  -  {:.1} km, +{:.0} m",
+            name,
+            distance_m / 1000.0,
+            ascent_m.unwrap_or(0.0)
+        ),
+        None => name.to_string(),
+    }
+}
+
+/// One row of the built-in sessions: the summary plus what the session is for.
+fn profile_line(profile: &TrainingProfile) -> String {
+    format!(
+        "{}  -  {}",
+        route_summary(
+            profile.name,
+            Some(profile.distance_m()),
+            Some(profile.gain_m())
+        ),
+        profile.note
+    )
+}
+
+/// One row of the rider's own routes: the summary, with what could not be read about it said instead of
+/// numbers — a file that is listed with a reason beats one that quietly goes missing.
+fn file_line(route: &crate::library::RouteFile) -> String {
+    match (&route.error, route.distance_m) {
+        (Some(error), _) => format!("{}  -  unreadable: {error}", route.name),
+        (None, Some(_)) => format!(
+            "{}, {} climb(s)",
+            route_summary(&route.name, route.distance_m, route.ascent_m),
+            route.climbs
+        ),
+        (None, None) => format!("{}  -  no elevation data", route.name),
+    }
+}
+
+/// What a box that is up is asking for: what its affirmative answer means.
+#[derive(Debug, Clone, PartialEq)]
+enum Ask {
+    /// Leaving the app.
+    Quit,
+    /// Starting the ride the list handed back: the route is already known, and this is the last word on
+    /// whether it happens now.
+    Start(StartAction),
+    /// Nothing: a box that only has to be read.
+    Nothing,
+}
+
 /// The start screen's state.
 pub struct StartScreen {
     library: Library,
@@ -43,6 +100,8 @@ pub struct StartScreen {
     /// The ride list, while it is open — the archive in the place of the route list, which is where a
     /// rider goes looking for a route they have already ridden.
     history: Option<HistoryScreen>,
+    /// A box over the screen, and what its affirmative answer means.
+    dialog: Option<(Dialog, Ask)>,
     /// The config as the screen has it: kept so the settings page can be opened from the list, and
     /// so what it saved can be picked up again. The fields below mirror the parts the list needs.
     config: Config,
@@ -51,9 +110,11 @@ pub struct StartScreen {
     /// The surface chosen for this ride; starts at the config's.
     kind: SurfaceKind,
     difficulty: f64,
-    /// What the last import (or a refused start) said — under the list, and in the
+    /// What the last import (or a refused start) said — in the foot of the screen, and in the
     /// terminal, where it survives the screen.
     status: Option<String>,
+    /// Whether that line is a fault: the same line, in the colour faults are written in.
+    status_is_error: bool,
     import_dir: PathBuf,
     profile_cfg: ProfileConfig,
     /// The difficulty and surface the config starts with: what a choice made here is
@@ -83,6 +144,7 @@ impl StartScreen {
         Self {
             settings: None,
             history: None,
+            dialog: None,
             config: config.clone(),
             selected: library
                 .first_usable()
@@ -95,6 +157,7 @@ impl StartScreen {
             kind: surface_override.unwrap_or(config.surface.kind),
             difficulty,
             status: None,
+            status_is_error: false,
             import_dir: crate::config::expand_tilde(&config.paths.import_dir),
             profile_cfg: config.profile.clone(),
             configured_difficulty: difficulty,
@@ -150,6 +213,15 @@ impl StartScreen {
     fn say(&mut self, text: String) {
         println!("{text}");
         self.status = Some(text);
+        self.status_is_error = false;
+    }
+
+    /// The same, but as a fault: the line keeps its place in the foot and takes the colour a fault is
+    /// written in.
+    fn complain(&mut self, text: String) {
+        println!("{text}");
+        self.status = Some(text);
+        self.status_is_error = true;
     }
 
     /// Report a failure from the outside (a route that would not load).
@@ -157,7 +229,7 @@ impl StartScreen {
         // Back to the route list: a ride that would not start is a message the rider has to be able to
         // read, and the list is where the messages are.
         self.history = None;
-        self.say(format!("cannot ride it: {text}"));
+        self.complain(format!("cannot ride it: {text}"));
     }
 
     /// Open the ride list: read the archive, and say what it found, the way the ride view does — the
@@ -183,24 +255,38 @@ impl StartScreen {
     /// the only place a rider finds a route they have already ridden. A route that then will not load
     /// comes back to the route list with the reason — see [`StartScreen::fail`].
     fn history_ui(&mut self, ui: &mut Ui) -> StartAction {
-        let mut action = StartAction::None;
+        let action = StartAction::None;
         let mut leave = false;
-        ui.input(|input| {
-            if input.key_pressed(egui::Key::H) {
-                leave = true;
-            }
-        });
+        // A box over the page takes the keys first — see `ui` — and this page must not act on the same
+        // `escape` after it has answered.
+        let busy = self.dialog.is_some();
+        if !busy {
+            ui.input(|input| {
+                if input.key_pressed(egui::Key::H) {
+                    leave = true;
+                }
+            });
+        }
         let Some(history) = self.history.as_mut() else {
             return action;
         };
         match crate::ui::style::padded(ui, |ui| history.show(ui, &self.config, true)) {
             HistoryAction::None => {}
             HistoryAction::Close => leave = true,
-            HistoryAction::Again(Again::File(path)) => {
-                action = StartAction::Ride(path, self.resistance());
+            // A picked row does not start a ride by itself: it asks. A ride that begins because a list was
+            // clicked is a ride that can begin by accident, and the answer the rider gives here is also the
+            // moment they get up — so the box is where the route, and the decision, are named.
+            HistoryAction::Again(Again::File { path, name }) => {
+                self.ask_to_start(
+                    format!("Ride \"{name}\" again."),
+                    StartAction::Ride(path, self.resistance()),
+                );
             }
             HistoryAction::Again(Again::Profile(profile)) => {
-                action = StartAction::Profile(profile, self.resistance());
+                self.ask_to_start(
+                    format!("Ride \"{}\" again.", profile.name),
+                    StartAction::Profile(profile, self.resistance()),
+                );
             }
         }
         if leave {
@@ -209,22 +295,69 @@ impl StartScreen {
         action
     }
 
+    /// Ask whether now is the time: the ride begins on the answer, and `escape`, the other button or a
+    /// click beside the box leaves the screen as it was.
+    ///
+    /// Both ways into a ride come through here — a row picked from the list and a ride picked out of the
+    /// archive — so that picking a route and picking a ride behave the same way. A ride that begins because
+    /// a key was pressed is a ride that can begin by accident.
+    fn ask_to_start(&mut self, route: String, what: StartAction) {
+        self.dialog = Some((
+            Dialog::question("Start now?", route, "OK", "Cancel"),
+            Ask::Start(what),
+        ));
+    }
+
+    /// What `enter` and the Ride button do: whatever the row holds, and — if it can be ridden — the
+    /// question that comes before it. A route that cannot be ridden is not a question: it is a line in the
+    /// foot with the reason, and nothing else happens.
+    fn start_asked(&mut self) -> StartAction {
+        let action = self.start();
+        match &action {
+            StartAction::Ride(_, _) | StartAction::Profile(_, _) => {
+                self.ask_to_start(self.picked_message(), action.clone());
+                StartAction::None
+            }
+            _ => action,
+        }
+    }
+
+    /// The row the rider has picked, as the question about it is worded: the short summary, since a note
+    /// about the session is not what the box is asking.
+    fn picked_message(&self) -> String {
+        if let Some(profile) = self.selected_profile() {
+            return route_summary(
+                profile.name,
+                Some(profile.distance_m()),
+                Some(profile.gain_m()),
+            );
+        }
+        match self.file_at(self.selected) {
+            Some(route) => route_summary(&route.name, route.distance_m, route.ascent_m),
+            None => String::new(),
+        }
+    }
+
     /// The settings page, while it is open: its keys, and then the page itself.
     fn settings_ui(&mut self, ui: &mut Ui) -> StartAction {
         let mut action = StartAction::None;
         let mut save = false;
         let mut leave = false;
-        ui.input(|input| {
-            if input.key_pressed(egui::Key::Escape) {
-                leave = true;
-            }
-            if input.key_pressed(egui::Key::S) {
-                save = true;
-            }
-            if input.key_pressed(egui::Key::Q) {
-                action = StartAction::Quit;
-            }
-        });
+        // A box over the page takes the keys first — see `ui`.
+        let busy = self.dialog.is_some();
+        if !busy {
+            ui.input(|input| {
+                if input.key_pressed(egui::Key::Escape) {
+                    leave = true;
+                }
+                if input.key_pressed(egui::Key::S) {
+                    save = true;
+                }
+                if input.key_pressed(egui::Key::Q) {
+                    action = StartAction::Quit;
+                }
+            });
+        }
         let Some(settings) = self.settings.as_mut() else {
             return action;
         };
@@ -404,7 +537,23 @@ impl StartScreen {
             .import(&self.import_dir.clone(), &self.profile_cfg);
         self.selected = self.first_row();
         let line = summary.describe(&self.import_dir);
-        self.say(line);
+        // The line is the record, in the foot of the screen; the box is the news, because a rider who
+        // pressed `i` is owed an answer bigger than a corner ("Strecke gespeichert").
+        let title = match &summary.error {
+            Some(_) => "Import failed".to_string(),
+            None if summary.copied.is_empty() => "Nothing new to import".to_string(),
+            None => format!(
+                "{} route{} saved",
+                summary.copied.len(),
+                if summary.copied.len() == 1 { "" } else { "s" }
+            ),
+        };
+        self.dialog = Some((Dialog::notice(title, line.clone()), Ask::Nothing));
+        if summary.error.is_some() {
+            self.complain(line);
+        } else {
+            self.say(line);
+        }
     }
 
     fn handle_keys(&mut self, ui: &Ui) -> StartAction {
@@ -449,9 +598,10 @@ impl StartScreen {
                 self.difficulty = (self.difficulty - 0.05).max(0.1);
             }
             if input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space) {
-                // Whatever the selection is: a built-in profile or a file of the rider's.
+                // Whatever the selection is: a built-in profile or a file of the rider's. Either way it is
+                // asked about first.
                 if self.selected_profile().is_some() || self.selected_path().is_some() {
-                    action = self.start();
+                    action = self.start_asked();
                 }
             }
         });
@@ -480,22 +630,71 @@ impl StartScreen {
             ui.visuals().panel_fill,
         );
 
-        if self.settings.is_some() {
-            return self.settings_ui(ui);
+        // A box over the screen answers its own keys — taken out of the input *before* the screen behind
+        // is drawn, so that one `escape` cannot both dismiss the box and quit the app.
+        let answered = self
+            .dialog
+            .as_ref()
+            .map(|(dialog, _)| dialog.keys(ui.ctx()))
+            .unwrap_or(DialogAction::None);
+
+        // Which page is up. The box below belongs to all of them: a question asked on any page has to be
+        // drawn over it and answered before that page acts again.
+        let mut action = if self.settings.is_some() {
+            self.settings_ui(ui)
+        } else if self.history.is_some() {
+            self.history_ui(ui)
+        } else {
+            // Both screens of this window keep the same distance from its edges: the list is padded here,
+            // the settings page pads itself. The background above stays full bleed on purpose — the padding
+            // is about what is *laid out*, not about the plate the screen paints.
+            crate::ui::style::padded(ui, |ui| self.list_ui(ui))
+        };
+
+        // Leaving the app is a decision, so it is asked rather than done: "Wirklich beenden?".
+        if action == StartAction::Quit && self.dialog.is_none() {
+            self.dialog = Some((
+                Dialog::question("Quit rustbike?", "", "Quit", "Stay"),
+                Ask::Quit,
+            ));
+            action = StartAction::None;
         }
-        if self.history.is_some() {
-            return self.history_ui(ui);
+        // And while a box is up, nothing behind it acts: the page it belongs to is not listening, so a
+        // second `escape` is an answer to the box and not a second decision.
+        if self.dialog.is_some() && answered == DialogAction::None {
+            action = StartAction::None;
         }
 
-        // Both screens of this window keep the same distance from its edges: the list is padded here,
-        // the settings page pads itself. The background above stays full bleed on purpose — the padding
-        // is about what is *laid out*, not about the plate the screen paints.
-        crate::ui::style::padded(ui, |ui| self.list_ui(ui))
+        let mut answer = answered;
+        if let Some((dialog, _)) = &mut self.dialog
+            && answer == DialogAction::None
+        {
+            answer = dialog.show(ui.ctx(), self.scale);
+        }
+        if answer != DialogAction::None
+            && let Some((_, ask)) = self.dialog.take()
+            && answer == DialogAction::Yes
+        {
+            match ask {
+                Ask::Quit => action = StartAction::Quit,
+                // The list handed back a route and the box asked whether now is the time: this is the
+                // answer, and the screen leaves it to the caller to start the ride.
+                Ask::Start(what) => action = what,
+                Ask::Nothing => {}
+            }
+        }
+        action
     }
 
     /// The route list: the training profiles, the routes, the surface, and what to press.
     fn list_ui(&mut self, ui: &mut Ui) -> StartAction {
-        let mut action = self.handle_keys(ui);
+        // A box over the screen takes the keys first — see `ui` — and the rest of them (`i`, `c`, `h`, the
+        // surface, the difficulty) would act behind it, so the screen does not read any while it is up.
+        let mut action = if self.dialog.is_some() {
+            StartAction::None
+        } else {
+            self.handle_keys(ui)
+        };
         let scale = self.scale;
 
         // What the screen says about itself lives in the bottom-left corner, and its strip is reserved
@@ -537,25 +736,25 @@ impl StartScreen {
                 crate::ui::style::section_label(ui, "TRAINING PROFILES", scale);
                 ui.add_space(4.0);
                 let mut clicked: Option<usize> = None;
+                let mut double: Option<usize> = None;
                 for (index, profile) in training::PROFILES.iter().enumerate() {
-                    let line = format!(
-                        "{}  -  {:.1} km, +{:.0} m  -  {}",
-                        profile.name,
-                        profile.distance_m() / 1000.0,
-                        profile.gain_m(),
-                        profile.note
-                    );
-                    if profile_row(
+                    let line = profile_line(profile);
+                    let response = profile_row(
                         ui,
                         profile,
                         &line,
                         index == self.selected,
                         scale,
                         self.config.profile.steep_max_pct,
-                    )
-                    .clicked()
-                    {
+                    );
+                    if response.clicked() {
                         clicked = Some(index);
+                    }
+                    // A double click does what `enter` does — the same in this list as in the ride list,
+                    // because a mouse that works in one list and not in the other is a mouse that cannot be
+                    // trusted in either.
+                    if response.double_clicked() {
+                        double = Some(index);
                     }
                 }
 
@@ -578,27 +777,27 @@ impl StartScreen {
                 }
                 for (index, route) in self.library.routes.iter().enumerate() {
                     let row = index + training::PROFILES.len();
-                    let line = match (&route.error, route.distance_m) {
-                        (Some(error), _) => format!("{}  -  unreadable: {error}", route.name),
-                        (None, Some(distance_m)) => format!(
-                            "{}  -  {:.1} km, +{:.0} m, {} climb(s)",
-                            route.name,
-                            distance_m / 1000.0,
-                            route.ascent_m.unwrap_or(0.0),
-                            route.climbs
-                        ),
-                        (None, None) => format!("{}  -  no elevation data", route.name),
-                    };
+                    let line = file_line(route);
                     let mut text = RichText::new(line).size(ROW_PT * scale);
                     if route.error.is_some() {
                         text = text.color(Color32::from_rgb(235, 110, 110));
                     }
-                    if ui.selectable_label(row == self.selected, text).clicked() {
+                    let response = ui.selectable_label(row == self.selected, text);
+                    if response.clicked() {
                         clicked = Some(row);
+                    }
+                    if response.double_clicked() {
+                        double = Some(row);
                     }
                 }
                 if let Some(row) = clicked {
                     self.selected = row;
+                }
+                if let Some(row) = double {
+                    // The picked row is the one that is started, so the click has to land before the
+                    // question is asked about it.
+                    self.selected = row;
+                    action = self.start_asked();
                 }
 
                 ui.add_space(10.0 * scale);
@@ -681,7 +880,7 @@ impl StartScreen {
                 if start_clicked
                     && (self.selected_path().is_some() || self.selected_profile().is_some())
                 {
-                    action = self.start();
+                    action = self.start_asked();
                 }
             });
 
@@ -692,26 +891,27 @@ impl StartScreen {
     /// directories are. One small line each, in the bottom-left corner — the state of the screen rather
     /// than a fourth list, which is why it is not part of the list that scrolls.
     fn footnote(&self, ui: &mut Ui, scale: f32) {
-        let size = crate::ui::style::FOOTNOTE_PT * scale;
         ui.add_space(4.0);
-        ui.label(
-            RichText::new(
-                "up/down choose   enter ride   1/2/3 surface   +/- difficulty   i import   c settings   h history   esc quit",
-            )
-            .size(size)
-            .weak(),
+        crate::ui::style::status_line(
+            ui,
+            "up/down choose   enter ride   1/2/3 surface   +/- difficulty   i import   c settings   h history   esc quit",
+            scale,
         );
         if let Some(status) = &self.status {
-            ui.label(RichText::new(status).size(size));
+            if self.status_is_error {
+                crate::ui::style::status_error(ui, status, scale);
+            } else {
+                crate::ui::style::status_line(ui, status, scale);
+            }
         }
-        ui.label(
-            RichText::new(format!(
+        crate::ui::style::status_line(
+            ui,
+            &format!(
                 "library: {}   import: {}",
                 self.library.dir.display(),
                 self.import_dir.display()
-            ))
-            .size(size)
-            .weak(),
+            ),
+            scale,
         );
     }
 }
@@ -1057,11 +1257,11 @@ mod tests {
     }
 
     /// The ride list is reachable from the start screen — "Die History sollte auch aus der Startseite
-    /// heraus per Button anzeigbar sein" — by the button and by `h`, and a row picked there comes back as
-    /// the action that starts that ride: the start screen's own keys are not in the way while the list is
-    /// up, and `enter` means the same thing it means in the route list.
+    /// heraus per Button anzeigbar sein" — by the button and by `h`; a row picked there comes back as the
+    /// action that starts that ride; and it **asks first** ("jetzt starten? -> OK"): a ride should not begin
+    /// because a list was clicked, and the answer is also the moment the rider gets up.
     #[test]
-    fn the_start_screen_opens_the_history_and_rides_from_it() {
+    fn the_start_screen_opens_the_history_and_asks_before_it_rides_from_it() {
         let (config, config_path, _library, _shelf) = scratch("history");
         let rides = config.data_dir().join("rides");
         std::fs::create_dir_all(&rides).unwrap();
@@ -1086,129 +1286,213 @@ mod tests {
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut action = StartAction::None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    action = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            (action, output)
+        };
+        let says = |output: &egui::FullOutput, needle: &str| {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(needle),
+                _ => false,
+            })
+        };
 
         // The button is on the screen, whether or not the list is open.
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(rect),
-                ..Default::default()
-            },
-            |ui| {
-                let _ = screen.ui(ui);
-            },
-        );
-        output.textures_delta.clear();
-        let button = output.shapes.iter().any(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) => text.galley.text().starts_with("History"),
-            _ => false,
-        });
-        assert!(button, "the start screen offers the ride list");
-
-        // `h` opens it.
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(rect),
-                events: vec![egui::Event::Key {
-                    key: egui::Key::H,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::default(),
-                }],
-                ..Default::default()
-            },
-            |ui| {
-                let _ = screen.ui(ui);
-            },
-        );
-        output.textures_delta.clear();
-        assert!(screen.history.is_some(), "h opens the ride list");
-
-        // Sitting in it: the table is what is drawn, not the route list.
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(rect),
-                ..Default::default()
-            },
-            |ui| {
-                let _ = screen.ui(ui);
-            },
-        );
-        output.textures_delta.clear();
-        let heading = output.shapes.iter().any(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) => text.galley.text() == "distance",
-            _ => false,
-        });
-        let profiles = output.shapes.iter().any(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) => text.galley.text().starts_with("TRAINING PROFILES"),
-            _ => false,
-        });
-        assert!(heading, "the table's headings are drawn");
+        let (_, output) = frame(&mut screen, vec![]);
         assert!(
-            !profiles,
+            says(&output, "History"),
+            "the start screen offers the ride list"
+        );
+
+        // `h` opens it, and the table is what is drawn — not the route list.
+        let (_, _) = frame(&mut screen, key(egui::Key::H));
+        assert!(screen.history.is_some(), "h opens the ride list");
+        let (_, output) = frame(&mut screen, vec![]);
+        assert!(says(&output, "distance"), "the table's headings are drawn");
+        assert!(
+            !says(&output, "TRAINING PROFILES"),
             "and the route list is not: the list is in its place"
         );
 
-        // Enter rides the picked row — the ride's own file, since it was ridden on one.
-        let mut action = StartAction::None;
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(rect),
-                events: vec![egui::Event::Key {
-                    key: egui::Key::Enter,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::default(),
-                }],
-                ..Default::default()
-            },
-            |ui| {
-                action = screen.ui(ui);
-            },
+        // Enter on a row asks instead of starting: the box names the route, and nothing has begun yet.
+        let (action, _) = frame(&mut screen, key(egui::Key::Enter));
+        assert_eq!(
+            action,
+            StartAction::None,
+            "a picked row does not start a ride by itself"
         );
-        output.textures_delta.clear();
+        assert!(screen.dialog.is_some(), "it asks");
+        // The box is filled in the frame after it appears (an egui `Area` is sized from the frame before).
+        let (_, _) = frame(&mut screen, vec![]);
+        let (_, output) = frame(&mut screen, vec![]);
+        assert!(says(&output, "Start now?"), "the question is asked");
+        assert!(says(&output, "Somewhere"), "and it names the route");
+        assert!(says(&output, "OK"), "with the answer that starts it");
+
+        // OK starts the ride on the ride's own file, since that is the route that was ridden.
+        let (action, _) = frame(&mut screen, key(egui::Key::Enter));
         assert_eq!(
             action,
             StartAction::Ride(rides.join("ride-1.tcx"), screen.resistance())
         );
+        assert!(screen.dialog.is_none(), "and the box is gone");
 
-        // The way back is on the page as a button, and `h` is the same key: the route list is up again.
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(rect),
-                events: vec![egui::Event::Key {
-                    key: egui::Key::H,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::default(),
-                }],
-                ..Default::default()
-            },
-            |ui| {
-                let _ = screen.ui(ui);
-            },
+        // Cancel leaves the list as it was — the same escape that used to close it.
+        let (_, _) = frame(&mut screen, key(egui::Key::Enter));
+        let (action, _) = frame(&mut screen, key(egui::Key::Escape));
+        assert_eq!(
+            action,
+            StartAction::None,
+            "the way out does not ride anything"
         );
-        output.textures_delta.clear();
+        assert!(screen.dialog.is_none(), "and the box is gone again");
+        assert!(screen.history.is_some(), "the list is still up");
+
+        // The way back: `h` returns to the route list, and that list is drawn from the frame after.
+        let (_, _) = frame(&mut screen, key(egui::Key::H));
         assert!(screen.history.is_none(), "`h` gets back to the route list");
-        // The list itself is drawn from the next frame on: one screen delegates, and the one that takes
-        // over paints from the frame after that.
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(rect),
-                ..Default::default()
-            },
-            |ui| {
-                let _ = screen.ui(ui);
-            },
+        let (_, output) = frame(&mut screen, vec![]);
+        assert!(
+            says(&output, "TRAINING PROFILES"),
+            "and the route list is drawn again"
         );
-        output.textures_delta.clear();
-        let profiles = output.shapes.iter().any(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) => text.galley.text().starts_with("TRAINING PROFILES"),
-            _ => false,
-        });
-        assert!(profiles, "and the route list is drawn again");
+    }
+
+    /// Leaving the app is **asked**, not done: `esc` and `q` raise "Quit rustbike?" and only the
+    /// affirmative answer leaves — "Wirklich beenden?". While the box is up the screen behind it does not
+    /// act on the same key, which is why the box takes it out of the frame's input.
+    #[test]
+    fn quitting_the_app_is_a_question_rather_than_a_key() {
+        let (config, config_path, _library, _shelf) = scratch("quit-ask");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut action = StartAction::None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    action = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            (action, output)
+        };
+        let says = |output: &egui::FullOutput, needle: &str| {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text() == needle,
+                _ => false,
+            })
+        };
+
+        let (action, _) = frame(&mut screen, key(egui::Key::Escape));
+        assert_eq!(
+            action,
+            StartAction::None,
+            "escape does not leave the app any more"
+        );
+        assert!(screen.dialog.is_some(), "it asks instead");
+
+        // The box is drawn over the screen — the frame after it appears, because an `Area` is sized from
+        // the frame before.
+        let (_, _) = frame(&mut screen, vec![]);
+        let (_, output) = frame(&mut screen, vec![]);
+        assert!(says(&output, "Quit rustbike?"), "the question is asked");
+        assert!(says(&output, "Stay"), "and it has a way out");
+
+        // The way out leaves the app running.
+        let (action, _) = frame(&mut screen, key(egui::Key::Escape));
+        assert_eq!(action, StartAction::None, "escape answers the question");
+        assert!(screen.dialog.is_none(), "and the box is gone");
+
+        // The affirmative answer leaves.
+        let (asked_again, _) = frame(&mut screen, key(egui::Key::Q));
+        assert_eq!(asked_again, StartAction::None, "q asks as well");
+        assert!(screen.dialog.is_some(), "and the app is still running");
+        let (action, _) = frame(&mut screen, key(egui::Key::Enter));
+        assert_eq!(action, StartAction::Quit, "enter answers it with yes");
+        assert!(screen.dialog.is_none());
+    }
+
+    /// An import answers with a box as well as with the line in the foot: a rider who pressed `i` is owed an
+    /// answer bigger than a corner — "Strecke gespeichert".
+    #[test]
+    fn an_import_says_so_in_a_box_and_in_the_foot() {
+        let (config, config_path, _library, shelf) = scratch("import-box");
+        std::fs::write(shelf.join("loop.gpx"), gpx("Loop")).unwrap();
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+
+        let _ = frame(&mut screen, key(egui::Key::I));
+        assert!(screen.dialog.is_some(), "the import answers");
+        let _ = frame(&mut screen, vec![]);
+        let output = frame(&mut screen, vec![]);
+        let says = |output: &egui::FullOutput, needle: &str| {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(needle),
+                _ => false,
+            })
+        };
+        assert!(says(&output, "route saved"), "and says what happened");
+        // The record stays in the foot as well, in the one small line every screen keeps there.
+        assert!(says(&output, "imported 1 route(s)"));
     }
 
     /// The headings of the list are **white**, like the settings page's group headings — same words at
@@ -1463,9 +1747,10 @@ mod tests {
     }
 
     /// The screen is empty until something is imported, import copies what is new, and
-    /// the numbers come with it.
+    /// the numbers come with it. What a chosen row makes is a **ride** — the screen asks "Start now?" before
+    /// it hands it out (see `the_list_asks_before_it_starts_a_ride`), which is what `start` is the inside of.
     #[test]
-    fn importing_fills_the_screen_and_choosing_a_route_starts_it() {
+    fn importing_fills_the_screen_and_a_chosen_route_makes_a_ride() {
         let (config, config_path, _library, shelf) = scratch("choose");
         std::fs::write(shelf.join("loop.gpx"), gpx("Loop")).unwrap();
 
@@ -1492,6 +1777,101 @@ mod tests {
                 // Gravel (the config's default) at difficulty 1.0 -> crr 0.012 as +1.2 %.
                 assert!((resistance.surface_pct - 1.2).abs() < 1e-9);
                 assert!((resistance.difficulty - 1.0).abs() < 1e-9);
+            }
+            other => panic!("expected a ride, got {other:?}"),
+        }
+    }
+
+    /// Picking a row — a built-in session or one of the rider's routes — **asks first**, exactly like
+    /// picking a ride out of the history: `Start now?` with the route it is about, `OK` / `Cancel`, and only
+    /// the affirmative answer starts the ride.
+    #[test]
+    fn the_list_asks_before_it_starts_a_ride() {
+        let (config, config_path, _library, shelf) = scratch("ask-start");
+        std::fs::write(shelf.join("loop.gpx"), gpx("Loop")).unwrap();
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut action = StartAction::None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    action = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            (action, output)
+        };
+        let says = |output: &egui::FullOutput, needle: &str| {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(needle),
+                _ => false,
+            })
+        };
+
+        // The first row is the first built-in session, and `enter` on it asks.
+        let (action, _) = frame(&mut screen, key(egui::Key::Enter));
+        assert_eq!(
+            action,
+            StartAction::None,
+            "a chosen row does not start a ride by itself"
+        );
+        assert!(screen.dialog.is_some(), "it asks");
+        let _ = frame(&mut screen, vec![]);
+        let (_, output) = frame(&mut screen, vec![]);
+        assert!(says(&output, "Start now?"), "the question is asked");
+        assert!(
+            says(&output, "Flat 20 km"),
+            "and it is about the row that was picked"
+        );
+        assert!(says(&output, "OK"), "with the answer that starts it");
+
+        // OK starts it: the session that was picked, with the surface's resistance.
+        let (action, _) = frame(&mut screen, key(egui::Key::Enter));
+        match action {
+            StartAction::Profile(profile, resistance) => {
+                assert_eq!(profile.name, training::PROFILES[0].name);
+                assert!((resistance.surface_pct - 1.2).abs() < 1e-9);
+            }
+            other => panic!("expected a profile ride, got {other:?}"),
+        }
+        assert!(screen.dialog.is_none(), "and the box is gone");
+
+        // The same for one of the rider's own routes — after the import has had its say, since an import
+        // answers with a box of its own.
+        screen.import();
+        assert!(screen.dialog.is_some(), "the import answers");
+        let _ = frame(&mut screen, key(egui::Key::Enter));
+        assert!(screen.dialog.is_none(), "and its box is read");
+        assert!(screen.selected_path().is_some(), "the file is selected");
+
+        let (action, _) = frame(&mut screen, key(egui::Key::Enter));
+        assert_eq!(action, StartAction::None, "the file is asked about as well");
+        let (action, _) = frame(&mut screen, key(egui::Key::Escape));
+        assert_eq!(action, StartAction::None, "the way out rides nothing");
+        assert!(screen.dialog.is_none(), "and the box is gone again");
+
+        // Which leaves the ride to be had the second time round.
+        let _ = frame(&mut screen, key(egui::Key::Enter));
+        let (action, _) = frame(&mut screen, key(egui::Key::Enter));
+        match action {
+            StartAction::Ride(path, resistance) => {
+                assert!(path.ends_with("loop.gpx"), "{path:?}");
+                assert!((resistance.surface_pct - 1.2).abs() < 1e-9);
             }
             other => panic!("expected a ride, got {other:?}"),
         }
@@ -1574,6 +1954,88 @@ mod tests {
             screen.selected,
             screen.row_count() - 1,
             "the last row is the last row"
+        );
+    }
+
+    /// A double click on a row does what `enter` does — in this list as well as in the ride list, because a
+    /// mouse that works in one and not in the other cannot be trusted in either.
+    #[test]
+    fn a_double_click_picks_a_row_the_way_enter_does() {
+        let (config, config_path, _library, shelf) = scratch("double-click");
+        std::fs::write(shelf.join("loop.gpx"), gpx("Loop")).unwrap();
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut action = StartAction::None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    action = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            (action, output)
+        };
+
+        // Where the rows are: their pictures, in the order they are drawn.
+        let (_, output) = frame(&mut screen, vec![]);
+        let rows: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.fill == crate::ui::profile::PREVIEW_BG
+                        && (rect.rect.size() - crate::ui::profile::PREVIEW).length() < 1.0 =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), training::PROFILES.len(), "one per profile");
+
+        // A click is a click, two of them are the answer `enter` would have given.
+        let at = rows[1].center();
+        let click = |pressed| {
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
+        let _ = frame(&mut screen, click(true));
+        let (_, _) = frame(&mut screen, click(false));
+        assert!(
+            screen.dialog.is_none(),
+            "one click picks a row, it does not start one"
+        );
+        let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
+        let _ = frame(&mut screen, click(true));
+        let _ = frame(&mut screen, click(false));
+        assert!(
+            screen.dialog.is_some(),
+            "the second click asks, the way enter does"
+        );
+        assert_eq!(
+            screen.selected, 1,
+            "and the row that was clicked is the one it is about"
+        );
+        // Two frames on, the box is filled in and names that row.
+        let _ = frame(&mut screen, vec![]);
+        let (_, output) = frame(&mut screen, vec![]);
+        assert!(
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(training::PROFILES[1].name),
+                _ => false,
+            }),
+            "the question is about the row that was clicked"
         );
     }
 
