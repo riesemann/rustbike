@@ -1,5 +1,3 @@
-<!-- screenshot: docs/views/screenshots/history.png -->
-
 # History
 
 `h` — on the route list or in the middle of a ride. One table of every ride the app has written,

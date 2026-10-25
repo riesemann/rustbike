@@ -1,5 +1,3 @@
-<!-- screenshot: docs/views/screenshots/settings-page.png -->
-
 # Settings
 
 `c` on the route list. The constants of the app, without an editor: a form, grouped by what the

@@ -1,5 +1,3 @@
-<!-- screenshot: docs/views/screenshots/navigation-view.png -->
-
 # Navigation view
 
 `n` in the ride view. The same ride, but the map is turned to the course: **forward is up**.

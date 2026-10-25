@@ -1,5 +1,3 @@
-<!-- screenshot: docs/views/screenshots/ride-view.png -->
-
 # Ride view
 
 The ride itself: pick a route on the route list, or `cargo run -- route.gpx`.

@@ -1,5 +1,3 @@
-<!-- screenshot: docs/views/screenshots/compact-hud.png -->
-
 # Compact HUD
 
 `t` in the ride view, or start with `--overlay route.gpx`. A second face of the ride: a small,

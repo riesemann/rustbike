@@ -1,5 +1,3 @@
-<!-- screenshot: docs/views/screenshots/end-screen.png -->
-
 # The end of a ride
 
 Two ways there: the ride reaches the finish line, or `e` ends it where you are.
