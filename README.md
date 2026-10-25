@@ -202,8 +202,25 @@ view. On the end screen the two buttons export the ride and open the history.
 The elevation strip answers to the pointer with a readout that follows it; it
 does **not** seek the ride.
 
-`h` (and `--history` on the command line) lists the archived rides, newest first:
-date and local time, route, distance, duration and the summary numbers. Each ride
+`h` (and `--history` on the command line) lists the archived rides, newest first,
+as a **table** across the whole width of the drawing area the map would have — a
+table that stops halfway across the window is a table the eye has to hunt through.
+A row is the picture of the ride, then when it was, where, and what it cost:
+distance, duration, average and maximum power, average heart rate, the metres
+climbed and the standing. Every column but the name is as wide as the widest value
+in it and its numbers are right-aligned, so a column can be read down its length;
+the name takes what is left over, and gives way first when the window is narrow
+(the picture goes before its width does). The heading row sits outside the
+scrolling, so a number never has to be guessed at.
+
+The picture is the same small gradient-over-distance the start screen draws in
+front of a route's name: a built-in session's from its definition — the same
+numbers, so a session looks the same in both lists — and a ride on a file's from
+its own TCX, because a sidecar carries the ride's distance and its climb but not
+the shape of it. That file is read back **once ever** and kept, so a directory of
+rides costs what it costs the first time.
+
+Each ride
 is measured against the fastest complete ride on the same route: the best one is
 marked, every other complete ride carries its gap (`+0:21`, `-0:07`). The
 comparison runs over distance, not clock time, so a pause does not push you back,
@@ -212,7 +229,11 @@ one. The side panel of the ride view shows the reference's best time with its da
 and how you stand against it right now. The list is
 read from the sidecars in `rides/` — no second index to keep in sync — so a ride
 that is still being written is not in it yet, and a sidecar that cannot be read is
-named rather than dropped.
+named rather than dropped. The rows are the **same size as the route rows** on the
+start screen, and so are the two things the list can say instead of a ride — that
+there are none yet, and which one could not be read: they are lines of the same
+list, and the screen that picks a route and the screen that remembers one should
+not disagree about how big a line is.
 
 While a ride on such a route is running, the map also shows **where the best ride
 was at that moment**: a ring in the route's own colour (`[map] route_color`, red by
@@ -355,12 +376,22 @@ Above your own files the list carries **built-in sessions** — no file, no plac
     Rolling 40 km         10 x (3 km at 0.5 % + 1 km at 2.5 %)
     Climb 10 km           1 km at 1 %, 8 km at 5 %, 1 km at 1 %
     Intervals 3 x 2 km    5 km at 1 %, then 3 x (2 km at 5 % / 2 km at 1 %), 4 km at 1 % out
+    Ramp 10 km            3 km level, 3 km at 10 %, 4 km level
+
+They run easiest first, and `Ramp 10 km` is the steepest thing on the list: level to the 3 km mark,
+then 10 % for three kilometres — 300 m of climbing in one piece — and level to the finish.
 
 They are the rides for **not shifting**: the gradient is chosen rather than found, so the gear
 stays where it is and the effort is the thing you set. That is also what makes them the thing to
 ride in the compact HUD, where there is no map to watch — the profile panel and the five numbers
-are the whole ride. The rows carry a name, the distance, the metres climbed and what the session is;
-`enter` rides one, exactly like a file.
+are the whole ride. The rows carry a name, the distance, the metres climbed and what the session is —
+and in front of the name a small picture of the session: `[graph | name …]`. That picture is the same
+gradient on the same fixed axis and in the same colours as the strip above, one column per pixel, so a
+row can be told apart without being read: level stretches are the flat line, the steeper the climb the
+taller the columns (the ramp fills its picture, `Flat 20 km` is a thin band at 1 %). It is painted by
+hand rather than handed to `selectable_label` so that it sits *inside* the row — the highlight covers
+the graph and the name together, because a row is one thing. The route rows are also the smallest text
+on the screen: they are lines in a list, and that list is long. `enter` rides one, exactly like a file.
 
 A profile **is** a route as far as the rest of the app is concerned: it has a name (which is what
 the history and the TCX file call the ride), a distance, a gradient at every point and climbs to

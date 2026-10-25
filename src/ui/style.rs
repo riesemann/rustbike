@@ -223,6 +223,12 @@ impl Variant {
 /// The air a screen keeps from its window's own edges.
 pub const PAGE_PAD: f32 = 22.0;
 
+/// The text size of **one line in a list** — a route on the start screen, a ride in the history —
+/// before the rider's own scaling. The smallest size the app uses on purpose: a list is long, the
+/// rider is looking for a line and not reading it, and the two lists that use it have to look like the
+/// same list. Both take it from here so that shrinking one cannot leave the other behind.
+pub const ROW_PT: f32 = 14.0;
+
 /// The least air a window edge may get for a screen not to look glued to it — what the padding tests
 /// measure against, so that dropping [`PAGE_PAD`] to nothing fails them instead of passing them. An
 /// assertion against the very constant it checks is true when that constant is zero, which is exactly

@@ -89,7 +89,8 @@ impl TrainingProfile {
 }
 
 /// The built-in sessions, easiest first: what a rider wants behind a video is a gradient that holds
-/// still, so the first one is flat and the intervals are somewhere to go when that is too easy.
+/// still, so the first one is flat and the intervals are somewhere to go when that is too easy — and
+/// the last one is the steepest thing on the list.
 pub const PROFILES: &[TrainingProfile] = &[
     TrainingProfile {
         name: "Flat 20 km",
@@ -145,7 +146,34 @@ pub const PROFILES: &[TrainingProfile] = &[
             Stretch::new(4_000.0, 1.0),
         ],
     },
+    TrainingProfile {
+        name: "Ramp 10 km",
+        note: "3 km level, 3 km at 10 %, 4 km level",
+        stretches: &[
+            Stretch::new(3_000.0, 0.0),
+            Stretch::new(3_000.0, 10.0),
+            Stretch::new(4_000.0, 0.0),
+        ],
+    },
 ];
+
+/// The route id every built-in session has, paired with the session itself.
+///
+/// A ride's sidecar carries the route's id and nothing else about the route, so this is how a ride in the
+/// history list is recognised as having been on one of these — and drawn from the same definition the
+/// start screen's list draws from, rather than from a shape read back out of a file.
+pub fn profiles_by_route_id(
+    profile: &crate::config::Profile,
+) -> Vec<(String, &'static TrainingProfile)> {
+    PROFILES
+        .iter()
+        .map(|built_in| {
+            let elevation =
+                crate::route::profile::ElevationProfile::from_route(&route(built_in), profile);
+            (crate::record::route_id(&elevation), built_in)
+        })
+        .collect()
+}
 
 /// Build the route a profile describes: a straight line east of [`ORIGIN`], its elevation the sum
 /// of the stretches it has ridden so far.
@@ -301,6 +329,30 @@ mod tests {
                 pair[1].name
             );
         }
+    }
+
+    /// The steep session is the one that was asked for, in his wording: "ab Km 3 einen 10 % Anstieg für
+    /// 3 Km und anschließend ohne Anstieg bis zum Schluss". Distance, where the climb starts, how long
+    /// it lasts, where it ends and what it climbs to, one assertion each.
+    #[test]
+    fn the_ramp_is_level_to_km_three_then_ten_percent_for_three_kilometres() {
+        let ramp = PROFILES
+            .iter()
+            .find(|profile| profile.name.starts_with("Ramp"))
+            .expect("the ramp is built in");
+
+        assert_eq!(ramp.distance_m(), 10_000.0, "a 10 km session");
+        assert_eq!(ramp.grade_at(0.0), 0.0, "level at the start");
+        assert_eq!(ramp.grade_at(2_999.0), 0.0, "level up to km 3");
+        assert_eq!(ramp.grade_at(3_000.0), 10.0, "the climb starts at km 3");
+        assert_eq!(ramp.grade_at(5_999.0), 10.0, "and holds for 3 km");
+        assert_eq!(ramp.grade_at(6_000.0), 0.0, "then it is over");
+        assert_eq!(ramp.grade_at(9_999.0), 0.0, "and level to the end");
+        assert!(
+            (ramp.gain_m() - 300.0).abs() < 1e-6,
+            "3 km at 10 % is 300 m, not {}",
+            ramp.gain_m()
+        );
     }
 
     /// The generated route is as long as the profile, and the gradient the ride reads off it — the

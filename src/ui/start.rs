@@ -17,7 +17,9 @@ use crate::config::{Config, Profile as ProfileConfig, Surface, SurfaceKind, Surf
 use crate::library::Library;
 use crate::ride::Resistance;
 use crate::training::{self, TrainingProfile};
+use crate::ui::profile::{PREVIEW, preview, preview_grades};
 use crate::ui::settings::{SettingsAction, SettingsScreen};
+use crate::ui::style::ROW_PT;
 
 /// What the start screen wants the window to do next.
 #[derive(Debug, Clone, PartialEq)]
@@ -450,12 +452,15 @@ impl StartScreen {
                 profile.gain_m(),
                 profile.note
             );
-            if ui
-                .selectable_label(
-                    index == self.selected,
-                    RichText::new(line).size(18.0 * scale),
-                )
-                .clicked()
+            if profile_row(
+                ui,
+                profile,
+                &line,
+                index == self.selected,
+                scale,
+                self.config.profile.steep_max_pct,
+            )
+            .clicked()
             {
                 clicked = Some(index);
             }
@@ -491,7 +496,7 @@ impl StartScreen {
                 ),
                 (None, None) => format!("{}  -  no elevation data", route.name),
             };
-            let mut text = RichText::new(line).size(18.0 * scale);
+            let mut text = RichText::new(line).size(ROW_PT * scale);
             if route.error.is_some() {
                 text = text.color(Color32::from_rgb(235, 110, 110));
             }
@@ -596,6 +601,64 @@ impl StartScreen {
 
         action
     }
+}
+
+/// The air a route row keeps inside itself, and between its picture and the name.
+const ROW_PAD: egui::Vec2 = egui::vec2(6.0, 3.0);
+const PREVIEW_GAP: f32 = 9.0;
+/// One built-in profile as the rider picks it: a small picture of its gradient, then its name and its
+/// numbers — `[graph | name …]`.
+///
+/// Painted by hand rather than handed to `selectable_label`, because the picture has to be part of the
+/// **row**: a highlight that covers only the text makes the row look like two things. The visuals come
+/// from `Style::interact_selectable`, so a row here still looks like a row everywhere else in the app —
+/// hover, press and the selected plate included.
+fn profile_row(
+    ui: &mut Ui,
+    profile: &TrainingProfile,
+    text: &str,
+    selected: bool,
+    scale: f32,
+    steep_max_pct: f64,
+) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        egui::FontId::proportional(ROW_PT * scale),
+        Color32::PLACEHOLDER,
+    );
+    let height =
+        (PREVIEW.y.max(galley.size().y) + 2.0 * ROW_PAD.y).max(ui.spacing().interact_size.y);
+    let width = PREVIEW.x + PREVIEW_GAP + galley.size().x + 2.0 * ROW_PAD.x;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact_selectable(&response, selected);
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            visuals.corner_radius,
+            visuals.weak_bg_fill,
+            visuals.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+
+        let picture = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + ROW_PAD.x + PREVIEW.x / 2.0, rect.center().y),
+            PREVIEW,
+        );
+        let grades = preview_grades(profile.distance_m(), |distance| profile.grade_at(distance));
+        preview(painter, picture, &grades, steep_max_pct);
+
+        painter.galley(
+            egui::pos2(
+                picture.right() + PREVIEW_GAP,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            visuals.fg_stroke.color,
+        );
+    }
+    response
 }
 
 #[cfg(test)]
@@ -732,6 +795,151 @@ mod tests {
         assert!(
             plates.len() >= 3,
             "all three buttons are shaped: {plates:?}"
+        );
+    }
+
+    /// Every built-in profile carries a small picture of itself, in front of its name — "zeichne für
+    /// alle virtuellen Routen eine kleine grafische Profilvorschau und zeige es so an
+    /// [graph | Streckenname]". Read off the shapes: one preview plate per profile, the name's text to
+    /// the right of it, and the row's text smaller than the surface buttons it sits above.
+    #[test]
+    fn every_profile_row_carries_a_preview_in_front_of_its_name() {
+        let (config, config_path, _library, _shelf) = scratch("preview");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1440.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        let mut plates: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.fill == crate::ui::profile::PREVIEW_BG => {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        plates.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+        assert_eq!(
+            plates.len(),
+            crate::training::PROFILES.len(),
+            "one picture per profile: {plates:?}"
+        );
+        for plate in &plates {
+            assert!(
+                (plate.size() - PREVIEW).length() < 1.0,
+                "the picture is {plate:?}, expected {PREVIEW:?}"
+            );
+        }
+
+        let row_of = |name: &str| -> (f32, f32) {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text().starts_with(name) => {
+                        Some((text.pos.x, text.galley.job.sections[0].format.font_id.size))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no row for {name}"))
+        };
+
+        // The first profile: its name begins to the right of its own picture.
+        let (flat_x, row_pt) = row_of(crate::training::PROFILES[0].name);
+        assert!(
+            flat_x >= plates[0].right(),
+            "the name starts at {flat_x:.1}, its picture ends at {:.1}",
+            plates[0].right()
+        );
+
+        // The picture says what its profile is, not just that it has one. The bars are the columns the
+        // preview draws above the flat line, so "no bar" is a level stretch: the ramp climbs in its
+        // middle half only, and the flat session climbs nowhere at all.
+        let bars_in = |plate: egui::Rect| -> Vec<egui::Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.fill != crate::ui::profile::PREVIEW_BG
+                            && rect.rect.width() <= 1.5
+                            && rect.rect.height() > 0.5
+                            && plate.contains_rect(rect.rect) =>
+                    {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let quarter = |bar: &egui::Rect, plate: egui::Rect| -> usize {
+            (((bar.center().x - plate.left()) / (plate.width() / 4.0)) as usize).min(3)
+        };
+
+        let ramp = crate::training::PROFILES
+            .iter()
+            .position(|profile| profile.name.starts_with("Ramp"))
+            .expect("the ramp is built in");
+        let ramp_plate = plates[ramp];
+        let ramp_bars = bars_in(ramp_plate);
+        assert!(
+            !ramp_bars.iter().any(|bar| quarter(bar, ramp_plate) == 0),
+            "the ramp's first quarter is level: {ramp_bars:?}"
+        );
+        assert!(
+            !ramp_bars.iter().any(|bar| quarter(bar, ramp_plate) == 3),
+            "and so is its last: {ramp_bars:?}"
+        );
+        assert!(
+            ramp_bars
+                .iter()
+                .any(|bar| quarter(bar, ramp_plate) == 1 && bar.top() <= ramp_plate.top() + 2.0),
+            "the 10 % stretch fills the picture: {ramp_bars:?}"
+        );
+
+        let flat = crate::training::PROFILES
+            .iter()
+            .position(|profile| profile.name.starts_with("Flat"))
+            .expect("the flat session is built in");
+        let flat_bars = bars_in(plates[flat]);
+        let (first, rest) = flat_bars
+            .split_first()
+            .expect("1 % for 20 km is a band, not nothing");
+        assert!(
+            rest.iter()
+                .all(|bar| (bar.height() - first.height()).abs() < 0.1),
+            "one gradient for the whole session is one height all the way along: {flat_bars:?}"
+        );
+        assert!(
+            first.height() < 4.0,
+            "and a gentle one: {} px of a {} px picture",
+            first.height(),
+            plates[flat].height()
+        );
+
+        // And the rows are smaller than the surface buttons below them.
+        let (_, surface_pt) = row_of("1 street");
+        assert!(
+            row_pt < surface_pt,
+            "a route row is {row_pt} px, the surface buttons are {surface_pt} px"
+        );
+        assert!(
+            (row_pt - ROW_PT * 1.6).abs() < 0.01,
+            "the row text is {row_pt} px, ROW_PT * text_scale says {}",
+            ROW_PT * 1.6
         );
     }
 

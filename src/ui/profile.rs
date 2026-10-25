@@ -58,6 +58,59 @@ pub fn gradient_position(gradient_pct: f64) -> f32 {
     ((gradient_pct - min_pct) / (max_pct - min_pct)).clamp(0.0, 1.0) as f32
 }
 
+/// The size of the small picture of a route that the two lists draw in front of a name, and how many
+/// columns it has: one per pixel of its width, which is as fine as a picture can be. Both live here so
+/// that the start screen's route rows and the history's rows are the same picture of the same thing.
+pub const PREVIEW: egui::Vec2 = vec2(64.0, 20.0);
+pub const PREVIEW_COLUMNS: usize = 64;
+
+/// The plate a picture is drawn on: darker than the row it sits in, the way a text field is darker than
+/// the page — a picture is a window into a route, not part of its name.
+pub const PREVIEW_BG: Color32 = Color32::from_gray(24);
+
+/// A route's gradients over its distance, one per column of [`PREVIEW_COLUMNS`]. The sampling and the
+/// drawing have to agree about which point of the distance a column stands for, so they live together;
+/// a column shows the point in its own middle.
+pub fn preview_grades(total_m: f64, grade_at: impl Fn(f64) -> f64) -> Vec<f64> {
+    (0..PREVIEW_COLUMNS)
+        .map(|column| {
+            let frac = (column as f64 + 0.5) / PREVIEW_COLUMNS as f64;
+            grade_at(frac * total_m)
+        })
+        .collect()
+}
+
+/// Draw a picture of those gradients: one column per gradient, grown from the flat line, on the same
+/// **fixed axis** and in the same colours as the strip — so a picture cannot promise something the ride
+/// does not deliver. A level stretch is the flat line itself, which is what a rider has to be able to
+/// tell apart from "no shape here at all".
+pub fn preview(painter: &egui::Painter, rect: Rect, grades: &[f64], steep_max_pct: f64) {
+    painter.rect_filled(rect, 2.0, PREVIEW_BG);
+    if grades.is_empty() || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let base = rect.bottom() - gradient_position(0.0) * rect.height();
+    let column = rect.width() / grades.len() as f32;
+    for (index, grade) in grades.iter().enumerate() {
+        let y = rect.bottom() - gradient_position(*grade) * rect.height();
+        if (y - base).abs() < 0.5 {
+            // Level: the flat line is the whole picture of it, and a zero-height rectangle is nothing
+            // but shapes to sort through.
+            continue;
+        }
+        let x = rect.left() + index as f32 * column;
+        painter.rect_filled(
+            Rect::from_min_max(pos2(x, y.min(base)), pos2(x + column.max(1.0), y.max(base))),
+            0.0,
+            gradient_color(steepness(*grade, steep_max_pct)),
+        );
+    }
+    painter.line_segment(
+        [pos2(rect.left(), base), pos2(rect.right(), base)],
+        Stroke::new(1.0, Color32::from_gray(70)),
+    );
+}
+
 /// Green (flat) → yellow → red (steep) for a 0..1 steepness.
 pub fn gradient_color(steepness: f32) -> Color32 {
     let t = steepness.clamp(0.0, 1.0);
