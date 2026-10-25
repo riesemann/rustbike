@@ -10,4 +10,5 @@ pub mod overlay;
 pub mod profile;
 pub mod settings;
 pub mod start;
+pub mod style;
 pub mod tiles;

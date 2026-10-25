@@ -1883,22 +1883,34 @@ impl RustbikeApp {
         ui.add_space(14.0);
         let can_export = self.finished.is_some();
         ui.horizontal(|ui| {
-            let button = egui::Button::new(
+            // Same three-step row as the start screen: the one that acts in amber, history one step
+            // down, and the way to the next route as an outline.
+            if crate::ui::style::button_enabled(
+                ui,
+                can_export,
+                crate::ui::style::Variant::Primary,
                 egui::RichText::new("Export ride (TCX + sidecar)").size(17.0 * scale),
-            );
-            if ui.add_enabled(can_export, button).clicked() {
+            )
+            .clicked()
+            {
                 self.export_ride();
             }
-            if ui
-                .button(egui::RichText::new("History (h)").size(17.0 * scale))
-                .clicked()
+            if crate::ui::style::button(
+                ui,
+                crate::ui::style::Variant::Secondary,
+                egui::RichText::new("History (h)").size(17.0 * scale),
+            )
+            .clicked()
             {
                 self.toggle_history();
             }
             // The ride is over: the next thing a rider wants is the next route.
-            if ui
-                .button(egui::RichText::new("Routes (b)").size(17.0 * scale))
-                .clicked()
+            if crate::ui::style::button(
+                ui,
+                crate::ui::style::Variant::Outline,
+                egui::RichText::new("Routes (b)").size(17.0 * scale),
+            )
+            .clicked()
             {
                 self.leave_to_routes = true;
             }
@@ -2443,8 +2455,9 @@ impl RustbikeApp {
         };
         // The minimum has to travel with the mode: the full view is not allowed to be small, the
         // HUD has to be allowed to be — and the minimum applies to the window, so it has to be
-        // lowered *before* the size is asked for.
-        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(self.mode_min_size()));
+        // lowered *before* the size is asked for. The ceiling goes with it: whatever a trip into the
+        // HUD left behind must not keep the window small after the switch back.
+        self.release_window_constraints(ctx);
         if let Some(size) = size {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
         }
@@ -2476,15 +2489,16 @@ impl RustbikeApp {
     /// What is *ours* is [`Self::window_size`]; a size that differs from it, and that has stopped
     /// moving, is theirs. Both halves matter: right after a mode change the window still carries
     /// the other mode's size for a frame or two, and a size caught mid-drag is not a decision.
-    /// Ask again for the size the mode wants, while the window is still **smaller** than that.
     ///
     /// One request is not enough on Wayland: a compositor can drop or clamp a resize request — KWin
     /// does it for a window the rider has just resized by hand — and then leaving the HUD leaves the
     /// rider in the HUD's window and he has to fix it himself ("muss ich in KDE mein Fenster wieder
     /// vergrößern, da dies die HUD-Größe behalten hat"). So the app repeats its request for a few
-    /// frames, and only ever while the window is smaller than what it asked for: the shrunk request
-    /// that *enters* the HUD is never re-asserted, so a rider who resizes the HUD by hand is not
-    /// fought with.
+    /// frames — in **both** directions: the same report exists the other way round ("wenn ich das
+    /// programm im normal-modus starte und anschluesslich 't' druecke bleibt die Fenstergroesse so,
+    /// wie das normal-fenster"), and a request is a hint that may be held back whichever way it goes.
+    /// The rider cannot have resized the window inside those frames, so a size that is still off is
+    /// ours to keep asking for, not his to keep.
     fn nudge_window_size(&mut self, ctx: &egui::Context) {
         if self.window_settle == 0 {
             return;
@@ -2496,26 +2510,44 @@ impl RustbikeApp {
         let Some(current) = Self::window_size_now(ctx) else {
             return;
         };
-        if current.x >= asked.x - 1.0 && current.y >= asked.y - 1.0 {
-            // It is where the mode wants it — or further, because the rider went there himself. Let go
-            // of the constraint that got it there and give the mode's own minimum back.
-            if (current.x - asked.x).abs() <= 2.0 && (current.y - asked.y).abs() <= 2.0 {
-                self.note(format!(
-                    "window: {:.0}x{:.0}, what the mode asked for is up",
-                    current.x, current.y
-                ));
-            }
-            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(self.mode_min_size()));
+        // Where the mode wants it: let go of both constraints and give the mode's own floor back, so
+        // the rider can size the window himself again.
+        if (current.x - asked.x).abs() <= 2.0 && (current.y - asked.y).abs() <= 2.0 {
+            self.note(format!(
+                "window: {:.0}x{:.0}, what the mode asked for is up",
+                current.x, current.y
+            ));
+            self.release_window_constraints(ctx);
             self.window_settle = 0;
             return;
         }
-        // Still too small — so ask, and **constrain**. A size request is only a hint: KWin holds it back
+        // Not there yet — so ask, and **constrain**. A size request is only a hint: KWin holds it back
         // for a window the rider has just resized by hand and applies it the next time *he* touches the
         // window ("das Fenster bleibt klein, bis ich an der Fenstergröße ein paar Pixel ziehe, dann
-        // springt es auf die ca. 1590x688"). A minimum size is not a hint but a constraint — the window
-        // would be invalid below it — so the compositor has to enforce it.
+        // springt es auf die ca. 1590x688"). A minimum or a maximum is not a hint but a constraint — the
+        // window would be invalid outside it — so the compositor has to enforce it. Which of the two it
+        // is follows from the direction: a mode that needs a *bigger* window is enforced by a minimum,
+        // one that needs a *smaller* window by a maximum.
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(asked));
-        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(asked));
+        if current.x < asked.x - 1.0 || current.y < asked.y - 1.0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(asked));
+        }
+        if current.x > asked.x + 1.0 || current.y > asked.y + 1.0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(asked));
+        }
+        // And the countdown running out is the second way out: a maximum may not outlive it. A minimum
+        // left behind costs the rider nothing he had (the mode's floor was below it anyway), but a
+        // maximum left behind would take his freedom to make the window bigger again.
+        if self.window_settle == 0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(egui::Vec2::INFINITY));
+        }
+    }
+
+    /// Let go of what a mode switch put on the window's size: the mode's own floor stays, but no
+    /// ceiling — a maximum left over from a trip into the HUD would keep the window small for good.
+    fn release_window_constraints(&self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(self.mode_min_size()));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(egui::Vec2::INFINITY));
     }
 
     fn track_window_size(&mut self, ctx: &egui::Context) {
@@ -2544,8 +2576,16 @@ impl RustbikeApp {
             return;
         };
         if crate::ui::overlay::rider_resized(current, asked, last_frame) {
-            self.overlay_size = Some(current);
-            self.window_size = Some(current);
+            // …unless it is still the size the rider came *from*. That is the mode's own size never
+            // having landed, not a HUD the rider sized: remembering it would open the next HUD as the
+            // full window and write that into the config on the way out.
+            if self
+                .full_size
+                .is_none_or(|full| (current - full).length() > 2.0)
+            {
+                self.overlay_size = Some(current);
+                self.window_size = Some(current);
+            }
         }
     }
 
@@ -2648,7 +2688,7 @@ impl RustbikeApp {
         // Both panels get a floor, and that floor is not cosmetic — it is the *configured* size, so a
         // squeezed layout can only ever clamp back up to what the rider asked for in the config.
         // egui remembers the size it laid out: while the compact HUD hands the window back, the first
-        // full-view frame is still laid out in the HUD's 124 px tall window, so both panels are
+        // full-view frame is still laid out in the HUD's 130 px tall window, so both panels are
         // squeezed — and that squeezed size is what they come back with once the window has grown.
         // Reported twice: first the strip came back at 15 px ("wo ist das Höhenprofil nach dem
         // Umschalten mit t?"), then, with an arbitrary floor, at 60 px ("das Höhenprofil ist fast nicht
@@ -3901,6 +3941,188 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The maximum sizes the app asked for. `INFINITY` is how it lets the ceiling go again.
+    fn max_sizes(frame: &Frame) -> Vec<egui::Vec2> {
+        frame
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::ViewportCommand::MaxInnerSize(size) => Some(*size),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Entering the HUD shrinks the window, and that request needs repeating too — it was only ever
+    /// re-asked while the window was **smaller** than the mode wanted, so a rider starting in the
+    /// normal mode and pressing `t` kept his full window ("bleibt die Fenstergröße so, wie das
+    /// normal-fenster"). Both directions are the same hint to the compositor; the direction only
+    /// decides which constraint enforces it. And the ceiling has to be let go of again, or the rider
+    /// could never make the HUD bigger by hand.
+    #[test]
+    fn entering_the_hud_keeps_asking_for_the_smaller_window() {
+        let mut root = Root::new(
+            test_config("hud-shrink"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+
+        let ctx = egui::Context::default();
+        let big = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1600.0, 900.0));
+        let hud = egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(app.config.ui.overlay_width, app.config.ui.overlay_height),
+        );
+
+        let _ = ride_frame(&ctx, big, &mut app);
+        app.set_overlay(&ctx, true);
+
+        // The window is still the big one: ask for the HUD's size and cap the window at it.
+        let first = ride_frame(&ctx, big, &mut app);
+        assert!(
+            asked_sizes(&first).contains(&hud.size()),
+            "entering the HUD asks for its size: {:?}",
+            asked_sizes(&first)
+        );
+        assert_eq!(
+            max_sizes(&first).last(),
+            Some(&hud.size()),
+            "a mode that needs a smaller window constrains with a max: {:?}",
+            max_sizes(&first)
+        );
+
+        // And one frame is not the end of it: the compositor may hold a size request back.
+        let second = ride_frame(&ctx, big, &mut app);
+        assert!(
+            asked_sizes(&second).contains(&hud.size()),
+            "the app keeps asking while the window is still big: {:?}",
+            asked_sizes(&second)
+        );
+        assert_eq!(
+            max_sizes(&second).last(),
+            Some(&hud.size()),
+            "and keeps the ceiling up: {:?}",
+            max_sizes(&second)
+        );
+
+        // The window is the HUD's size now: nothing is asked for any more, and the ceiling is let go
+        // of — otherwise the rider could not size the HUD himself.
+        let arrived = ride_frame(&ctx, hud, &mut app);
+        assert!(
+            asked_sizes(&arrived).is_empty(),
+            "no more asking once it is where the mode wants it: {:?}",
+            asked_sizes(&arrived)
+        );
+        assert_eq!(
+            max_sizes(&arrived).last(),
+            Some(&egui::Vec2::INFINITY),
+            "the ceiling is let go: {:?}",
+            max_sizes(&arrived)
+        );
+
+        // A window that never shrank is not a HUD size, so it is not remembered as one: that would
+        // open the next HUD as the full window and write it into the config on the way out.
+        let mut root = Root::new(
+            test_config("hud-shrink-stuck"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut stuck = root.ride.take().expect("the ride is up");
+        let ctx = egui::Context::default();
+        let _ = ride_frame(&ctx, big, &mut stuck);
+        stuck.set_overlay(&ctx, true);
+        for _ in 0..40 {
+            let _ = ride_frame(&ctx, big, &mut stuck);
+        }
+        let before = stuck.config.ui.overlay_width;
+        stuck.set_overlay(&ctx, false);
+        assert_eq!(
+            stuck.config.ui.overlay_width, before,
+            "the big window is not the HUD's size, so nothing about it is written to the config"
+        );
+    }
+
+    /// The end screen's buttons carry the same shape as everywhere else — the export in amber, history
+    /// and the way back to the routes in the quieter two. Rendered on its own, which is possible
+    /// without a finished ride: the screen is written to cope with `finished` being `None`.
+    #[test]
+    fn the_end_screen_buttons_carry_the_bootstrap_shape() {
+        use crate::ui::style::AMBER;
+
+        let mut root = Root::new(
+            test_config("end-buttons"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1400.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.end_screen(ui),
+        );
+        output.textures_delta.clear();
+
+        let plates: Vec<egui::epaint::RectShape> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.corner_radius == egui::CornerRadius::same(6) => {
+                    Some(rect.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        // The export button is the *disabled* one in this frame — no ride was written — and a button
+        // that may not be pressed keeps its own colours faded to half opacity. That is egui's way of
+        // saying "not now", and the same idea as Bootstrap's `.btn:disabled { opacity: .65 }`; what
+        // matters here is that it is still the amber one.
+        let faded_amber = |plate: &egui::epaint::RectShape| {
+            let [r, g, b, a] = plate.fill.to_srgba_unmultiplied();
+            let [ar, ag, ab, _] = AMBER.to_srgba_unmultiplied();
+            a < 255
+                && (i32::from(r) - i32::from(ar)).abs() <= 4
+                && (i32::from(g) - i32::from(ag)).abs() <= 4
+                && (i32::from(b) - i32::from(ab)).abs() <= 4
+        };
+        assert!(
+            plates.iter().any(faded_amber),
+            "the export button is the amber plate: {plates:?}"
+        );
+        assert!(
+            plates
+                .iter()
+                .any(|plate| plate.fill == crate::ui::style::INK),
+            "history is the filled neutral one: {plates:?}"
+        );
+        assert!(
+            plates
+                .iter()
+                .any(|plate| plate.fill == egui::Color32::TRANSPARENT && plate.stroke.width >= 1.0),
+            "the routes button is outlined: {plates:?}"
+        );
+        assert!(
+            plates.len() >= 3,
+            "the export, history and routes buttons are all shaped: {plates:?}"
+        );
     }
 
     /// A round trip through the compact HUD must not squeeze the profile strip away, and it must come

@@ -411,6 +411,14 @@ impl StartScreen {
             return self.settings_ui(ui);
         }
 
+        // Both screens of this window keep the same distance from its edges: the list is padded here,
+        // the settings page pads itself. The background above stays full bleed on purpose — the padding
+        // is about what is *laid out*, not about the plate the screen paints.
+        crate::ui::style::padded(ui, |ui| self.list_ui(ui))
+    }
+
+    /// The route list: the training profiles, the routes, the surface, and what to press.
+    fn list_ui(&mut self, ui: &mut Ui) -> StartAction {
         let mut action = self.handle_keys(ui);
         let scale = self.scale;
 
@@ -529,18 +537,27 @@ impl StartScreen {
         let mut import_clicked = false;
         let mut config_clicked = false;
         ui.horizontal(|ui| {
-            start_clicked = ui
-                .add_enabled(
-                    self.selected_path().is_some() || self.selected_profile().is_some(),
-                    egui::Button::new(RichText::new("Ride (Enter)").size(18.0 * scale)),
-                )
-                .clicked();
-            import_clicked = ui
-                .button(RichText::new("Import (i)").size(18.0 * scale))
-                .clicked();
-            config_clicked = ui
-                .button(RichText::new("Config (c)").size(18.0 * scale))
-                .clicked();
+            // The one that acts is the amber one; importing does something to the library, opening a
+            // page only goes there — Bootstrap's primary / secondary / outline in one row.
+            start_clicked = crate::ui::style::button_enabled(
+                ui,
+                self.selected_path().is_some() || self.selected_profile().is_some(),
+                crate::ui::style::Variant::Primary,
+                RichText::new("Ride (Enter)").size(18.0 * scale),
+            )
+            .clicked();
+            import_clicked = crate::ui::style::button(
+                ui,
+                crate::ui::style::Variant::Secondary,
+                RichText::new("Import (i)").size(18.0 * scale),
+            )
+            .clicked();
+            config_clicked = crate::ui::style::button(
+                ui,
+                crate::ui::style::Variant::Outline,
+                RichText::new("Config (c)").size(18.0 * scale),
+            )
+            .clicked();
         });
         if import_clicked {
             self.import();
@@ -659,6 +676,105 @@ mod tests {
             );
             output.textures_delta.clear();
         }
+    }
+
+    /// The list's buttons are Bootstrap buttons too ("jetzt gerne die buttons in der restlichen App
+    /// anpassen"): the amber plate for the one that acts, the outlined pair for importing and the way
+    /// into the settings. Read off the shapes the screen draws, not off the call.
+    #[test]
+    fn the_lists_buttons_carry_the_bootstrap_shape() {
+        use crate::ui::style::AMBER;
+
+        let (config, config_path, _library, _shelf) = scratch("buttons");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1440.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        let plates: Vec<egui::epaint::RectShape> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.corner_radius == egui::CornerRadius::same(6) => {
+                    Some(rect.clone())
+                }
+                _ => None,
+            })
+            .collect();
+
+        assert!(
+            plates.iter().any(|plate| plate.fill == AMBER),
+            "the Ride button is the amber plate: {plates:?}"
+        );
+        assert!(
+            plates
+                .iter()
+                .any(|plate| plate.fill == crate::ui::style::INK),
+            "the Import button is the filled neutral one: {plates:?}"
+        );
+        assert!(
+            plates
+                .iter()
+                .any(|plate| plate.fill == egui::Color32::TRANSPARENT && plate.stroke.width >= 1.0),
+            "the Config button is an outlined one: {plates:?}"
+        );
+        assert!(
+            plates.len() >= 3,
+            "all three buttons are shaped: {plates:?}"
+        );
+    }
+
+    /// The route list keeps the same window padding as the settings page. Read off the text the screen
+    /// actually draws, and with the floor from `ui::style`, so that dropping the padding fails the test
+    /// instead of passing it.
+    #[test]
+    fn the_route_list_keeps_the_window_padding() {
+        use crate::ui::style::{LEAST_PAD, PAGE_PAD};
+
+        let (config, config_path, _library, _shelf) = scratch("padding");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1440.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        let left = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.pos.x),
+                _ => None,
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            left >= LEAST_PAD,
+            "the list starts at x={left:.1}; a window edge gets at least {LEAST_PAD}"
+        );
+        assert!(
+            (left - PAGE_PAD).abs() < 1.5,
+            "the list starts at x={left:.1}, the window padding is {PAGE_PAD}"
+        );
     }
 
     /// `c` opens the settings page and Escape comes back to the route list — leaving the page is not

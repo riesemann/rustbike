@@ -27,21 +27,26 @@
 //! needs the keyboard (`T`). That is why it defaults to off, and why the HUD always carries a
 //! visible way back to the full view.
 
-use egui::{Color32, Rect, StrokeKind};
+use egui::{Color32, Rect};
 
 use crate::ride::RideState;
 use crate::units::Units;
 
 /// The plate the numbers sit on. A bare transparent window over a bright video is unreadable, so
-/// the HUD paints its own dark, translucent backdrop.
-const BACKDROP: Color32 = Color32::from_rgba_premultiplied(18, 18, 20, 210);
+/// the HUD paints its own dark, translucent backdrop — translucent enough that the video is still
+/// there behind it, opaque enough that the numbers win against it.
+const BACKDROP: Color32 = Color32::from_rgba_premultiplied(18, 18, 20, 165);
 /// The speed, in the amber the telemetry bar emphasises with.
 const SPEED_COLOR: Color32 = Color32::from_rgb(255, 205, 80);
-/// The hairline that separates the plate from the video behind it.
-const EDGE: Color32 = Color32::from_rgba_premultiplied(255, 255, 255, 40);
-/// The plate's corner radius, and the margin the numbers keep from its edge.
-const CORNER: u8 = 10;
-const MARGIN: egui::Vec2 = egui::vec2(12.0, 8.0);
+/// The label above each number. Brighter than egui's `weak()` text: that grey is meant for a window
+/// one is sitting in front of, and it disappears on a plate floating over a bright video.
+const LABEL_COLOR: Color32 = Color32::from_rgb(205, 205, 212);
+/// The margin the numbers keep from the plate's edge.
+const MARGIN: egui::Vec2 = egui::vec2(12.0, 6.0);
+/// The gap between the status line and the numbers: they sit clearly below it instead of hugging it,
+/// and the plate pays for that with 6 px of margin, not 18 px of air — the labels being large and
+/// struck twice does the separating on its own.
+const NUMBERS_GAP: f32 = 6.0;
 
 /// The drag handle's id and the latch's, as constants: a widget is only recognised as the one
 /// being dragged while its id survives from one pass to the next, and the root `Ui`'s own id is
@@ -62,8 +67,15 @@ const CELL_GAP: f32 = 10.0;
 const CELL_H: f32 = 62.0;
 
 const VALUE_SIZE: f32 = 32.0;
-const LABEL_SIZE: f32 = 11.0;
+const LABEL_SIZE: f32 = 18.0;
 const NOTE_SIZE: f32 = 10.0;
+/// How far the second strike of a label sits from the first. egui has no font weight —
+/// `TextFormat` carries a size and a family and nothing else (`epaint-0.36.2/src/text/fonts.rs:27`,
+/// *"TODO(emilk): weight (bold), italics, …"*) — and the bundled fonts are regular and light only. So
+/// a label is struck **twice**, the second time a fraction of a pixel to the right: at this size that
+/// is the difference between a hairline and something to read from the bike. A real bold font would be
+/// the better answer; it would also mean shipping one.
+const BOLD_OFFSET: f32 = 0.7;
 /// The line under the big five: cadence, heart rate, gradient. Small on purpose.
 const REST_SIZE: f32 = 12.0;
 const STATE_SIZE: f32 = 15.0;
@@ -192,6 +204,28 @@ impl Cell {
     }
 }
 
+/// One line of a cell — its label, its number, or the small note under the number — drawn centred
+/// in the cell, and struck twice when it is the label.
+///
+/// Painted by hand for two reasons. egui has no font weight ([`BOLD_OFFSET`]), and — the reason this
+/// is not a `ui.label` — **`Label` does not centre text in a centred layout**: for `Align::Center` it
+/// puts the galley at `rect.center_top()` (`egui-0.36.2/src/widgets/label.rs:250`), so the text starts
+/// at the *middle* of the widget instead of being centred in it. Every cell's label and number used
+/// to begin at the same point, half a cell to the right, which is why the gear ran past the plate's
+/// right edge. Allocating the space through the layout and drawing into the rect it hands back is
+/// what puts a number under the middle of its label.
+fn cell_line(ui: &mut egui::Ui, text: &str, size: f32, color: Color32, bold: bool) {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), egui::FontId::proportional(size), color);
+    let (_, rect) = ui.allocate_space(galley.size());
+    let painter = ui.painter();
+    painter.galley(rect.min, galley.clone(), color);
+    if bold {
+        painter.galley(rect.min + egui::vec2(BOLD_OFFSET, 0.0), galley, color);
+    }
+}
+
 /// How many of the five fit side by side in a window this wide.
 ///
 /// The HUD is resizable, so the row has to **break** rather than run off the right edge: as many
@@ -271,21 +305,20 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
     let mut leave = false;
     // The plate **is** the window: painted here instead of by a `Frame`, because a frame takes its
     // size from its content — and then the plate ends above the window's bottom edge (leaving a
-    // band of nothing under it) and leans over the right one. The stroke is drawn inside, so the
-    // white line stays within the plate instead of sticking out of it.
+    // band of nothing under it) and leans over the right one. A plain rectangle: no corner radius
+    // and no border, because a white rounded outline around a translucent plate is a frame the HUD
+    // does not need.
     let plate = ui.available_rect_before_wrap();
     let painter = ui.painter().clone();
-    painter.rect_filled(plate, CORNER, BACKDROP);
-    painter.rect_stroke(
-        plate,
-        CORNER,
-        egui::Stroke::new(1.0, EDGE),
-        StrokeKind::Inside,
-    );
+    painter.rect_filled(plate, 0.0, BACKDROP);
 
     // Where the way back ended up, so the drag handle can leave it alone.
     let mut way_back = Rect::NOTHING;
     let cells = hud.big_cells();
+    // The two colours the theme would give a label: the number is the strong one, the small note
+    // under it the weak one — the same pair `ui.label(…strong())` / `ui.label(…weak())` asks for.
+    let strong = ui.visuals().strong_text_color();
+    let weak = ui.visuals().weak_text_color();
 
     ui.scope_builder(
         egui::UiBuilder::new().max_rect(plate.shrink2(MARGIN)),
@@ -305,7 +338,7 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
                         }
                     });
                 });
-                ui.add_space(2.0);
+                ui.add_space(NUMBERS_GAP);
 
                 // The six across the window — as many side by side as this window holds, the rest
                 // on the row below. Resizing the HUD re-arranges them instead of clipping them,
@@ -321,16 +354,11 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
                             egui::vec2(cell_w, CELL_H),
                             egui::Layout::top_down(egui::Align::Center),
                             |ui| {
-                                ui.label(egui::RichText::new(cell.label).weak().size(LABEL_SIZE));
-                                let number =
-                                    egui::RichText::new(&cell.value).strong().size(VALUE_SIZE);
-                                ui.label(if cell.emphasise {
-                                    number.color(SPEED_COLOR)
-                                } else {
-                                    number
-                                });
+                                let value_color = if cell.emphasise { SPEED_COLOR } else { strong };
+                                cell_line(ui, cell.label, LABEL_SIZE, LABEL_COLOR, true);
+                                cell_line(ui, &cell.value, VALUE_SIZE, value_color, false);
                                 if let Some(note) = &cell.note {
-                                    ui.label(egui::RichText::new(note).weak().size(NOTE_SIZE));
+                                    cell_line(ui, note, NOTE_SIZE, weak, false);
                                 }
                             },
                         );
@@ -431,13 +459,20 @@ mod tests {
         output
     }
 
+    /// Whether a text shape is one of the big numbers rather than a label or a small line: its glyphs
+    /// are taller than the value's own font size, which no other line on the plate reaches. The
+    /// threshold used to be a bare 20 px, which the labels outgrew the moment they were made larger.
+    fn is_number(text: &egui::epaint::TextShape) -> bool {
+        text.galley.size().y > VALUE_SIZE
+    }
+
     /// The rows the *big numbers* are on: their y positions, told apart from the small text by the
     /// height of their glyphs. One row means the five sit side by side.
     fn number_rows(output: &egui::FullOutput) -> usize {
         let mut rows: Vec<f32> = Vec::new();
         for clipped in &output.shapes {
             if let egui::Shape::Text(text) = &clipped.shape
-                && text.galley.size().y > 20.0
+                && is_number(text)
                 && !rows.iter().any(|y| (y - text.pos.y).abs() < 2.0)
             {
                 rows.push(text.pos.y);
@@ -556,8 +591,8 @@ mod tests {
     /// six sit side by side, and a narrow window gives them a second row.
     #[test]
     fn a_narrow_hud_breaks_the_row_instead_of_clipping_it() {
-        let wide = draw(&hud(), egui::vec2(620.0, 124.0));
-        let narrow = draw(&hud(), egui::vec2(300.0, 200.0));
+        let wide = draw(&hud(), egui::vec2(660.0, 130.0));
+        let narrow = draw(&hud(), egui::vec2(300.0, 220.0));
         assert_eq!(number_rows(&wide), 1, "the six on one row");
         assert!(
             number_rows(&narrow) > number_rows(&wide),
@@ -571,11 +606,11 @@ mod tests {
     /// a HUD nobody can read, and "as many as fit" is only right if they fit.
     #[test]
     fn the_big_numbers_do_not_overlap() {
-        let output = draw(&hud(), egui::vec2(620.0, 124.0));
+        let output = draw(&hud(), egui::vec2(660.0, 130.0));
         let mut boxes: Vec<egui::Rect> = Vec::new();
         for clipped in &output.shapes {
             if let egui::Shape::Text(text) = &clipped.shape
-                && text.galley.size().y > 20.0
+                && is_number(text)
             {
                 boxes.push(egui::Rect::from_min_size(text.pos, text.galley.size()));
             }
@@ -596,8 +631,8 @@ mod tests {
     /// (its clicks stay its own) and together they add up to the plate minus the button.
     #[test]
     fn the_handles_cover_everything_but_the_way_back() {
-        let area = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(560.0, 124.0));
-        let button = Rect::from_min_max(egui::pos2(470.0, 8.0), egui::pos2(550.0, 28.0));
+        let area = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(660.0, 130.0));
+        let button = Rect::from_min_max(egui::pos2(590.0, 10.0), egui::pos2(648.0, 25.0));
         let handles = handle_rects(area, button);
 
         // Touching edges are fine (the bands around the button share them); an overlap with area
@@ -626,7 +661,7 @@ mod tests {
     fn dragging_asks_the_compositor_once_per_press_and_from_anywhere_on_the_plate() {
         let ctx = egui::Context::default();
         let hud = hud();
-        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(620.0, 124.0));
+        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(660.0, 130.0));
         let button = |pressed: bool, at: egui::Pos2| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -682,8 +717,8 @@ mod tests {
     /// believed yet.
     #[test]
     fn only_a_settled_size_that_is_not_ours_counts_as_the_rider_s() {
-        let asked = egui::vec2(620.0, 124.0);
-        let wider = egui::vec2(700.0, 124.0);
+        let asked = egui::vec2(660.0, 130.0);
+        let wider = egui::vec2(700.0, 130.0);
         assert!(
             !rider_resized(asked, asked, Some(asked)),
             "our own size is not the rider's"
@@ -699,7 +734,7 @@ mod tests {
             "a size that has only just appeared is not a decision yet"
         );
         assert!(
-            !rider_resized(wider, asked, Some(egui::vec2(690.0, 124.0))),
+            !rider_resized(wider, asked, Some(egui::vec2(690.0, 130.0))),
             "still moving"
         );
         assert!(
@@ -708,42 +743,121 @@ mod tests {
         );
     }
 
-    /// The plate **is** the window and its white edge is drawn inside it. Both were wrong once: a
-    /// `Frame` takes its size from its content, so the plate ended above the window's bottom edge
-    /// (a band of nothing left under the white box) and leaned out over the right side.
+    /// The default window is sized for what the HUD draws: with a chest strap, so the longest version,
+    /// every line ends inside the plate. The height is a constant in the config and the lines are laid
+    /// out here, so two points more of label is enough to push the last line out — and that is the kind
+    /// of drift nobody notices until the heart rate is cut in half at the bottom edge.
     #[test]
-    fn the_plate_fills_the_window_with_its_edge_inside() {
-        let screen = egui::vec2(620.0, 124.0);
+    fn the_default_window_holds_every_line_of_the_hud() {
+        let ui = crate::config::Ui::default();
+        let screen = egui::vec2(ui.overlay_width, ui.overlay_height);
+        let full = Hud {
+            heart_rate_bpm: Some(141),
+            ..hud()
+        };
+        let output = draw(&full, screen);
+        let bottom = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.pos.y + text.galley.size().y),
+                _ => None,
+            })
+            .fold(0.0f32, f32::max);
+        assert!(
+            bottom <= screen.y,
+            "the HUD's lines end at {bottom:.1}, the window is {:.0} tall",
+            screen.y
+        );
+    }
+
+    /// A cell's label is struck **twice** and sits centred over its number — and neither of the two
+    /// is something `ui.label` does. egui has no font weight, so the second strike *is* the weight;
+    /// and in a centred layout `Label` puts the galley at `rect.center_top()`
+    /// (`egui-0.36.2/src/widgets/label.rs:250`), i.e. it starts the text at the middle of the cell
+    /// instead of centring it there. That is why the label and the number used to begin at the same
+    /// point, half a cell to the right, and why the gear ran 22 px past the plate's right edge.
+    #[test]
+    fn a_label_is_struck_twice_for_weight_and_stays_centred_over_its_number() {
+        let screen = egui::vec2(660.0, 130.0);
+        let output = draw(&hud(), screen);
+
+        let text = |wanted: &str| -> Vec<&egui::epaint::TextShape> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(shape) if shape.galley.text() == wanted => Some(shape),
+                    _ => None,
+                })
+                .collect()
+        };
+        let middle = |shape: &egui::epaint::TextShape| shape.pos.x + shape.galley.size().x / 2.0;
+
+        let strikes = text("km/h");
+        assert_eq!(strikes.len(), 2, "one label, two strikes: {strikes:?}");
+        assert!(
+            (strikes[1].pos - strikes[0].pos - egui::vec2(BOLD_OFFSET, 0.0)).length() < 0.01,
+            "the second strike is a fraction of a pixel to the right: {:?}",
+            strikes.iter().map(|s| s.pos).collect::<Vec<_>>()
+        );
+
+        // Label and number share a middle — the number is not doubled, and it is not off to the side.
+        let value = text("21.4");
+        assert_eq!(value.len(), 1, "the number is not doubled");
+        assert!(
+            (middle(strikes[0]) - middle(value[0])).abs() < 1.0,
+            "the label has to sit over its number: label {:.1}, number {:.1}",
+            middle(strikes[0]),
+            middle(value[0])
+        );
+
+        // And the widest of the six stays on the plate: it used to be drawn past the window's edge.
+        let gear = text("11/24");
+        assert_eq!(gear.len(), 1);
+        let right = gear[0].pos.x + gear[0].galley.size().x;
+        assert!(
+            right <= screen.x,
+            "the gear has to stay inside the plate: it ends at {right:.1} of {:.0}",
+            screen.x
+        );
+    }
+
+    /// The plate **is** the window, edge to edge, and it carries no border and no corner radius.
+    /// Both were wrong once: a `Frame` takes its size from its content, so the plate ended above the
+    /// window's bottom edge (a band of nothing left under the white box) and leaned out over the
+    /// right side — and the white rounded outline around the translucent plate is gone on request
+    /// ("ohne den weissen Rand mit dem Radius").
+    #[test]
+    fn the_plate_fills_the_window_and_carries_no_border() {
+        let screen = egui::vec2(660.0, 130.0);
         let output = draw(&hud(), screen);
 
         let plate = output
             .shapes
             .iter()
             .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect) if rect.fill == BACKDROP => Some(rect.rect),
+                egui::Shape::Rect(rect) if rect.fill == BACKDROP => Some(rect),
                 _ => None,
             })
             .expect("the HUD paints its plate");
         assert!(
-            (plate.width() - screen.x).abs() < 1.0 && (plate.height() - screen.y).abs() < 1.0,
-            "the plate has to be the window, edge to edge: {plate:?} in {screen:?}"
+            (plate.rect.width() - screen.x).abs() < 1.0
+                && (plate.rect.height() - screen.y).abs() < 1.0,
+            "the plate has to be the window, edge to edge: {:?} in {screen:?}",
+            plate.rect
         );
-
-        let edge = output
-            .shapes
-            .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect)
-                    if rect.stroke.color == EDGE && rect.stroke_kind == StrokeKind::Inside =>
-                {
-                    Some(rect.rect)
-                }
-                _ => None,
-            })
-            .expect("the plate paints its hairline");
+        assert_eq!(
+            plate.corner_radius,
+            egui::CornerRadius::ZERO,
+            "no rounded corners: the plate is a plain rectangle"
+        );
         assert!(
-            Rect::from_min_size(egui::pos2(0.0, 0.0), screen).contains_rect(edge),
-            "the white edge stays inside the window: {edge:?}"
+            !output.shapes.iter().any(|clipped| matches!(
+                &clipped.shape,
+                egui::Shape::Rect(rect) if rect.stroke.width > 0.0
+            )),
+            "no border: the white outline around the plate is gone"
         );
     }
 }

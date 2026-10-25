@@ -144,13 +144,12 @@ impl SettingsScreen {
             now.ui.overlay_height as f64,
             before.ui.overlay_height as f64,
         );
-        if now.ui.overlay_passthrough != before.ui.overlay_passthrough {
-            out.push((
-                "ui",
-                "overlay_passthrough",
-                Setting::Text(now.ui.overlay_passthrough.to_string()),
-            ));
-        }
+
+        // `ui.overlay_passthrough` is deliberately *not* here: the page no longer offers it. It cost
+        // the rider the drag handle and the way back — passthrough is whole-window, so with it on
+        // nothing on the HUD can be clicked or dragged — and nobody ever confirmed it does anything
+        // on this desktop. The key keeps working for a hand-edited config, and `--overlay-passthrough`
+        // still implies it; there is just no switch for it on a page.
 
         // The gearing the trainer is told about.
         if now.shifting.default_gear != before.shifting.default_gear {
@@ -216,83 +215,95 @@ impl SettingsScreen {
     }
 
     pub fn ui(&mut self, ui: &mut Ui) -> SettingsAction {
+        // The whole page runs under the Bootstrap-shaped style — controls, fields, the lot. It is
+        // narrowed to this page (`ui.scope` keeps it out of the rest of the app), which is the point
+        // of doing it here first: one screen to look at before the shape goes everywhere.
+        crate::ui::style::scoped(ui, crate::ui::style::ROOT_PT, |ui| {
+            crate::ui::style::padded(ui, |ui| self.body(ui))
+        })
+    }
+
+    fn body(&mut self, ui: &mut Ui) -> SettingsAction {
         let mut action = SettingsAction::None;
         let scale = self.draft.ui.text_scale.clamp(0.6, 4.0);
 
-        ui.add_space(14.0);
+        // The footnote about the file lives in the bottom-left corner, not under the title: it is the
+        // state of the file rather than part of the form. Reserved **before** anything else is laid out,
+        // so it is the scroll area above that gives way, not the corner that moves.
+        egui::Panel::bottom("settings-footnote")
+            // No frame: the panel is a place to put the footnote, not a strip of its own — with the
+            // default margin the line would sit 8 px in from the page's own left edge.
+            .frame(egui::Frame::new())
+            .show(ui, |ui| self.footnote(ui, scale));
+
         ui.horizontal(|ui| {
             ui.label(RichText::new("Settings").size(32.0 * scale).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .button(RichText::new("Save (s)").size(18.0 * scale))
-                    .clicked()
+                // Save acts, Back leaves: the two halves of Bootstrap's primary/outline pair.
+                if crate::ui::style::button(
+                    ui,
+                    crate::ui::style::Variant::Primary,
+                    RichText::new("Save (s)").size(18.0 * scale),
+                )
+                .clicked()
                 {
                     self.save();
                 }
-                if ui
-                    .button(RichText::new("Back (esc)").size(18.0 * scale))
-                    .clicked()
+                if crate::ui::style::button(
+                    ui,
+                    crate::ui::style::Variant::Outline,
+                    RichText::new("Back (esc)").size(18.0 * scale),
+                )
+                .clicked()
                 {
                     action = SettingsAction::Back;
                 }
             });
         });
-        ui.add_space(2.0);
-        ui.label(
-            RichText::new(format!(
-                "{}  -  only what you change is written, in place",
-                self.path.display()
-            ))
-            .weak()
-            .size(13.0 * scale),
-        );
 
+        // The form is one centred block: the label column right-aligned against a fixed column
+        // width, the control after it — which is what makes the second column read as one line down
+        // the page, the way Bootstrap's horizontal form does it. Manual rows rather than an
+        // `egui::Grid`, because the block's width has to be *known* to centre it and a grid sizes
+        // itself to its widest cell.
+        ui.spacing_mut().slider_width = FORM_SLIDER_W;
         egui::ScrollArea::vertical().show(ui, |ui| {
-            section(ui, "RIDER", scale);
-            egui::Grid::new("settings-rider")
-                .num_columns(2)
-                .spacing([18.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label("Weight");
-                    ui.add(
-                        egui::Slider::new(&mut self.draft.rider.weight_kg, 40.0..=150.0)
-                            .suffix(" kg"),
-                    );
-                    ui.end_row();
-                    ui.label("Bike");
-                    ui.add(
-                        egui::Slider::new(&mut self.draft.rider.bike_weight_kg, 5.0..=25.0)
-                            .suffix(" kg"),
-                    );
-                    ui.end_row();
-                    ui.label("Born");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.draft.rider.birth_date)
-                            .desired_width(120.0)
-                            .hint_text("1985-01-01"),
-                    );
-                    ui.end_row();
-                    ui.label("Max HR");
-                    ui.add(
-                        egui::DragValue::new(&mut self.draft.rider.hr_max)
-                            .range(0..=220)
-                            .speed(1.0),
-                    );
-                    ui.label(
-                        RichText::new("0 = from the birth date")
-                            .weak()
-                            .size(12.0 * scale),
-                    );
-                    ui.end_row();
-                });
+            let pad = ((ui.available_width() - FORM_W) / 2.0).max(0.0);
+            ui.horizontal(|ui| {
+                ui.add_space(pad);
+                ui.vertical(|ui| {
+                    section(ui, "RIDER", scale);
+                    row(ui, "Weight", |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut self.draft.rider.weight_kg, 40.0..=150.0)
+                                .suffix(" kg"),
+                        );
+                    });
+                    row(ui, "Bike", |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut self.draft.rider.bike_weight_kg, 5.0..=25.0)
+                                .suffix(" kg"),
+                        );
+                    });
+                    row(ui, "Born", |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.draft.rider.birth_date)
+                                .margin(crate::ui::style::field_margin(ui))
+                                .desired_width(150.0)
+                                .hint_text("1985-01-01"),
+                        );
+                    });
+                    row(ui, "Max HR", |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.draft.rider.hr_max)
+                                .range(0..=220)
+                                .speed(1.0),
+                        );
+                        help(ui, "0 = from the birth date", scale);
+                    });
 
-            section(ui, "WHAT THE RIDE COSTS", scale);
-            egui::Grid::new("settings-cost")
-                .num_columns(2)
-                .spacing([18.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label("Rolling resistance");
-                    ui.horizontal(|ui| {
+                    section(ui, "WHAT THE RIDE COSTS", scale);
+                    row(ui, "Rolling resistance", |ui| {
                         for (label, value) in [
                             ("street", &mut self.draft.surface.crr.street),
                             ("gravel", &mut self.draft.surface.crr.gravel),
@@ -307,35 +318,26 @@ impl SettingsScreen {
                             );
                         }
                     });
-                    ui.end_row();
-                    ui.label("Difficulty");
-                    ui.add(
-                        egui::Slider::new(&mut self.draft.difficulty.scale, 0.5..=2.0)
-                            .fixed_decimals(2),
-                    );
-                    ui.end_row();
-                });
+                    row(ui, "Difficulty", |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut self.draft.difficulty.scale, 0.5..=2.0)
+                                .fixed_decimals(2),
+                        );
+                    });
 
-            section(ui, "DISPLAY", scale);
-            egui::Grid::new("settings-display")
-                .num_columns(2)
-                .spacing([18.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label("Units");
-                    ui.horizontal(|ui| {
+                    section(ui, "DISPLAY", scale);
+                    row(ui, "Units", |ui| {
                         for (label, name) in [("metric", "metric"), ("imperial", "imperial")] {
                             ui.selectable_value(&mut self.draft.ui.units, name.to_string(), label);
                         }
                     });
-                    ui.end_row();
-                    ui.label("Text size");
-                    ui.add(
-                        egui::Slider::new(&mut self.draft.ui.text_scale, 0.8..=3.0)
-                            .fixed_decimals(2),
-                    );
-                    ui.end_row();
-                    ui.label("Compact HUD");
-                    ui.horizontal(|ui| {
+                    row(ui, "Text size", |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut self.draft.ui.text_scale, 0.8..=3.0)
+                                .fixed_decimals(2),
+                        );
+                    });
+                    row(ui, "Compact HUD", |ui| {
                         ui.add(
                             egui::DragValue::new(&mut self.draft.ui.overlay_width)
                                 .range(260.0..=1600.0)
@@ -349,64 +351,46 @@ impl SettingsScreen {
                                 .speed(2.0)
                                 .max_decimals(0),
                         );
-                        ui.checkbox(&mut self.draft.ui.overlay_passthrough, "mouse through");
                     });
-                    ui.end_row();
-                });
 
-            section(ui, "GEARING", scale);
-            egui::Grid::new("settings-gearing")
-                .num_columns(2)
-                .spacing([18.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label("Start gear");
-                    ui.add(egui::Slider::new(
-                        &mut self.draft.shifting.default_gear,
-                        1..=24,
-                    ));
-                    ui.end_row();
-                    ui.label("Trainer's wheel");
-                    ui.add(
-                        egui::DragValue::new(&mut self.draft.shifting.wheel_m)
-                            .range(0.0..=4.0)
-                            .speed(0.01)
-                            .max_decimals(2),
-                    );
-                    ui.label(
-                        RichText::new("m per crank turn / gear ratio")
-                            .weak()
-                            .size(12.0 * scale),
-                    );
-                    ui.end_row();
-                    ui.label("Your bike");
-                    ui.add(
-                        egui::DragValue::new(&mut self.draft.shifting.bike_m)
-                            .range(0.0..=10.0)
-                            .speed(0.05)
-                            .max_decimals(2),
-                    );
-                    ui.label(
-                        RichText::new("m per crank turn, 0 = no hint")
-                            .weak()
-                            .size(12.0 * scale),
-                    );
-                    ui.end_row();
-                });
+                    section(ui, "GEARING", scale);
+                    row(ui, "Start gear", |ui| {
+                        ui.add(egui::Slider::new(
+                            &mut self.draft.shifting.default_gear,
+                            1..=24,
+                        ));
+                    });
+                    row(ui, "Trainer's wheel", |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.draft.shifting.wheel_m)
+                                .range(0.0..=4.0)
+                                .speed(0.01)
+                                .max_decimals(2),
+                        );
+                        help(ui, "m per crank turn / gear ratio", scale);
+                    });
+                    row(ui, "Your bike", |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.draft.shifting.bike_m)
+                                .range(0.0..=10.0)
+                                .speed(0.05)
+                                .max_decimals(2),
+                        );
+                        help(ui, "m per crank turn, 0 = no hint", scale);
+                    });
 
-            section(ui, "ROUTES", scale);
-            egui::Grid::new("settings-paths")
-                .num_columns(2)
-                .spacing([18.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label("Import from");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.draft.paths.import_dir)
-                            .desired_width(360.0)
-                            .hint_text("~/Dokumente/GPX-Data"),
-                    );
-                    ui.end_row();
+                    section(ui, "ROUTES", scale);
+                    row(ui, "Import from", |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.draft.paths.import_dir)
+                                .margin(crate::ui::style::field_margin(ui))
+                                .desired_width(360.0)
+                                .hint_text("~/Dokumente/GPX-Data"),
+                        );
+                    });
+                    ui.add_space(10.0);
                 });
-            ui.add_space(10.0);
+            });
         });
 
         if let Some(status) = &self.status {
@@ -423,10 +407,93 @@ impl SettingsScreen {
     }
 }
 
+/// The size of the page's footnote, in points before the page's own text scaling: the smallest line on
+/// the page, under both the form's labels (Bootstrap's root) and the help texts beside the fields.
+const FOOTNOTE_PT: f32 = 10.0;
+
+/// The page's footnote: which file a save writes, and that it only writes what changed. Smaller than
+/// everything else on purpose — it is the small print of the page, and the one line a rider looks for
+/// once.
+impl SettingsScreen {
+    fn footnote(&self, ui: &mut Ui, scale: f32) {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!(
+                "{}  -  only what you change is written, in place",
+                self.path.display()
+            ))
+            .weak()
+            .size(FOOTNOTE_PT * scale),
+        );
+    }
+}
+
+/// A group heading on the page. **White**, not the weak grey it used to be: it is the page's structure,
+/// not another field label, and at the same weight as the labels it read as one.
 fn section(ui: &mut Ui, title: &str, scale: f32) {
     ui.add_space(12.0);
-    ui.label(RichText::new(title).weak().size(13.0 * scale));
+    ui.label(
+        RichText::new(title)
+            .color(egui::Color32::WHITE)
+            .size(13.0 * scale),
+    );
     ui.add_space(4.0);
+}
+
+/// The form's geometry. The label column, the gap and the control column make up a block of a *known*
+/// width, because a centred block cannot be built out of an unknown one — an `egui::Grid` sizes itself
+/// to its widest cell, and a row is placed by its own label column here instead.
+const FORM_LABEL_W: f32 = 220.0;
+const FORM_GAP: f32 = 16.0;
+const FORM_CONTROL_W: f32 = 404.0;
+const FORM_W: f32 = FORM_LABEL_W + FORM_GAP + FORM_CONTROL_W;
+/// How wide a slider may get: the control column minus the room its own value box needs.
+const FORM_SLIDER_W: f32 = 300.0;
+/// The air between two rows.
+const ROW_GAP: f32 = 6.0;
+
+/// One line of the form: the label right-aligned in its own fixed column, then the control.
+fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = FORM_GAP;
+        form_label(ui, label);
+        add(ui);
+    });
+    ui.add_space(ROW_GAP);
+}
+
+/// A form's label, right-aligned against the control column.
+///
+/// Painted rather than handed to `ui.label`, for the same reason the HUD's cells are: in a
+/// right-to-left layout `Label` starts the text at the *right edge* of its box instead of aligning it
+/// there (`egui-0.36.2/src/widgets/label.rs:250`), so a right-aligned label drawn by the layout runs
+/// out of its column and into the control. Here the box comes from the layout and the text is placed
+/// in it by hand.
+fn form_label(ui: &mut Ui, text: &str) {
+    let body = ui
+        .style()
+        .text_styles
+        .get(&egui::TextStyle::Body)
+        .map_or(16.0, |font| font.size);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        egui::FontId::proportional(body),
+        ui.visuals().text_color(),
+    );
+    let height = ui.spacing().interact_size.y.max(galley.size().y);
+    let (_, rect) = ui.allocate_space(egui::vec2(FORM_LABEL_W, height));
+    let pos = egui::pos2(
+        rect.right() - galley.size().x,
+        rect.top() + (height - galley.size().y) / 2.0,
+    );
+    ui.painter().galley(pos, galley, ui.visuals().text_color());
+}
+
+/// The small explanation beside a control, on the control's own line rather than a line under it: the
+/// row's height is the control's, so the text reads as a footnote to the field and the form keeps its
+/// rhythm.
+fn help(ui: &mut Ui, text: &str, scale: f32) {
+    ui.label(RichText::new(text).weak().size(12.0 * scale));
 }
 
 /// One key the page wants to write: `(section, key, value)`.
@@ -525,6 +592,408 @@ mod tests {
         assert!((back.ui.overlay_width - 700.0).abs() < 1e-9);
         // And what the page did not touch is still the default.
         assert!((back.shifting.wheel_m - config.shifting.wheel_m).abs() < 1e-9);
+    }
+
+    /// The page really does run under the Bootstrap style, and it is the page — not the module — that
+    /// has to prove it: its Save button is the amber plate with Bootstrap's radius, drawn through the
+    /// same ordinary `ui.button` the rest of the app uses.
+    #[test]
+    fn the_page_draws_its_buttons_in_the_bootstrap_style() {
+        let (config, path) = scratch("styled");
+        let mut page = SettingsScreen::new(&config, &path);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1200.0, 800.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = page.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        let styled = output.shapes.iter().any(|clipped| {
+            matches!(
+                &clipped.shape,
+                egui::Shape::Rect(rect)
+                    if rect.fill == crate::ui::style::AMBER
+                        && rect.corner_radius == egui::CornerRadius::same(6)
+            )
+        });
+        assert!(
+            styled,
+            "the Save button has to be the amber plate with Bootstrap's 6 px radius"
+        );
+    }
+
+    /// The form is centred on the page and its labels are right-aligned against the control column —
+    /// the two things asked for by eye ("die Labels/Werte mittig zur Seite platzieren"). Both are
+    /// geometry, so both are checkable: every label ends on the same line, and the block travels with
+    /// the window instead of hugging its left edge.
+    #[test]
+    fn the_form_is_centred_and_its_labels_are_right_aligned() {
+        fn right_edges(width: f32) -> (f32, f32) {
+            let (config, path) = scratch(&format!("form-{width:.0}"));
+            let mut page = SettingsScreen::new(&config, &path);
+            let ctx = egui::Context::default();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(width, 1000.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = page.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            let right = |wanted: &str| -> f32 {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::Shape::Text(text) if text.galley.text() == wanted => {
+                            Some(text.pos.x + text.galley.size().x)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{wanted} was not drawn"))
+            };
+            (right("Bike"), right("Rolling resistance"))
+        }
+
+        let (narrow_bike, narrow_rolling) = right_edges(1200.0);
+        let (wide_bike, _) = right_edges(1600.0);
+
+        assert!(
+            (narrow_bike - narrow_rolling).abs() < 1.5,
+            "one label column: 'Bike' ends at {narrow_bike:.1}, 'Rolling resistance' at {narrow_rolling:.1}"
+        );
+        assert!(
+            (wide_bike - narrow_bike - 200.0).abs() < 8.0,
+            "the block is centred, so a window 400 px wider moves it 200 px: {narrow_bike:.1} -> {wide_bike:.1}"
+        );
+    }
+
+    /// A control's explanation belongs on the control's *own* line, not on a line under it ("bitte in
+    /// gleiche Zeile wie das Form-Feld"). Checkable as geometry: the note and its own label share a
+    /// vertical centre.
+    #[test]
+    fn a_help_text_sits_on_the_line_of_its_own_field() {
+        let (config, path) = scratch("form-help");
+        let mut page = SettingsScreen::new(&config, &path);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1200.0, 1100.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = page.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        let centre_y = |wanted: &str| -> f32 {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == wanted => {
+                        Some(text.pos.y + text.galley.size().y / 2.0)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{wanted} was not drawn"))
+        };
+
+        for (label, text) in [
+            ("Max HR", "0 = from the birth date"),
+            ("Trainer's wheel", "m per crank turn / gear ratio"),
+            ("Your bike", "m per crank turn, 0 = no hint"),
+        ] {
+            let (field, note) = (centre_y(label), centre_y(text));
+            assert!(
+                (field - note).abs() < 8.0,
+                "'{text}' is not on the line of '{label}': {note:.1} vs {field:.1}"
+            );
+        }
+    }
+
+    /// A text field is as tall as the controls beside it ("Born und import from ... bitte vom padding
+    /// her so wie das weight-feld"). Bootstrap's `.form-control` is exactly its `.btn`'s height; egui's
+    /// own four-by-two margin leaves a field a third shorter than the slider next to it.
+    #[test]
+    fn a_text_field_is_as_tall_as_the_controls_beside_it() {
+        let (config, path) = scratch("form-fields");
+        let mut page = SettingsScreen::new(&config, &path);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1200.0, 1100.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = page.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        let control = crate::ui::style::ROOT_PT * crate::ui::style::CONTROL_HEIGHT_EM;
+        // Both fields, told apart by their own widths: 150 px for the birth date, 360 for the import
+        // directory. The fill says it is a field and not the outlined button of the same width.
+        for width in [150.0, 360.0] {
+            let height = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.fill == crate::ui::style::FIELD_BG
+                            && (rect.rect.width() - width).abs() < 1.0 =>
+                    {
+                        Some(rect.rect.height())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no field {width} px wide was drawn"));
+            assert!(
+                (height - control).abs() < 2.0,
+                "the {width} px field is {height:.1} tall, the controls beside it are {control:.1}"
+            );
+        }
+    }
+
+    /// Everything the page can write has to survive the file and come back — **one assertion**, because
+    /// the page's draft is what the file has to give back.
+    ///
+    /// This is the test that was missing. The passthrough switch used to be written through
+    /// `Setting::Text`, i.e. as a TOML *string*: the file got `overlay_passthrough = "true"`, and the
+    /// next start refused to run at all — `invalid type: string "true", expected a boolean`. A page
+    /// writes a value with a type it picks from the widget, so the type has to be checked against the
+    /// file the app itself has to read back.
+    ///
+    /// The count is the tripwire for the next field added to [`SettingsScreen::changed`]: it fails
+    /// here, with the list of keys, instead of failing in the rider's config file a week later.
+    #[test]
+    fn everything_the_page_can_write_comes_back_out_of_the_file() {
+        let (config, path) = scratch("round-trip");
+        Config::ensure_file(&path).expect("the template");
+        let mut page = SettingsScreen::new(&config, &path);
+
+        page.draft.rider.weight_kg = 82.5;
+        page.draft.rider.bike_weight_kg = 7.5;
+        page.draft.rider.birth_date = "1980-02-03".into();
+        page.draft.rider.hr_max = 172;
+        page.draft.surface.crr.street = 0.0045;
+        page.draft.surface.crr.gravel = 0.021;
+        page.draft.surface.crr.mtb = 0.045;
+        page.draft.difficulty.scale = 0.8;
+        page.draft.ui.units = "imperial".into();
+        page.draft.ui.text_scale = 1.25;
+        page.draft.ui.overlay_width = 700.0;
+        page.draft.ui.overlay_height = 150.0;
+        page.draft.shifting.default_gear = 7;
+        page.draft.shifting.wheel_m = 2.15;
+        page.draft.shifting.bike_m = 6.4;
+        page.draft.paths.import_dir = "/tmp/gpx".into();
+        // `paths.data_dir` is the one key the page does **not** own — it says where the app's data
+        // lives, and a page that moved it would point the app at a directory nobody chose. The scratch
+        // config carries its own so that no test touches the rider's data, so it goes back to the
+        // file's value before the two are compared as one.
+        page.draft.paths.data_dir = Config::default().paths.data_dir.clone();
+
+        let written = page.changed();
+        assert_eq!(
+            written.len(),
+            16,
+            "a field was added to the page without being added here: {written:?}"
+        );
+        page.save().expect("a line about the save");
+
+        let text = std::fs::read_to_string(&path).expect("readable");
+        let back: Config = toml::from_str(&text)
+            .unwrap_or_else(|err| panic!("the file the page wrote does not parse: {err}\n{text}"));
+        assert_eq!(
+            back, page.draft,
+            "the file has to give back exactly what the page showed"
+        );
+    }
+
+    /// The group labels are white ("die Gruppen-labels ... in weiss"): they are the page's structure,
+    /// not another field label, and in the weak grey they read as one.
+    #[test]
+    fn the_group_labels_are_white() {
+        let (config, path) = scratch("form-sections");
+        let mut page = SettingsScreen::new(&config, &path);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1200.0, 1200.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = page.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        for title in [
+            "RIDER",
+            "WHAT THE RIDE COSTS",
+            "DISPLAY",
+            "GEARING",
+            "ROUTES",
+        ] {
+            let colour = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == title => {
+                        Some(text.galley.job.sections[0].format.color)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{title} was not drawn"));
+            assert_eq!(
+                colour,
+                egui::Color32::WHITE,
+                "'{title}' is drawn in {colour:?}"
+            );
+        }
+    }
+
+    /// The page keeps its distance from the window's own edges ("noch ein Fenster-Padding für diese
+    /// Ansicht"): nothing it draws comes closer than [`crate::ui::style::LEAST_PAD`] to an edge. Checked
+    /// over every rectangle and every line of text it paints, so the header row is in it as much as the
+    /// form. The helper itself is pinned in `ui::style`.
+    #[test]
+    fn nothing_is_drawn_closer_to_the_edge_than_the_window_padding() {
+        use crate::ui::style::LEAST_PAD;
+
+        let (config, path) = scratch("form-padding");
+        let mut page = SettingsScreen::new(&config, &path);
+        let ctx = egui::Context::default();
+        let screen = egui::vec2(1200.0, 900.0);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen)),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = page.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        let (mut left, mut right, mut top) = (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY);
+        for clipped in &output.shapes {
+            let rect = match &clipped.shape {
+                egui::Shape::Text(text) => {
+                    Some(egui::Rect::from_min_size(text.pos, text.galley.size()))
+                }
+                egui::Shape::Rect(shape) => Some(shape.rect),
+                _ => None,
+            };
+            if let Some(rect) = rect {
+                left = left.min(rect.left());
+                right = right.max(rect.right());
+                top = top.min(rect.top());
+            }
+        }
+
+        assert!(
+            left >= LEAST_PAD,
+            "something is drawn at x={left:.1}; a window edge gets at least {LEAST_PAD}"
+        );
+        assert!(
+            right <= screen.x - LEAST_PAD,
+            "something reaches x={right:.1} of {:.0}",
+            screen.x
+        );
+        assert!(
+            top >= LEAST_PAD,
+            "something is drawn at y={top:.1}; a window edge gets at least {LEAST_PAD}"
+        );
+    }
+
+    /// The file's footnote is smaller than a label and sits in the bottom-left corner ("kleiner machen
+    /// und links unten anzeigen"). Both are geometry, so both are read off the text that is drawn: its
+    /// font size, its left edge and where it ends vertically.
+    #[test]
+    fn the_file_footnote_is_small_and_sits_at_the_bottom_left() {
+        use crate::ui::style::{PAGE_PAD, ROOT_PT};
+
+        let (config, path) = scratch("footnote");
+        let mut page = SettingsScreen::new(&config, &path);
+        let ctx = egui::Context::default();
+        let screen = egui::vec2(1200.0, 900.0);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen)),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = page.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        let (left, bottom, size) = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text)
+                    if text
+                        .galley
+                        .text()
+                        .contains("only what you change is written") =>
+                {
+                    Some((
+                        text.pos.x,
+                        text.pos.y + text.galley.size().y,
+                        text.galley.job.sections[0].format.font_id.size,
+                    ))
+                }
+                _ => None,
+            })
+            .expect("the footnote has to be drawn");
+
+        let help = 12.0 * config.ui.text_scale.clamp(0.6, 4.0);
+        assert!(
+            size <= ROOT_PT,
+            "no bigger than a form's label: {size} px against {ROOT_PT}"
+        );
+        assert!(
+            size < help,
+            "and smaller than every other small line on the page ({help} px), it is the footnote: {size}"
+        );
+        assert!(
+            (left - PAGE_PAD).abs() < 1.5,
+            "it sits at the left edge of the page: x={left:.1}, the padding is {PAGE_PAD}"
+        );
+        // The bottom panel keeps a strip of its own (the height of a control), so the line sits a few
+        // pixels above the padding rather than flush with it — it is in the window's bottom strip, and
+        // that is what matters. It must not reach into the padding, and it must be far below the form.
+        assert!(
+            bottom >= screen.y * 0.9 && bottom <= screen.y - PAGE_PAD + 1.0,
+            "it sits at the bottom: it ends at {bottom:.1} of {:.0}",
+            screen.y
+        );
     }
 
     /// A page that was opened and left alone writes nothing at all — not even the file.

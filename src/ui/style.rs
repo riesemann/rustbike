@@ -1,0 +1,525 @@
+//! A Bootstrap-shaped style for the app's controls.
+//!
+//! Bootstrap is a *shape* language before it is a colour scheme: a 6 px corner radius, a 1 px hairline,
+//! a filled variant next to an outlined one, flat surfaces that do not grow on hover, and a short
+//! colour transition between the states. That part travels; the CSS does not. egui has no stylesheet
+//! and no `$theme-colors`, so what a control looks like comes from [`egui::Style`] — four widget states
+//! (`noninteractive`, `inactive`, `hovered`, `active`), each with a fill, a frame stroke, a corner
+//! radius and a text stroke ([`egui::WidgetVisuals`]). A button reads them through
+//! `Style::button_style` (`egui-0.36.2/src/widget_style.rs:146`).
+//!
+//! Two consequences worth knowing before using this:
+//!
+//! * **The widget visuals are global.** `visuals.widgets` is also what `TextEdit`, `DragValue`,
+//!   `Checkbox`, the scroll bars and the panel separators read, so [`apply`] restyles every control,
+//!   not just buttons. That is the intent ("Formulare und Buttons optisch anlehnen"), but it is why
+//!   the first pass runs through [`scoped`] on one page instead of everywhere at once.
+//! * **A variant is not a class.** egui carries one colour per *state*, not per *variant*, so
+//!   "primary filled" next to "outline" is written per button: [`button`] narrows the style to a
+//!   variant's own three tones in a scope and then draws an ordinary `ui.button`. Bootstrap's own
+//!   hover/active tones are *darker* than the base, which works on white; on these dark surfaces the
+//!   hover goes **lighter** instead — the one deliberate deviation, because a darker dark is invisible.
+//!
+//! Colours are the palette from the project note, not Bootstrap's blue.
+
+use egui::style::{WidgetVisuals, Widgets};
+use egui::{Color32, CornerRadius, Response, Stroke, Style, TextStyle, Ui, Vec2, WidgetText};
+
+/// `#FBCF15` — the primary surface. The same amber the compact HUD gives the speed.
+pub const AMBER: Color32 = Color32::from_rgb(0xFB, 0xCF, 0x15);
+/// `#343C54` — the dark navy: the text that sits on the amber, and the surface of a control.
+pub const INK: Color32 = Color32::from_rgb(0x34, 0x3C, 0x54);
+/// `#FCBC8C` — the focus ring, and anything that wants attention without meaning "wrong".
+pub const PEACH: Color32 = Color32::from_rgb(0xFC, 0xBC, 0x8C);
+/// `#B4B3C3` — the muted text on a dark surface.
+pub const GREY: Color32 = Color32::from_rgb(0xB4, 0xB3, 0xC3);
+/// `#602E12` — the dark edge, for outlines that have to read as drawn rather than as filled.
+pub const BROWN: Color32 = Color32::from_rgb(0x60, 0x2E, 0x12);
+/// `#397234` — the reassuring one: a step that is done, a target that is met.
+pub const GREEN: Color32 = Color32::from_rgb(0x39, 0x72, 0x34);
+/// The surface of a text field — [`INK`] at 72 %, i.e. a step darker than the plate it sits on: a field
+/// is somewhere the rider types *into*, unlike a control that sits beside the page.
+pub const FIELD_BG: Color32 = Color32::from_rgb(0x25, 0x2B, 0x3C);
+
+/// Bootstrap 5's control radius, `--bs-border-radius: 0.375rem` — 6 px at its 16 px root, and kept
+/// absolute here on purpose: a radius is the one measurement that looks wrong when it scales.
+const RADIUS: u8 = 6;
+/// `.btn { border: 1px solid transparent }`, and the hairline every shaded card and table carries.
+/// It is what `noninteractive.bg_stroke` draws for separators and panel edges too.
+const HAIRLINE: f32 = 1.0;
+/// `.btn { transition: color .15s, background-color .15s, … }` — egui blends between the widget states
+/// on its own clock, so this is the whole of it.
+const TRANSITION_S: f32 = 0.15;
+
+/// Bootstrap's root font size — 1 rem. egui's own body text is 13 px, which is most of why a page reads
+/// small next to its own large captions; Bootstrap's whole scale starts here, controls included.
+pub const ROOT_PT: f32 = 16.0;
+/// How tall a control is, in multiples of the root font size: Bootstrap's `.btn` measures 38 px at its
+/// 16 px root, i.e. 2.375 rem — and its `.form-control` is the same, which is the point.
+pub const CONTROL_HEIGHT_EM: f32 = 2.375;
+/// `.btn { padding: .375rem .75rem }` in the same multiples of the body font size.
+const CONTROL_PADDING_EM: Vec2 = Vec2::new(0.75, 0.375);
+
+/// Shape a style the way Bootstrap 5 shapes its controls, and read their text at `body_pt`.
+///
+/// The size is Bootstrap's own root (see [`ROOT_PT`]), and everything measured in `rem` follows from
+/// it: the padding, the control height. The rest — the radius, the hairline, the flat hover, the
+/// transition — is the value Bootstrap uses, unchanged.
+pub fn apply(style: &mut Style, body_pt: f32) {
+    // The text first: the sizes below are derived from it.
+    for tier in [TextStyle::Body, TextStyle::Button, TextStyle::Monospace] {
+        style
+            .text_styles
+            .insert(tier, egui::FontId::proportional(body_pt));
+    }
+    // Bootstrap's `.small` is 0.875 rem; the tier stays a tier instead of collapsing into the body.
+    style.text_styles.insert(
+        TextStyle::Small,
+        egui::FontId::proportional(body_pt * 0.875),
+    );
+
+    let body = body_pt.max(1.0);
+    style.spacing.button_padding = CONTROL_PADDING_EM * body;
+    style.spacing.interact_size.y = CONTROL_HEIGHT_EM * body;
+    style.animation_time = TRANSITION_S;
+
+    let radius = CornerRadius::same(RADIUS);
+    let hairline = Stroke::new(HAIRLINE, lighten(INK, 0.22));
+
+    // The resting control: a flat navy plate with a hairline. Bootstrap's filled variants repeat the
+    // fill as their border, which leaves nothing to see where the surface and the page are this close
+    // in value — so the hairline carries the edge instead.
+    let resting = WidgetVisuals {
+        weak_bg_fill: INK,
+        bg_fill: INK,
+        bg_stroke: hairline,
+        fg_stroke: Stroke::new(1.0, GREY),
+        corner_radius: radius,
+        expansion: 0.0,
+    };
+    // Hover: lighter, not darker — the darker dark of Bootstrap's own derivation disappears.
+    let hovered = WidgetVisuals {
+        weak_bg_fill: lighten(INK, 0.10),
+        bg_fill: lighten(INK, 0.10),
+        bg_stroke: Stroke::new(HAIRLINE, lighten(INK, 0.38)),
+        fg_stroke: Stroke::new(1.0, lighten(GREY, 0.35)),
+        corner_radius: radius,
+        expansion: 0.0,
+    };
+    // Pressed. The peach ring stands in for Bootstrap's focus box-shadow: egui has no `:focus-visible`,
+    // so a ring can only be shown whenever the control is held (or has focus) — which is most of the
+    // time a rider looks at it anyway.
+    let active = WidgetVisuals {
+        weak_bg_fill: darken(INK, 0.80),
+        bg_fill: darken(INK, 0.80),
+        bg_stroke: Stroke::new(HAIRLINE + 1.0, PEACH),
+        fg_stroke: Stroke::new(1.0, Color32::WHITE),
+        corner_radius: radius,
+        expansion: 0.0,
+    };
+
+    let widgets = &mut style.visuals.widgets;
+    widgets.noninteractive.corner_radius = radius;
+    widgets.noninteractive.bg_stroke = Stroke::new(HAIRLINE, Color32::from_gray(60));
+    widgets.inactive = resting;
+    widgets.hovered = hovered;
+    widgets.active = active;
+    // An open control (a menu, a closed combo box) is a control that is in use: same as hovered.
+    widgets.open = hovered;
+
+    // A text field sits *on* its surface rather than beside it, so it is a step darker than the page —
+    // the one place where Bootstrap's light theme is turned around.
+    style.visuals.extreme_bg_color = FIELD_BG;
+    // What is selected: the amber, in the same pair as a primary button, so "chosen" reads the same
+    // in a radio row as it does on a button.
+    style.visuals.selection.bg_fill = AMBER;
+    style.visuals.selection.stroke = Stroke::new(1.0, INK);
+    // The text cursor and the panel resize handles: the peach, since the amber is the buttons' own.
+    style.visuals.text_cursor.stroke.color = PEACH;
+}
+
+/// Run a piece of a screen under the Bootstrap style, and nothing else.
+///
+/// The style is narrowed to the child `Ui` (`Ui::style_mut` is copy-on-write), so a page can be
+/// restyled while the rest of the app keeps egui's own look — which is how this lands one screen at a
+/// time instead of everywhere at once.
+pub fn scoped<R>(ui: &mut Ui, body_pt: f32, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        apply(ui.style_mut(), body_pt);
+        add_contents(ui)
+    })
+    .inner
+}
+
+/// Which flavour of button to draw: Bootstrap's filled primary, a filled neutral, or an outlined one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Variant {
+    /// Filled with the amber, dark text on it: the one button a screen wants the rider to press.
+    Primary,
+    /// Filled with the surface navy: everything else that acts.
+    Secondary,
+    /// Transparent with a drawn edge and coloured text — for the way *out* of a screen.
+    Outline,
+}
+
+impl Variant {
+    /// The fill of the three states, and the text on it.
+    fn tones(self) -> (Color32, Color32, Color32, Color32) {
+        match self {
+            Variant::Primary => (AMBER, lighten(AMBER, 0.22), darken(AMBER, 0.88), INK),
+            Variant::Secondary => (INK, lighten(INK, 0.10), darken(INK, 0.80), GREY),
+            Variant::Outline => (
+                Color32::TRANSPARENT,
+                lighten(INK, 0.10),
+                darken(INK, 0.80),
+                GREY,
+            ),
+        }
+    }
+
+    fn write(self, widgets: &mut Widgets) {
+        let (base, hovered, active, text) = self.tones();
+        let edge = match self {
+            Variant::Outline => Stroke::new(HAIRLINE, GREY),
+            _ => Stroke::new(HAIRLINE, lighten(base, 0.22)),
+        };
+        let resting = WidgetVisuals {
+            weak_bg_fill: base,
+            bg_fill: base,
+            bg_stroke: edge,
+            fg_stroke: Stroke::new(1.0, text),
+            ..widgets.inactive
+        };
+        widgets.inactive = resting;
+        widgets.hovered = WidgetVisuals {
+            weak_bg_fill: hovered,
+            fg_stroke: Stroke::new(
+                1.0,
+                if self == Variant::Outline {
+                    lighten(GREY, 0.35)
+                } else {
+                    text
+                },
+            ),
+            ..resting
+        };
+        widgets.active = WidgetVisuals {
+            weak_bg_fill: active,
+            bg_fill: active,
+            fg_stroke: Stroke::new(
+                1.0,
+                if self == Variant::Outline {
+                    Color32::WHITE
+                } else {
+                    text
+                },
+            ),
+            ..resting
+        };
+        widgets.open = widgets.hovered;
+    }
+}
+
+/// The air a screen keeps from its window's own edges.
+pub const PAGE_PAD: f32 = 22.0;
+
+/// The least air a window edge may get for a screen not to look glued to it — what the padding tests
+/// measure against, so that dropping [`PAGE_PAD`] to nothing fails them instead of passing them. An
+/// assertion against the very constant it checks is true when that constant is zero, which is exactly
+/// the case it has to catch.
+#[cfg(test)]
+pub const LEAST_PAD: f32 = 12.0;
+
+/// Run a screen inside a rect inset by [`PAGE_PAD`] from the window's edges.
+///
+/// A rect and not a `Frame`'s inner margin: a frame takes its size from its content, and a screen with
+/// a scroll area in it would then have no height left to hand to it. The inset comes from the ui's own
+/// available rect, so a screen can paint its background full bleed first and pad only what it lays out.
+pub fn padded<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let area = ui.available_rect_before_wrap().shrink(PAGE_PAD);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area), add_contents)
+        .inner
+}
+
+/// A button in one of the [`Variant`]s: the style is narrowed to the variant's own tones for the
+/// length of the call, so the fill follows hover and press the way any egui button does.
+pub fn button(ui: &mut Ui, variant: Variant, text: impl Into<WidgetText>) -> Response {
+    button_enabled(ui, true, variant, text)
+}
+
+/// The same button, with the rider's right to press it. A button that is not allowed to be pressed
+/// keeps the disabled look egui gives it — this style leaves `noninteractive` alone for exactly that.
+///
+/// The **whole shape** is applied inside the call, not only the variant's tones: a button has to look
+/// the same on every screen, whether or not that screen runs under the style as a whole. That is how
+/// this reaches the rest of the app without touching what those screens draw *around* their buttons.
+pub fn button_enabled(
+    ui: &mut Ui,
+    enabled: bool,
+    variant: Variant,
+    text: impl Into<WidgetText>,
+) -> Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        let style = ui.style_mut();
+        apply(style, ROOT_PT);
+        variant.write(&mut style.visuals.widgets);
+        ui.button(text)
+    })
+    .inner
+}
+
+/// `TextEdit`'s margin, so a text field comes out as tall as the controls beside it.
+///
+/// Bootstrap's `.form-control` is exactly as tall as its `.btn`; egui's own `Margin::symmetric(4, 2)`
+/// leaves a field visibly shorter and thinner than the button next to it. The vertical half is
+/// whatever it takes to reach the control height, the horizontal half is
+/// Bootstrap's `.75rem` at the root size — the same padding the buttons get.
+pub fn field_margin(ui: &Ui) -> egui::Margin {
+    let text = ui.text_style_height(&TextStyle::Body);
+    let style = ui.style();
+    let vertical = (style.spacing.interact_size.y - text) / 2.0;
+    let horizontal = style
+        .text_styles
+        .get(&TextStyle::Body)
+        .map_or(ROOT_PT, |font| font.size)
+        * CONTROL_PADDING_EM.x;
+    egui::Margin::symmetric(
+        horizontal.round().clamp(2.0, 32.0) as i8,
+        vertical.round().clamp(2.0, 32.0) as i8,
+    )
+}
+
+/// A piece of colour `t` of the way towards white.
+fn lighten(color: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |c: u8| (f32::from(c) + (255.0 - f32::from(c)) * t).round() as u8;
+    Color32::from_rgb(mix(color.r()), mix(color.g()), mix(color.b()))
+}
+
+/// `factor` of the colour's own value — the same multiplicative darkening Bootstrap derives its hover
+/// and active tones with, kept here so a variant's three tones cannot drift apart.
+fn darken(color: Color32, factor: f32) -> Color32 {
+    let factor = factor.clamp(0.0, 1.0);
+    let scale = |c: u8| (f32::from(c) * factor).round() as u8;
+    Color32::from_rgb(scale(color.r()), scale(color.g()), scale(color.b()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A frame of a `Ui`, with the painted rectangles handed back. The style is **not** applied here:
+    /// a test says which of the two it wants, so a test about the style escaping cannot be fooled by
+    /// the harness having applied it to everything anyway.
+    fn run(add: impl FnOnce(&mut Ui)) -> Vec<egui::epaint::RectShape> {
+        let mut add = Some(add);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(400.0, 200.0),
+                )),
+                ..Default::default()
+            },
+            |ui| add.take().expect("one frame")(ui),
+        );
+        output.textures_delta.clear();
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) => Some(rect.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The same, under the Bootstrap style — what a page sees.
+    fn paint(add: impl FnOnce(&mut Ui)) -> Vec<egui::epaint::RectShape> {
+        run(|ui| scoped(ui, ROOT_PT, add))
+    }
+
+    /// `padded` insets a screen by exactly [`PAGE_PAD`], and by enough to be seen: the second
+    /// assertion is the one with teeth — the first is true when the padding is nothing.
+    #[test]
+    fn the_window_padding_insets_a_screen() {
+        let mut placed = egui::Rect::NOTHING;
+        run(|ui| {
+            scoped(ui, ROOT_PT, |ui| {
+                placed = padded(ui, |ui| ui.label("x").rect);
+            });
+        });
+        assert!(
+            (placed.left() - PAGE_PAD).abs() < 1.0 && (placed.top() - PAGE_PAD).abs() < 1.0,
+            "the content starts at {:?}, the padding is {PAGE_PAD}",
+            placed.min
+        );
+        assert!(
+            placed.left() >= LEAST_PAD && placed.top() >= LEAST_PAD,
+            "the padding has to be visible: {placed:?}"
+        );
+    }
+
+    /// `scoped` keeps the style inside it: a button drawn *after* the scope is egui's own again. That
+    /// is what lets the shape land one screen at a time, so it is worth a test rather than a hope about
+    /// copy-on-write.
+    #[test]
+    fn the_style_does_not_escape_its_scope() {
+        let rects = run(|ui| {
+            scoped(ui, ROOT_PT, |ui| {
+                button(ui, Variant::Primary, "Save");
+            });
+            let _ = ui.button("outside");
+        });
+
+        assert!(
+            rects.iter().any(|rect| rect.fill == AMBER),
+            "the scoped button is amber: {rects:?}"
+        );
+        assert!(
+            rects.iter().any(|rect| rect.fill == Color32::from_gray(60)),
+            "the button after the scope is still egui's own grey plate: {rects:?}"
+        );
+    }
+
+    /// The whole point of the pass: a primary button is an amber plate with Bootstrap's radius and a
+    /// hairline, drawn by an *ordinary* `ui.button`.
+    #[test]
+    fn a_primary_button_is_an_amber_plate_with_the_bootstrap_radius() {
+        let rects = paint(|ui| {
+            button(ui, Variant::Primary, "Save");
+        });
+        let plate = rects
+            .iter()
+            .find(|rect| rect.fill == AMBER)
+            .unwrap_or_else(|| panic!("no amber button among {rects:?}"));
+
+        assert_eq!(
+            plate.corner_radius,
+            CornerRadius::same(RADIUS),
+            "the corner radius is Bootstrap's"
+        );
+        assert!(
+            (plate.stroke.width - HAIRLINE).abs() < 0.01,
+            "one hairline around it, not {}",
+            plate.stroke.width
+        );
+        assert_eq!(
+            plate.blur_width, 0.0,
+            "a flat control: Bootstrap's buttons carry no shadow"
+        );
+    }
+
+    /// An outlined button is the same shape with nothing filled in — that is what makes it the one to
+    /// leave a screen with, next to the filled one that acts.
+    #[test]
+    fn an_outlined_button_is_not_filled_and_keeps_its_edge() {
+        let rects = paint(|ui| {
+            button(ui, Variant::Outline, "Back");
+        });
+        let plate = rects
+            .iter()
+            .find(|rect| rect.corner_radius == CornerRadius::same(RADIUS))
+            .unwrap_or_else(|| panic!("no button among {rects:?}"));
+        assert_eq!(plate.fill, Color32::TRANSPARENT, "nothing filled in");
+        assert!(
+            plate.stroke.width >= HAIRLINE && plate.stroke.color != Color32::TRANSPARENT,
+            "the edge is what shows it is a control: {:?}",
+            plate.stroke
+        );
+    }
+
+    /// The three states of a variant have to be three *different* colours: a hover nobody can see is
+    /// the whole point of a hover.
+    #[test]
+    fn every_variant_has_three_distinct_states() {
+        for variant in [Variant::Primary, Variant::Secondary, Variant::Outline] {
+            let (base, hovered, active, _) = variant.tones();
+            assert_ne!(base, hovered, "{variant:?}: base and hovered");
+            assert_ne!(hovered, active, "{variant:?}: hovered and pressed");
+            assert_ne!(base, active, "{variant:?}: base and pressed");
+            // And on these dark surfaces the hover goes *lighter*, unlike Bootstrap's own derivation:
+            // a darker dark is invisible.
+            let value = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
+            assert!(
+                value(hovered) > value(base) || base == Color32::TRANSPARENT,
+                "{variant:?}: the hover has to be lighter than the base"
+            );
+        }
+    }
+
+    /// The one colour pair that has to work: dark navy on amber — and it has to clear WCAG AA, because
+    /// the amber is the button the rider is meant to hit.
+    #[test]
+    fn the_amber_carries_dark_text_with_room_to_spare() {
+        let ratio = contrast_ratio(AMBER, INK);
+        assert!(
+            ratio >= 4.5,
+            "navy on amber is only {ratio:.2}:1; AA wants 4.5:1"
+        );
+    }
+
+    /// `apply` is what puts the shape on; the values are asserted so a drift in them is a failing test
+    /// rather than a look nobody can describe.
+    #[test]
+    fn apply_puts_bootstraps_shape_on_the_style() {
+        let mut style = Style::default();
+        style
+            .text_styles
+            .insert(TextStyle::Body, egui::FontId::proportional(20.0));
+        apply(&mut style, 20.0);
+
+        assert_eq!(
+            style.visuals.widgets.inactive.corner_radius,
+            CornerRadius::same(RADIUS)
+        );
+        assert_eq!(
+            style.visuals.widgets.hovered.corner_radius,
+            CornerRadius::same(RADIUS)
+        );
+        for state in [
+            &style.visuals.widgets.noninteractive,
+            &style.visuals.widgets.inactive,
+            &style.visuals.widgets.hovered,
+            &style.visuals.widgets.active,
+        ] {
+            assert_eq!(state.expansion, 0.0, "Bootstrap's controls do not grow");
+        }
+        assert!(
+            (style.spacing.button_padding - CONTROL_PADDING_EM * 20.0).length() < 0.01,
+            "the padding follows the body font size: {:?}",
+            style.spacing.button_padding
+        );
+        assert!(
+            (style.spacing.interact_size.y - CONTROL_HEIGHT_EM * 20.0).abs() < 0.01,
+            "and so does the height: {}",
+            style.spacing.interact_size.y
+        );
+        assert!((style.animation_time - TRANSITION_S).abs() < 1e-6);
+        // A text field is its own surface: darker than the plate it sits on, not the same.
+        assert_eq!(style.visuals.extreme_bg_color, FIELD_BG);
+        assert_ne!(
+            FIELD_BG, INK,
+            "a field is its own surface, not the plate beside it"
+        );
+    }
+
+    /// WCAG relative luminance and the contrast ratio between two colours.
+    fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+        fn luminance(color: Color32) -> f32 {
+            let channel = |c: u8| {
+                let c = f32::from(c) / 255.0;
+                if c <= 0.03928 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+        }
+        let (a, b) = (luminance(a), luminance(b));
+        let (lighter, darker) = if a > b { (a, b) } else { (b, a) };
+        (lighter + 0.05) / (darker + 0.05)
+    }
+}

@@ -148,15 +148,16 @@ side_panel_width`): a frame laid out while the window is still the HUD's size ca
 so the profile strip returns at its height instead of as an empty sliver or a token few pixels. Drag a
 panel if you want it bigger; smaller than the config it does not go. Six numbers carry the HUD, across the middle and in
 large type: **speed, watts, cadence, time, distance, gear** (the unit is the label, the number the
-value; only the speed is emphasised). Under them, small, the rest: the heart rate, when a strap is
+value; only the speed is emphasised, and each cell is centred on its own middle — the label above
+the number, larger and struck twice, because egui ships no bold face). Under them, small, the rest: the heart rate, when a strap is
 reporting one — and nothing else. The gradient is deliberately **not** in the HUD: the number the app
 has is the grade it *sent the trainer*, i.e. the route's gradient after the surface's constant offset
 (gravel is +3.2 %), so on a flat route in gravel a gradient in the HUD reads as a climb. The full
 view's `Grade` cell in the telemetry row keeps it, where there is room to know what it is; the log
 prints it too. The gear's metres per crank turn ride along in the gear cell's label. The six are sized to sit in
 one row in the default window; make it narrower and they wrap. The plate
-fills the window edge to edge and the white edge is drawn inside it, so nothing of the window
-is left empty.
+fills the window edge to edge — a plain rectangle, no border and no rounded corners, dark and
+translucent enough that the video is still there behind it.
 
 **The HUD's window is yours to size** — it is the size you left it in next time. Drag it
 smaller and the six re-arrange: as many side by side as fit, the rest on the row below, so
@@ -164,7 +165,7 @@ nothing is ever clipped. A borderless window is resized by the desktop, not by t
 KWin's defaults, **Alt + right mouse button drag** resizes it and **Alt + left** moves it (the
 plate is also a drag handle for moving, and `t` or **Full view** brings the full view back at
 the size it had before the HUD took over). The size is remembered in `[ui]
-overlay_width` / `overlay_height` — 620 x 124 out of the box — which is written back when the
+overlay_width` / `overlay_height` — 660 x 130 out of the box — which is written back when the
 full view returns, the same way a resistance tuned by feel is.
 
 A value the ride does not report is *absent* rather than zero: a ride without a chest strap
@@ -190,8 +191,11 @@ Three things about putting it over another window, and only the first is the app
 `[ui] overlay_passthrough` (or `--overlay-passthrough`, which implies `--overlay`) lets the
 mouse through to whatever is underneath. That is **the whole window, not just the
 transparent parts**, and once it is on the HUD's own button cannot be clicked any more: `t`
-is then the way back, and the window needs the keyboard. Off by default for exactly that
-reason. The HUD has no title bar, so dragging it anywhere moves the window.
+is then the way back, the window needs the keyboard and **the plate is no longer a drag
+handle**, so the HUD cannot be moved either. Off by default for exactly that reason, and
+deliberately **not** on the settings page — nobody has confirmed it does anything on this
+desktop, and it costs both the way back and the drag. Edit the config or pass the flag if you
+want to try it. The HUD has no title bar, so dragging it anywhere moves the window.
 
 The mouse: the wheel zooms the map, a drag pans it — and leaves the navigation
 view. On the end screen the two buttons export the ride and open the history.
@@ -389,7 +393,7 @@ the map's place.
 
 `c` — or the **Config** button — opens a second page: the rider (weight, bike, birth date, maximum
 heart rate), what the ride costs (the three rolling resistances and the difficulty), the display
-(units, text size, the compact HUD's size and its mouse-through), the gearing the trainer is told
+(units, text size, the compact HUD's size), the gearing the trainer is told
 about (start gear, its implied wheel, your bike's metres per crank turn) and where routes are
 imported from.
 
@@ -397,6 +401,39 @@ It edits a **draft** and writes **only what you changed**, in place — the same
 feel-tuned resistance uses — so the file keeps its comments, a page nobody touched writes nothing at
 all, and **Esc** leaves with the changes unsaved (the list then runs with what the file really says).
 `s` or the Save button writes them.
+
+This page is where the **Bootstrap-shaped style** (`src/ui/style.rs`) is being tried out: 6 px corner
+radius, a 1 px hairline, flat controls that do not grow on hover, a 0.15 s colour transition, and
+Bootstrap's filled/outlined pair on the two buttons — amber for the one that acts, outlined for the
+way out. The colours are the project's own palette, not Bootstrap's blue, and the hover goes *lighter*
+instead of darker, which is the one deliberate deviation: a darker dark is invisible on these
+surfaces. Text and controls are read at Bootstrap's root size (1 rem = 16 px) rather than egui's
+13 px, and the control padding and height follow from it, the way Bootstrap's `rem` scale does.
+
+Both screens of this window — the route list and the settings page — keep the same **window padding**
+(`ui::style::PAGE_PAD`, 22 px), so nothing is laid out flush against an edge. It inlays only what is
+*laid out*: the opaque background a screen paints stays full bleed, which is why the start screen still
+covers its window.
+
+Each row's **help** text sits on the field's own line, not under it, and the note of the file a save
+writes is in the page's **bottom-left corner** in small print (`FOOTNOTE_PT`, the smallest line on the
+page) — it is the state of the file rather than part of the form, so it stays out of the way at the top.
+
+The **form itself is centred** on the page: a fixed label column with the labels right-aligned against
+it, the control after the gap, and the pair centred as a block — so the second column reads as one line
+down the page instead of the whole thing hugging the left edge. It is `src/ui/settings.rs`'s own rows
+rather than an `egui::Grid`, because a grid sizes itself to its widest cell and a centred block cannot
+be built out of an unknown width.
+
+The **whole style** described above is a `ui.scope`: the fields, the sliders and the two buttons of *this*
+page carry it, and the rest of the app keeps egui's own look around them. **Buttons are the exception** —
+they carry the shape on every screen (`ui::style::button` applies it inside its own call), because a
+button that looks different depending on the screen it sits on is the one thing a style is for. The
+three-step scale is the same everywhere: the button that *acts* is the amber primary (start screen: Ride;
+end screen: Export), the one that does something to the data is the filled neutral (Import, History), and
+the way to another screen is the outline (Config, Routes). A button that may not be pressed keeps egui's
+faded look — `opacity: .65` in Bootstrap is the same idea. The compact HUD's own **Full view** button is
+left alone on purpose: a control of Bootstrap's height does not fit a 130 px plate.
 
 ### What the surface is for
 

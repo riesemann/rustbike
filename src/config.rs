@@ -205,7 +205,7 @@ impl Config {
              keep_awake = {}   # hold the screen awake while riding\n\
              overlay_width = {}   # compact HUD (`T` in the ride, or --overlay)\n\
              overlay_height = {}\n\
-             overlay_passthrough = {}   # let the mouse through to what is underneath\n\
+             overlay_passthrough = {}   # mouse through the **whole window**: the HUD cannot be dragged or clicked then, and `T` is the only way out. No switch on the settings page\n\
              \n\
              [paths]\n\
              data_dir = \"{}\"\n\
@@ -730,12 +730,15 @@ pub struct Ui {
     pub keep_awake: bool,
     /// The compact HUD's window, in logical pixels (`T` in the ride view, or `--overlay`).
     /// Small on purpose: it is read at a glance over something else, and the plate fills it
-    /// edge to edge — the height is the row of big numbers plus their small line.
+    /// edge to edge — the height is the status line, the row of big numbers with their small
+    /// line under it, and the margin the numbers keep from the plate's edge.
     pub overlay_width: f32,
     pub overlay_height: f32,
     /// Let the mouse through to whatever is underneath the HUD. **The whole window, not
     /// just the transparent parts**, and once it is on the HUD's own way back cannot be
-    /// clicked any more — `T` is then the way out. Off by default.
+    /// clicked any more — `T` is then the way out, and the plate is no longer a drag
+    /// handle. Off by default, and set by hand: the settings page deliberately does not
+    /// offer it.
     pub overlay_passthrough: bool,
 }
 
@@ -749,8 +752,8 @@ impl Default for Ui {
             emojis: false,
             text_scale: 1.6,
             side_panel_width: 340.0,
-            overlay_width: 620.0,
-            overlay_height: 124.0,
+            overlay_width: 660.0,
+            overlay_height: 130.0,
             overlay_passthrough: false,
             keep_awake: true,
         }
