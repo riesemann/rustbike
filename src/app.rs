@@ -1303,6 +1303,12 @@ impl RustbikeApp {
         }
     }
 
+    /// The config as the ride has it — it starts from the picker's copy and writes back what was tuned
+    /// while riding, so this is the newer one when the ride ends.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
     /// Say goodbye to the broker: the will covers a crash, this covers a clean quit.
     fn shutdown_mqtt(&mut self) {
         if let Some(mut publisher) = self.mqtt.take() {
@@ -2882,13 +2888,24 @@ impl Drop for RustbikeApp {
 /// a route is chosen — the scan then runs while the rider is still clipping in, instead
 /// of during the time the start screen is on.
 pub struct Root {
-    config: Config,
     options: Options,
     start: crate::ui::start::StartScreen,
     ride: Option<RustbikeApp>,
 }
 
 impl Root {
+    /// Hand a finished ride's config to the picker.
+    ///
+    /// The ride view writes back what the rider tuned while riding (the HUD's size, a resistance set by
+    /// feel), so its copy is the newer one. The picker owns the config, so it takes that copy over — and
+    /// the next ride in the same run therefore starts from the values the last one ended with. This is
+    /// the whole of the hand-over: one owner, nothing that can drift.
+    fn adopt_the_rides_config(&mut self) {
+        if let Some(ride) = self.ride.as_ref() {
+            self.start.adopt_config(ride.config().clone());
+        }
+    }
+
     pub fn new(config: Config, options: Options) -> Self {
         let start = crate::ui::start::StartScreen::new(
             &config,
@@ -2897,7 +2914,6 @@ impl Root {
             options.surface,
         );
         let mut root = Self {
-            config,
             options: options.clone(),
             start,
             ride: None,
@@ -2964,14 +2980,11 @@ impl Root {
     /// Build the ride view for a route, wherever it came from — a file of the rider's, or a
     /// training profile's generated line.
     fn ride_this(&mut self, route: Route, launch: Launch) {
-        // **The start screen owns the config while it is up**, and the settings page writes into *its*
-        // copy: taking it here is what makes a switch flipped on the page (`s`) take effect for the next
-        // ride instead of the next start of the app. `Root`'s own copy is the one the file gave at
-        // startup, and it knows nothing about the page. (A value the *ride view* writes back — the HUD's
-        // size, a resistance tuned by feel — only reaches the next ride through the file, because a ride
-        // does not hand its config back: older behaviour, and not what this line is about.)
-        self.config = self.start.config().clone();
-        let profile = ElevationProfile::from_route(&route, &self.config.profile);
+        // The picker owns the config (see `StartScreen::config`) and a ride is built from *its* copy:
+        // the settings page writes there, and a ride that just ended handed its own newer copy back.
+        // There is no second copy in the app that could drift out of step with it.
+        let config = self.start.config().clone();
+        let profile = ElevationProfile::from_route(&route, &config.profile);
         if profile.is_empty() {
             self.start.fail(format!(
                 "{} carries no elevation data",
@@ -2979,14 +2992,8 @@ impl Root {
             ));
             return;
         }
-        let climbs = ClimbList::from_profile(&profile, &self.config.profile);
-        self.ride = Some(RustbikeApp::new(
-            self.config.clone(),
-            route,
-            profile,
-            climbs,
-            launch,
-        ));
+        let climbs = ClimbList::from_profile(&profile, &config.profile);
+        self.ride = Some(RustbikeApp::new(config, route, profile, climbs, launch));
     }
 }
 
@@ -3003,6 +3010,7 @@ impl eframe::App for Root {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         // Swap first, so exactly one of the two screens draws in a frame.
         if self.ride.as_ref().is_some_and(|ride| ride.leave_to_routes) {
+            self.adopt_the_rides_config();
             if let Some(mut ride) = self.ride.take() {
                 // The ride is over (that is the only way here), but it is written out
                 // now rather than left to the drop: the files are the ride.
@@ -4193,6 +4201,39 @@ mod tests {
 
     /// The other answer to that question: a ride that is not kept leaves its journal behind — the samples
     /// are already on disk — but no TCX and no sidecar, so it is not in the history either.
+    /// A ride writes back what the rider tuned while riding, and the next ride in the same run has to
+    /// start from it: the picker takes the finished ride's config over. One owner — the alternative was a
+    /// second copy, which is exactly what once made a settings switch need a restart.
+    #[test]
+    fn a_ride_that_comes_back_hands_its_config_to_the_picker() {
+        let config = test_config("config-handover");
+        let mut root = Root::new(
+            config,
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        assert_eq!(
+            root.start.config().ui.overlay_width,
+            660.0,
+            "the size it starts on"
+        );
+
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut ride = root.ride.take().expect("the ride is up");
+        // The rider resizes the HUD while riding: the ride view writes that into *its* copy.
+        ride.config.ui.overlay_width = 700.0;
+        root.ride = Some(ride);
+
+        root.adopt_the_rides_config();
+        assert_eq!(
+            root.start.config().ui.overlay_width,
+            700.0,
+            "the picker has the ride's newer copy, so the next ride starts from it"
+        );
+    }
+
     #[test]
     fn a_ride_that_is_not_kept_leaves_only_its_journal() {
         let config = test_config("ride-discard");

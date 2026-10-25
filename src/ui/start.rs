@@ -169,10 +169,23 @@ impl StartScreen {
     }
 
     /// The surface this ride will be on.
-    /// The config as this screen has it: the settings page writes into *this* copy, so it is what a
-    /// ride started from here has to be built from (see `Root::ride_this`).
+    /// The config as this screen has it.
+    ///
+    /// **This screen is where the config lives** while the picker is up: the settings page writes into
+    /// this copy, a ride started from here is built from it, and a ride that comes back hands its own
+    /// copy over (see `adopt_config`). One owner, so nothing can drift apart — a second copy is exactly
+    /// what once made a switch on the settings page need a restart.
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Take the config of a ride that just ended.
+    ///
+    /// The ride view writes back what the rider tuned while riding (the HUD's size, a resistance set by
+    /// feel), so its copy is the newer one. Without this the next ride in the same run would start from
+    /// the values the app booted with.
+    pub fn adopt_config(&mut self, config: Config) {
+        self.config = config;
     }
 
     pub fn kind(&self) -> SurfaceKind {
