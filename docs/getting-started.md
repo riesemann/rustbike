@@ -1,0 +1,62 @@
+# Getting started
+
+## What you need
+
+* A **smart trainer** that speaks FTMS (the app was built and ridden on a Wahoo KICKR CORE 2).
+  It reports the speed — but see the wheel-setting note under *Troubleshooting*.
+* Optionally a **heart-rate strap** (any BLE `0x180D`) and a **Zwift Click v2** for shifting at
+  the handlebar (the app can shift from the keyboard alone).
+* A Linux desktop with BlueZ. Windows and macOS share the code but have not had their build
+  pass yet (M6).
+
+Without any of that: `cargo run -- --no-ble` opens the window and drives the ride
+synthetically, so you can look at everything except the trainer.
+
+## Build and start
+
+```sh
+cargo build --release              # the binary is target/release/rustbike
+cargo run                          # development: opens on the route list
+```
+
+The first start writes a commented configuration file to
+
+```
+~/.config/rustbike/config.toml
+```
+
+Every key in it may be omitted (the defaults apply), and a file you point at yourself with
+`-c <path>` is never created behind your back. What the sections mean is in
+[Configuration](configuration.md) and, key by key, in that file.
+
+## Your first ride
+
+1. `cargo run` — the start screen: pick a route (or a built-in training profile), the
+   surface, the difficulty.
+2. Get on the bike and turn the cranks. The app connects to the trainer when it opens, sends
+   the slope once the FTMS handshake is through (a few seconds — the status line says when),
+   and records from the first metre.
+3. `t` hides everything but the small HUD, `f` fits the route into the map, `n` turns the map
+   to the course, `h` shows the history.
+4. `e` ends the ride. It asks whether to keep it; on "OK" the file is written and the end
+   screen shows what you rode.
+5. The full list of keys is in the README, section *Keys and mouse*.
+
+## Where your data lives
+
+| What | Where |
+| --- | --- |
+| Configuration | `~/.config/rustbike/config.toml` |
+| Your routes | `~/.local/share/rustbike/routes` (GPX/TCX; `i` on the start screen imports them from the import directory) |
+| Your rides | `~/.local/share/rustbike/rides` (one set of files per ride, see [Configuration](configuration.md#paths)) |
+
+Both directories are plain files: copying them somewhere is the whole backup. Nothing here
+is ever uploaded anywhere — the Strava upload (M5) is not built yet, and it will end in an
+explicit confirmation when it is.
+
+## Modes without a window
+
+`cargo run -- --check route.gpx` prints a route's profile, climbs and distance bins;
+`--history` lists what earlier rides wrote; `--simulate` / `--replay` write a ride without a
+window; `--mqtt` prints what the app would publish to a broker. They exist so that the
+app can be checked without a trainer and without getting on the bike — and so can you.

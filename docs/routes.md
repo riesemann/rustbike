@@ -1,0 +1,58 @@
+# Routes, and the training profiles
+
+## Files
+
+A route is a **GPX** or **TCX** file with elevation data — the app needs the altitude to know
+what the road does. Files live in the routes directory (`~/.local/share/rustbike/routes` by
+default) and are read from there every time the start screen opens: dropping a file into
+that folder is all it takes.
+
+`i` on the start screen copies every readable route out of the directory named by
+`[paths] import_dir` (by file name, never overwriting one that is already there). The
+app suggests `~/Dokumente/GPX-Data`; anything else works too.
+
+A file that cannot be read is listed **with its reason** and refuses to start — the app would
+rather say "this one is broken" than ride a route it only half understood. Common reasons:
+no elevation data at all, an empty track, or a GPX whose points are all at the same latitude
+(a fixture, not a road).
+
+A file you pass on the command line is ridden straight away:
+`cargo run -- ~/Dokumente/GPX-Data/alps.gpx`.
+
+## What the app makes of it
+
+For each route the app builds, once:
+
+* a **smoothed elevation profile** (the raw GPX altitude is noisy — `smoothing_m` in
+  `[profile]`), from which the gradient is derived over a window (`gradient_window_m`),
+* a **climb list** (a climb starts above `climb_threshold_pct`, needs `climb_min_gain_m` of
+  gain, and ends after `climb_end_gap_m` of easier road),
+* a **100 m distance raster** (`bin_size_m`), which is what the progress bar and the
+  best-time comparison use.
+
+The values above are configuration, not code: if a route is described in a way that does not
+match what it looks like, those are the numbers to change. The steepest gradient the colour
+ramp shows at full strength is `steep_max_pct`.
+
+## Built-in training profiles
+
+Five routes that need no file, generated from stretches of gradient. They are listed under
+*Training profiles* on the start screen, next to your own routes:
+
+| Profile | What it is |
+| --- | --- |
+| Flat 20 km | 20 km at 1 % — a warm-up or an hour of steady work |
+| Rolling 40 km | 40 km, repeating 3 km at 0.5 % and 1 km at 2.5 % |
+| Climb 10 km | 1 km flat, 8 km at 5 %, 1 km down the other side |
+| Intervals 3 x 2 km | 5 km in, three times 2 km at 5 % with 2 km of recovery, 4 km out |
+| Ramp 10 km | 3 km flat, 3 km at 10 %, 4 km flat — 300 m of climbing in one piece |
+
+A profile has no place on a map, so the ride view shows the route as a **line** instead: where
+you are, where the kilometres fall, where the finish is, and where a reference ride was at the
+same moment. Everything else — recording, best time, history — behaves exactly as with a file.
+
+## Where routes come from, honestly
+
+There is no download in the app. Routes are yours: exported from a ride you did outside,
+planned in a tool that writes GPX or TCX, or one of the built-in profiles. The app never
+sends a route anywhere and never fetches one.

@@ -1,10 +1,20 @@
 # Documentation
 
-What the README is too short for.
+What the README is too short for, in the order a new rider meets it.
 
-* [Home Assistant](home-assistant.md) — the app as an MQTT device: the entity list, what is
-  published and when, and a ready-to-paste automation that runs a fan from the pedalled
+* **[Getting started](getting-started.md)** — what you need, how to build it, the first start,
+  the first ride, where your data ends up, and the modes that work without a window.
+* **[Routes](routes.md)** — GPX/TCX files, the routes directory and `i`, what the app makes of
+  a track (profile, climbs, the 100 m raster), and the five built-in training profiles.
+* **[Configuration](configuration.md)** — the configuration file: what each section is for,
+  the keys a rider actually changes, and the app's two rules about that file.
+* **[Home Assistant](home-assistant.md)** — rustbike as an MQTT device: the entity list, what
+  is published and when, and a ready-to-paste automation that runs a fan from the pedalled
   watts.
+* **[Troubleshooting](troubleshooting.md)** — the trainer, the strap, shifting, the map, the
+  HUD, and where a ride goes.
 
 Everything here describes the current version. Where a page names a configuration key, the
-commented template the app writes on its first start carries the same key.
+commented template the app writes on its first start carries the same key — the README has the
+rest: what the app is, its status, the full key list, the start screen, the HUD and the
+shifting hint.

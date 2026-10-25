@@ -38,10 +38,14 @@ Milestones (see the project notes in the Obsidian wiki):
 
 ## Documentation
 
-* [docs/](docs/) — the index of everything that is too long for this file.
-* [Home Assistant](docs/home-assistant.md) — rustbike as an MQTT device: the entity list, what
-  is published and when, and a ready-to-paste automation that runs a fan from the pedalled
-  watts.
+The user manual lives in [`docs/`](docs/) — start at its [index](docs/README.md):
+
+* [Getting started](docs/getting-started.md) — what you need, build, first ride, where the data lives.
+* [Routes](docs/routes.md) — GPX/TCX, the routes directory, and the built-in training profiles.
+* [Configuration](docs/configuration.md) — the config file, section by section.
+* [Home Assistant](docs/home-assistant.md) — rustbike as an MQTT device, plus a ready-to-paste
+  automation that runs a fan from the pedalled watts.
+* [Troubleshooting](docs/troubleshooting.md) — trainer, strap, shifting, map, HUD.
 
 ## Building
 
