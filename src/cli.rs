@@ -17,6 +17,8 @@ pub struct Args {
     pub check: bool,
     /// `--history`: list the recorded rides and exit.
     pub history: bool,
+    /// `--mqtt`: print what would be published over MQTT and exit (no broker).
+    pub mqtt: bool,
     /// `--probe`: run the headless BLE probe.
     pub probe: bool,
     /// `--grade <pct>`: slope the probe sends.
@@ -79,6 +81,7 @@ impl Args {
             match arg.as_str() {
                 "--check" => out.check = true,
                 "--history" => out.history = true,
+                "--mqtt" => out.mqtt = true,
                 "--probe" => out.probe = true,
                 "--no-hr" => out.no_hr = true,
                 "--no-ble" => out.no_ble = true,
@@ -227,6 +230,7 @@ pub fn help() -> String {
          OPTIONS:\n\
          \x20   --check              load the route and print a headless summary\n\
          \x20   --history            list the recorded rides and exit\n\
+         \x20   --mqtt               print the MQTT conversation (discovery + state) and exit\n\
          \x20   --probe              scan and connect the trainer, send a slope, print telemetry\n\
          \x20   --grade <PCT>        slope the probe sends in percent (default 0)\n\
         \x20   --gear <N>           start gear for virtual shifting (1..24, default 12)\n\

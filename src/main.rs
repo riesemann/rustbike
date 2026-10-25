@@ -65,6 +65,13 @@ fn run() -> Result<()> {
         return print_history(&config, units);
     }
 
+    // `--mqtt` needs no route either: it prints the conversation the app would have
+    // with a broker — every discovery message and two example states — and exits.
+    if args.mqtt {
+        print!("{}", rustbike::mqtt::dry_run(&config));
+        return Ok(());
+    }
+
     // The window's flags, resolved once: `--no-ble` drives the ride synthetically, so
     // the window can be exercised without a trainer and without getting on the bike.
     let sim_speed_kmh = args.no_ble.then(|| args.speed.unwrap_or(25.0));

@@ -30,6 +30,7 @@ pub struct Config {
     pub map: Map,
     pub nav: Nav,
     pub tiles: Tiles,
+    pub mqtt: Mqtt,
 }
 
 impl Config {
@@ -263,7 +264,16 @@ impl Config {
              zoom = {}\n\
              heading_window_m = {}\n\
              tilt = {}   # 0 = flat top-down; larger leans the view to the horizon\n\
-             anchor = {}   # height of the position in the view (fraction from top)\n",
+             anchor = {}   # height of the position in the view (fraction from top)\n\
+             \n\
+             [mqtt]   # publish the ride; Home Assistant finds the entities by discovery\n\
+             enabled = {}\n\
+             broker = \"{}\"\n\
+             port = {}\n\
+             base_topic = \"{}\"   # every topic this app owns starts here\n\
+             interval_s = {}   # seconds between state messages\n\
+             username = \"{}\"\n\
+             password = \"{}\"   # write it here by hand; the app never prints or writes it\n",
             d.rider.weight_kg,
             d.rider.bike_weight_kg,
             d.rider.height_cm,
@@ -332,6 +342,13 @@ impl Config {
             d.nav.heading_window_m,
             d.nav.tilt,
             d.nav.anchor,
+            d.mqtt.enabled,
+            d.mqtt.broker,
+            d.mqtt.port,
+            d.mqtt.base_topic,
+            d.mqtt.interval_s,
+            d.mqtt.username,
+            d.mqtt.password,
         )
     }
 }
@@ -948,9 +965,83 @@ impl Default for Tiles {
     }
 }
 
+/// Publishing the ride over MQTT, so Home Assistant can automate around it.
+///
+/// The app introduces its entities there by discovery (see [`crate::mqtt`]), which is why
+/// the only thing this section carries is the connection plus the throttle.
+///
+/// **The credentials are hand-written here and never touch the settings page.** A password
+/// in a config file the user edits himself is one thing; a password typed into a form that
+/// then rewrites the whole file (and could end up in a screenshot, a log or a commit) is
+/// another. `username` and `password` are therefore written by the user, and the app only
+/// ever reads them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mqtt {
+    /// Publish at all. Off by default: an app that talks to a broker unasked is a surprise.
+    pub enabled: bool,
+    pub broker: String,
+    pub port: u16,
+    /// Prefix of every topic this app owns.
+    pub base_topic: String,
+    /// Seconds between two state messages. The ride loop runs in milliseconds, the broker
+    /// and Home Assistant's recorder do not.
+    pub interval_s: f64,
+    pub username: String,
+    pub password: String,
+}
+
+impl Default for Mqtt {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            broker: "localhost".to_string(),
+            port: 1883,
+            base_topic: "rustbike".to_string(),
+            interval_s: 1.0,
+            username: String::new(),
+            password: String::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The credentials are the user's: hand-written into the file, and they have to survive
+    /// every write the app does afterwards (another setting, a new HUD size, anything).
+    #[test]
+    fn a_hand_written_mqtt_password_survives_a_write() {
+        let dir = std::env::temp_dir().join(format!("rustbike-mqtt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("config.toml");
+        let mut text = Config::template();
+        text = text.replace("username = \"\"", "username = \"bike\"");
+        text = text.replace("password = \"\"", "password = \"secret-from-hand\"");
+        std::fs::write(&path, &text).expect("write the hand-edited file");
+
+        let before = Config::load(&path).expect("loads");
+        assert!(before.mqtt.username == "bike" && before.mqtt.password == "secret-from-hand");
+        assert!(!before.mqtt.enabled, "off unless asked for");
+
+        // The app writes an unrelated setting...
+        Config::set_values(&path, &[("ui", "text_scale", Setting::Num(1.4))])
+            .expect("the writer works");
+
+        // ...and the credentials are still there, byte for byte.
+        let after = Config::load(&path).expect("still loads");
+        assert_eq!(after.mqtt.username, "bike");
+        assert_eq!(after.mqtt.password, "secret-from-hand");
+        assert_eq!(after.ui.text_scale, 1.4, "and the write landed");
+
+        let raw = std::fs::read_to_string(&path).expect("read back");
+        assert!(
+            raw.contains("password = \"secret-from-hand\""),
+            "the password line is untouched in the file"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn defaults_round_trip_through_toml() {
