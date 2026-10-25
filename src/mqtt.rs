@@ -698,6 +698,14 @@ fn run(
         settings.broker, settings.port
     ));
 
+    // Home Assistant treats an MQTT entity **with an availability topic as unavailable until
+    // it has heard the birth payload** — and it can (re)subscribe at a moment the app knows
+    // nothing about (HA restarted, the integration reloaded, the broker lost its retained
+    // store). So `online` is not a one-off: it is repeated, and the repeats are what make a
+    // Home Assistant restart independent of what the broker still remembers.
+    let keepalive = (settings.interval_s * 10.0).clamp(2.0, 60.0);
+    let mut said_online_at: Option<Instant> = None;
+
     let mut announced = false;
     let mut last: Option<(Snapshot, Instant)> = None;
     // What the broker was last told, per topic: a message that repeats a value nobody has
@@ -714,6 +722,7 @@ fn run(
                 // A broker that has been restarted has forgotten its retained store, so
                 // everything counts as unsaid again.
                 sent.clear();
+                said_online_at = Some(Instant::now());
                 announced = true;
             }
             Ok(Ok(_)) => {}
@@ -726,6 +735,13 @@ fn run(
             Err(_) => {}
         }
         let _ = woken.try_recv();
+
+        // The birth payload, repeated: cheap, and the one message that decides whether the
+        // entities are available at all.
+        if said_online_at.is_none_or(|at| at.elapsed().as_secs_f64() >= keepalive) {
+            let _ = client.try_publish(status_topic(&base), QoS::AtLeastOnce, true, ONLINE);
+            said_online_at = Some(Instant::now());
+        }
 
         let Some(snapshot) = latest.lock().ok().and_then(|slot| slot.clone()) else {
             continue;
@@ -1093,7 +1109,7 @@ mod tests {
 
         // Collect for a few seconds: connect, announce, one state set, and the goodbye.
         let mut seen: Vec<(String, String, bool)> = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(4);
+        let deadline = Instant::now() + Duration::from_secs(6);
         while Instant::now() < deadline {
             if let Ok(Ok(rumqttc::Event::Incoming(Packet::Publish(publish)))) =
                 connection.recv_timeout(Duration::from_millis(200))
@@ -1123,6 +1139,14 @@ mod tests {
         // thread looked at it — a value that did not change must not have been sent twice.
         let gears = seen.iter().filter(|(t, _, _)| t == "rustbike/gear").count();
         assert_eq!(gears, 1, "an unchanged value is published once: {seen:?}");
+        // ...but the birth payload *does* repeat: a Home Assistant that restarts later has to
+        // be told again, and it is the one message that decides availability. With an interval
+        // of 0.5 s the keep-alive is 5 s, so the six-second window sees it twice.
+        let online = seen
+            .iter()
+            .filter(|(topic, payload, _)| topic == "rustbike/status" && payload == ONLINE)
+            .count();
+        assert!(online >= 2, "the status repeats: {seen:?}");
 
         // The retain flag is *not* what a live subscriber sees: the broker sets it only on
         // the copy it hands to a **new** subscription. So the check that matters is the one
