@@ -700,6 +700,9 @@ fn run(
 
     let mut announced = false;
     let mut last: Option<(Snapshot, Instant)> = None;
+    // What the broker was last told, per topic: a message that repeats a value nobody has
+    // changed is noise.
+    let mut sent: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     while !stop.load(Ordering::Relaxed) {
         // Wait for an event, a wake-up or the timeout — whichever comes first. The timeout
         // is what lets a ride with nothing to say still get its interval message out.
@@ -708,6 +711,9 @@ fn run(
                 // Every connect starts with the introduction, so the entities come back
                 // after a broker restart without anyone touching anything.
                 announce(&client, &base);
+                // A broker that has been restarted has forgotten its retained store, so
+                // everything counts as unsaid again.
+                sent.clear();
                 announced = true;
             }
             Ok(Ok(_)) => {}
@@ -733,7 +739,7 @@ fn run(
             )
         });
         if due {
-            publish_state(&client, &base, &snapshot);
+            publish_state(&client, &base, &snapshot, &mut sent);
             last = Some((snapshot, Instant::now()));
         }
     }
@@ -759,15 +765,25 @@ fn announce(client: &Client, base_topic: &str) {
     log(&format!("mqtt: announced {} entities", entities().len()));
 }
 
-/// One value per entity, retained.
-fn publish_state(client: &Client, base_topic: &str, snapshot: &Snapshot) {
+/// One value per entity, retained — and only the ones that say something new.
+///
+/// The retained value is what a late client reads anyway, so re-sending an unchanged value
+/// only makes the topic (and HA's recorder) noisier. `sent` remembers what the broker was
+/// last told; a reconnect clears it, because a broker that has been restarted has forgotten.
+fn publish_state(
+    client: &Client,
+    base_topic: &str,
+    snapshot: &Snapshot,
+    sent: &mut std::collections::HashMap<String, String>,
+) {
     for entity in entities() {
-        let _ = client.try_publish(
-            state_topic(base_topic, &entity),
-            QoS::AtLeastOnce,
-            true,
-            entity.value(snapshot),
-        );
+        let topic = state_topic(base_topic, &entity);
+        let value = entity.value(snapshot);
+        if sent.get(&topic).is_some_and(|last| *last == value) {
+            continue;
+        }
+        let _ = client.try_publish(topic.clone(), QoS::AtLeastOnce, true, value.clone());
+        sent.insert(topic, value);
     }
 }
 
@@ -1103,6 +1119,10 @@ mod tests {
         assert_eq!(value("rustbike/ride_state").as_deref(), Some("running"));
         assert_eq!(value("rustbike/power").as_deref(), Some("184"));
         assert_eq!(value("rustbike/gradient").as_deref(), Some("3.5"));
+        // The snapshot was offered again on every loop of the test, and every interval the
+        // thread looked at it — a value that did not change must not have been sent twice.
+        let gears = seen.iter().filter(|(t, _, _)| t == "rustbike/gear").count();
+        assert_eq!(gears, 1, "an unchanged value is published once: {seen:?}");
 
         // The retain flag is *not* what a live subscriber sees: the broker sets it only on
         // the copy it hands to a **new** subscription. So the check that matters is the one
