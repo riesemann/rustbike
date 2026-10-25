@@ -40,6 +40,8 @@ Milestones (see the project notes in the Obsidian wiki):
 
 The user manual lives in [`docs/`](docs/) — start at its [index](docs/README.md):
 
+* [Using the app](docs/views/README.md) — the app view by view: route list, ride, navigation,
+  HUD, history, end of a ride, settings.
 * [Getting started](docs/getting-started.md) — what you need, build, first ride, where the data lives.
 * [Routes](docs/routes.md) — GPX/TCX, the routes directory, and the built-in training profiles.
 * [Configuration](docs/configuration.md) — the config file, section by section.

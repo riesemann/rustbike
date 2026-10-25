@@ -1,0 +1,26 @@
+<!-- screenshot: docs/views/screenshots/compact-hud.png -->
+
+# Compact HUD
+
+`t` in the ride view, or start with `--overlay route.gpx`. A second face of the ride: a small,
+borderless, transparent window with the few numbers, meant to be laid over a video.
+
+<!-- screenshot: docs/views/screenshots/compact-hud.png -->
+
+**What it is**: the ride's numbers and nothing else. No map, no elevation strip, no side column
+— and because no map is drawn, no tiles are requested either. The ride, its recording and the
+gears keep running exactly as in the full view; `+`/`-`, `d`/`D`, `space` and `e` all still
+work.
+
+**The way back** is `t` again, or the *Full view* button in the HUD's corner. The full view
+returns at the size it had before.
+
+**Its size** is `[ui] overlay_width` / `overlay_height` (small on purpose, 660×130 by default).
+If you resize it by hand, that size is written back into the config and the full view gets your
+previous size back on the way out. The numbers inside scale with `[ui] text_scale`; how
+transparent the window is is a constant, not a key.
+
+**Click-through** is deliberate and off by default: `[ui] overlay_passthrough = true` makes the
+window take no mouse input at all, which is the point of laying it over a video — with the cost
+that the *Full view* button cannot be clicked and the window cannot be dragged. With it on, `t`
+is the only way back.

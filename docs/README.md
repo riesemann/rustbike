@@ -2,6 +2,9 @@
 
 What the README is too short for, in the order a new rider meets it.
 
+* **[Using the app](views/README.md)** — the app view by view, one page each: the route list,
+  the ride, the navigation view, the compact HUD, the history, the end of a ride, the settings
+  page. Screenshots to follow.
 * **[Getting started](getting-started.md)** — what you need, how to build it, the first start,
   the first ride, where your data ends up, and the modes that work without a window.
 * **[Routes](routes.md)** — GPX/TCX files, the routes directory and `i`, what the app makes of
