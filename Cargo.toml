@@ -19,6 +19,9 @@ gpx = "0.10.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 keepawake = "0.6"
 roxmltree = "0.21.1"
+# Plain TCP (no TLS yet): the broker is named without a protocol, and rustls would
+# pull in a whole certificate stack for a LAN connection that does not need one.
+rumqttc = { version = "0.25.1", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.145"
 thiserror = "2.0.21"

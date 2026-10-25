@@ -21,7 +21,8 @@
 use serde_json::{Map, Value, json};
 use std::fmt::Write as _;
 
-use crate::config::Config;
+use crate::ble::Role;
+use crate::config::{Config, Mqtt};
 use crate::ride::RideState;
 
 /// The payload for "this entity has no value right now".
@@ -43,31 +44,18 @@ const NODE_ID: &str = "rustbike";
 // What the app hands in
 // ---------------------------------------------------------------------------
 
-/// One of the three BLE roles the app knows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Role {
-    Trainer,
-    Strap,
-    Controller,
-}
+/// The three roles, in the order they appear in a snapshot.
+///
+/// The type is the BLE layer's own (`crate::ble::Role`) — one role enum in the app, not two
+/// that can drift apart. Only the *name* Home Assistant shows is this module's business.
+pub const ROLES: [Role; 3] = [Role::Trainer, Role::Strap, Role::Controller];
 
-impl Role {
-    pub const ALL: [Self; 3] = [Self::Trainer, Self::Strap, Self::Controller];
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Trainer => "trainer",
-            Self::Strap => "strap",
-            Self::Controller => "controller",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Trainer => "Trainer",
-            Self::Strap => "Heart-rate strap",
-            Self::Controller => "Click shifter",
-        }
+/// What a role is called on the device card.
+fn role_label(role: Role) -> &'static str {
+    match role {
+        Role::Trainer => "Trainer",
+        Role::Strap => "Heart-rate strap",
+        Role::Controller => "Click shifter",
     }
 }
 
@@ -127,7 +115,7 @@ impl Snapshot {
             distance_m: 0.0,
             elapsed_s: 0.0,
             best_delta_s: None,
-            devices: Role::ALL.map(Device::absent),
+            devices: ROLES.map(Device::absent),
         }
     }
 }
@@ -331,12 +319,12 @@ pub fn entities() -> Vec<Entity> {
             "mdi:trophy-outline",
         ),
     ];
-    for role in Role::ALL {
-        let id = role.id();
+    for role in ROLES {
+        let id = role.as_str();
         list.push(entity(
             Metric::Connected(role),
             &format!("{id}_connected"),
-            &format!("{} connected", role.label()),
+            &format!("{} connected", role_label(role)),
             None,
             Some("connectivity"),
             None,
@@ -345,7 +333,7 @@ pub fn entities() -> Vec<Entity> {
         list.push(entity(
             Metric::Battery(role),
             &format!("{id}_battery"),
-            &format!("{} battery", role.label()),
+            &format!("{} battery", role_label(role)),
             Some("%"),
             Some("battery"),
             None,
@@ -354,7 +342,7 @@ pub fn entities() -> Vec<Entity> {
         list.push(entity(
             Metric::Signal(role),
             &format!("{id}_signal"),
-            &format!("{} signal", role.label()),
+            &format!("{} signal", role_label(role)),
             Some("dBm"),
             Some("signal_strength"),
             Some("measurement"),
@@ -603,6 +591,192 @@ pub fn dry_run(config: &Config) -> String {
     out
 }
 
+// ---------------------------------------------------------------------------
+// The connection
+// ---------------------------------------------------------------------------
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rumqttc::{Client, LastWill, MqttOptions, Packet, QoS};
+
+/// Keeps a broker fed from a thread of its own.
+///
+/// The ride loop hands in a snapshot every frame and never waits: only the **latest**
+/// snapshot is kept (an unpublished one is replaced rather than queued — a broker wants the
+/// current value, not a backlog), and the thread owns the throttle and the reconnect. That
+/// split is what keeps a broker that is down, slow or restarted from touching a frame of the
+/// ride.
+pub struct Publisher {
+    latest: Arc<Mutex<Option<Snapshot>>>,
+    wake: Sender<()>,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Publisher {
+    /// Connect and start publishing; `None` when MQTT is switched off in the config.
+    ///
+    /// The connect happens **inside the thread**: a broker that is not up yet must not hold
+    /// up the first frame of the ride.
+    pub fn start(settings: &Mqtt) -> Option<Self> {
+        if !settings.enabled {
+            return None;
+        }
+        let latest: Arc<Mutex<Option<Snapshot>>> = Arc::new(Mutex::new(None));
+        let (wake, woken) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let settings = settings.clone();
+        let thread = std::thread::Builder::new()
+            .name("mqtt".to_string())
+            .spawn({
+                let latest = Arc::clone(&latest);
+                let stop = Arc::clone(&stop);
+                move || run(settings, latest, woken, stop)
+            })
+            .ok()?;
+        Some(Self {
+            latest,
+            wake,
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    /// The current values. Never blocks, never queues: the newest snapshot wins.
+    pub fn offer(&self, snapshot: Snapshot) {
+        if let Ok(mut slot) = self.latest.lock() {
+            *slot = Some(snapshot);
+        }
+        let _ = self.wake.send(());
+    }
+
+    /// Say goodbye: the broker gets `offline` and the thread ends. Waits briefly for that
+    /// last message to leave — a clean quit should look clean in Home Assistant.
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let _ = self.wake.send(());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Publisher {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// What the broker sees. Runs until [`Publisher::stop`].
+fn run(
+    settings: Mqtt,
+    latest: Arc<Mutex<Option<Snapshot>>>,
+    woken: Receiver<()>,
+    stop: Arc<AtomicBool>,
+) {
+    let base = settings.base_topic.clone();
+    let mut options = MqttOptions::new(NODE_ID, &settings.broker, settings.port);
+    options.set_keep_alive(Duration::from_secs(15));
+    // The will is the half of availability that survives a crash: the broker publishes
+    // `offline` for us when the connection dies without a goodbye.
+    options.set_last_will(LastWill::new(
+        status_topic(&base),
+        OFFLINE,
+        QoS::AtLeastOnce,
+        true,
+    ));
+    if !settings.username.is_empty() {
+        options.set_credentials(&settings.username, &settings.password);
+    }
+    let (client, mut connection) = Client::new(options, 32);
+
+    log(&format!(
+        "mqtt: publishing to {}:{} as \"{base}\"",
+        settings.broker, settings.port
+    ));
+
+    let mut announced = false;
+    let mut last: Option<(Snapshot, Instant)> = None;
+    while !stop.load(Ordering::Relaxed) {
+        // Wait for an event, a wake-up or the timeout — whichever comes first. The timeout
+        // is what lets a ride with nothing to say still get its interval message out.
+        match connection.recv_timeout(Duration::from_millis(100)) {
+            Ok(Ok(rumqttc::Event::Incoming(Packet::ConnAck(_)))) => {
+                // Every connect starts with the introduction, so the entities come back
+                // after a broker restart without anyone touching anything.
+                announce(&client, &base);
+                announced = true;
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(err)) => {
+                if announced {
+                    announced = false;
+                    log(&format!("mqtt: connection lost ({err}), reconnecting"));
+                }
+            }
+            Err(_) => {}
+        }
+        let _ = woken.try_recv();
+
+        let Some(snapshot) = latest.lock().ok().and_then(|slot| slot.clone()) else {
+            continue;
+        };
+        let due = last.as_ref().is_none_or(|(previous, since)| {
+            should_publish(
+                Some(previous),
+                &snapshot,
+                since.elapsed().as_secs_f64(),
+                settings.interval_s,
+            )
+        });
+        if due {
+            publish_state(&client, &base, &snapshot);
+            last = Some((snapshot, Instant::now()));
+        }
+    }
+
+    let _ = client.try_publish(status_topic(&base), QoS::AtLeastOnce, true, OFFLINE);
+    // Give the goodbye a moment to leave: the loop above drives the socket, so it has to run
+    // once more after the request was queued.
+    for _ in 0..3 {
+        let _ = connection.recv_timeout(Duration::from_millis(50));
+    }
+}
+
+/// Introduce every entity, and say we are here. Both retained.
+fn announce(client: &Client, base_topic: &str) {
+    for entity in entities() {
+        let payload = discovery_payload(base_topic, &entity).to_string();
+        // `try_publish` and not `publish`: the blocking variant waits for room in the
+        // request queue, and this thread is the only one draining it — twenty entities in
+        // one burst would deadlock the publisher against itself.
+        let _ = client.try_publish(discovery_topic(&entity), QoS::AtLeastOnce, true, payload);
+    }
+    let _ = client.try_publish(status_topic(base_topic), QoS::AtLeastOnce, true, ONLINE);
+    log(&format!("mqtt: announced {} entities", entities().len()));
+}
+
+/// One value per entity, retained.
+fn publish_state(client: &Client, base_topic: &str, snapshot: &Snapshot) {
+    for entity in entities() {
+        let _ = client.try_publish(
+            state_topic(base_topic, &entity),
+            QoS::AtLeastOnce,
+            true,
+            entity.value(snapshot),
+        );
+    }
+}
+
+/// The publisher's own log line. Goes to the terminal, like the ride's other diagnostics —
+/// and never carries a credential.
+fn log(message: &str) {
+    eprintln!("{message}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -842,6 +1016,166 @@ mod tests {
             should_publish(Some(&previous), &snapshot, 0.1, 1.0),
             "a change of the ride state goes out at once"
         );
+    }
+
+    /// The **connection** layer, against a real broker — the half the payload tests cannot
+    /// reach.
+    ///
+    /// `#[ignore]`d, because a default `cargo test` must not need a broker or a port (the
+    /// same rule the tile tests follow): run it with
+    /// `cargo test --lib -- --ignored the_publisher_reaches`. It starts a broker of its own
+    /// on a free port, subscribes with the same crate, and checks what actually arrives.
+    ///
+    /// Not covered here: the Last Will. It is set on the connection (and only a broker can
+    /// act on it), so the only honest check is a real process being killed while Home
+    /// Assistant watches — done by hand, not here.
+    #[test]
+    #[ignore = "needs mosquitto on PATH; run with --ignored"]
+    fn the_publisher_reaches_a_broker_and_says_what_it_should() {
+        use rumqttc::{Client, MqttOptions, QoS};
+
+        // A broker of its own, on a port nobody else picked.
+        let dir = std::env::temp_dir().join(format!("rustbike-mqtt-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let port = free_port();
+        let conf = dir.join("mosquitto.conf");
+        std::fs::write(
+            &conf,
+            format!("listener {port} 127.0.0.1\nallow_anonymous true\npersistence false\n"),
+        )
+        .expect("write the broker config");
+        let mut broker = std::process::Command::new("mosquitto")
+            .arg("-c")
+            .arg(&conf)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("mosquitto is installed (this test is ignored without it)");
+        std::thread::sleep(Duration::from_millis(700));
+
+        // A subscriber that collects everything, including the retain flag.
+        let mut options = MqttOptions::new("rustbike-test-sub", "127.0.0.1", port);
+        options.set_keep_alive(Duration::from_secs(5));
+        let (subscriber, mut connection) = Client::new(options, 64);
+        subscriber
+            .subscribe("#", QoS::AtLeastOnce)
+            .expect("subscribe");
+
+        let mut settings = config();
+        settings.mqtt.enabled = true;
+        settings.mqtt.broker = "127.0.0.1".to_string();
+        settings.mqtt.port = port;
+        settings.mqtt.interval_s = 0.5;
+        let mut publisher = Publisher::start(&settings.mqtt).expect("the publisher starts");
+
+        let mut snapshot = Snapshot::idle();
+        snapshot.state = RideState::Running;
+        snapshot.speed_kmh = 26.4;
+        snapshot.gradient_pct = 3.5;
+        snapshot.power_w = Some(184);
+        publisher.offer(snapshot);
+
+        // Collect for a few seconds: connect, announce, one state set, and the goodbye.
+        let mut seen: Vec<(String, String, bool)> = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline {
+            if let Ok(Ok(rumqttc::Event::Incoming(Packet::Publish(publish)))) =
+                connection.recv_timeout(Duration::from_millis(200))
+            {
+                seen.push((
+                    publish.topic.clone(),
+                    String::from_utf8_lossy(&publish.payload).to_string(),
+                    publish.retain,
+                ));
+            }
+        }
+        let value = |topic: &str| {
+            seen.iter()
+                .rev()
+                .find(|(t, _, _)| t == topic)
+                .map(|(_, payload, _)| payload.clone())
+        };
+        assert_eq!(
+            value("rustbike/status").as_deref(),
+            Some(ONLINE),
+            "the app said it is here: {seen:?}"
+        );
+        assert_eq!(value("rustbike/ride_state").as_deref(), Some("running"));
+        assert_eq!(value("rustbike/power").as_deref(), Some("184"));
+        assert_eq!(value("rustbike/gradient").as_deref(), Some("3.5"));
+
+        // The retain flag is *not* what a live subscriber sees: the broker sets it only on
+        // the copy it hands to a **new** subscription. So the check that matters is the one
+        // a Home Assistant restart performs — a client that arrives later must get the whole
+        // conversation at once, without the app saying another word.
+        let mut fresh_options = MqttOptions::new("rustbike-test-fresh", "127.0.0.1", port);
+        fresh_options.set_keep_alive(Duration::from_secs(5));
+        let (fresh, mut fresh_connection) = Client::new(fresh_options, 64);
+        fresh.subscribe("#", QoS::AtLeastOnce).expect("subscribe");
+        let mut retained: Vec<(String, String, bool)> = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if let Ok(Ok(rumqttc::Event::Incoming(Packet::Publish(publish)))) =
+                fresh_connection.recv_timeout(Duration::from_millis(200))
+            {
+                retained.push((
+                    publish.topic.clone(),
+                    String::from_utf8_lossy(&publish.payload).to_string(),
+                    publish.retain,
+                ));
+            }
+        }
+        let late = |topic: &str| {
+            retained
+                .iter()
+                .find(|(t, _, _)| t == topic)
+                .map(|(_, payload, retain)| (payload.clone(), *retain))
+        };
+        assert_eq!(
+            late("rustbike/status"),
+            Some((ONLINE.to_string(), true)),
+            "a late client gets the status, retained: {retained:?}"
+        );
+        assert_eq!(
+            late("rustbike/power"),
+            Some(("184".to_string(), true)),
+            "and the last state values"
+        );
+        for entity in entities() {
+            let topic = discovery_topic(&entity);
+            assert_eq!(
+                late(&topic).map(|(_, retain)| retain),
+                Some(true),
+                "{topic} has to be waiting for a late client, retained: {retained:?}"
+            );
+        }
+
+        // A clean quit says goodbye — the will is for the other kind of end.
+        publisher.stop();
+        let mut goodbye = None;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && goodbye.is_none() {
+            if let Ok(Ok(rumqttc::Event::Incoming(Packet::Publish(publish)))) =
+                connection.recv_timeout(Duration::from_millis(200))
+                && publish.topic == "rustbike/status"
+                && String::from_utf8_lossy(&publish.payload) == OFFLINE
+            {
+                goodbye = Some(());
+            }
+        }
+        assert!(goodbye.is_some(), "the shutdown publishes `{OFFLINE}`");
+
+        broker.kill().ok();
+        let _ = broker.wait();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A port nobody is listening on (then released again).
+    fn free_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let port = listener.local_addr().expect("an address").port();
+        drop(listener);
+        port
     }
 
     #[test]

@@ -311,6 +311,11 @@ struct Devices {
     trainer: Option<String>,
     strap: Option<String>,
     shifter: Option<String>,
+    /// What the device reported about its own battery when it connected. Only the peer
+    /// roles carry one — FTMS says nothing about it, so the trainer's stays `None`.
+    trainer_battery: Option<u8>,
+    strap_battery: Option<u8>,
+    shifter_battery: Option<u8>,
 }
 
 impl Devices {
@@ -328,9 +333,42 @@ impl Devices {
         *self.slot(role) = Some(name.to_string());
     }
 
-    /// A role dropped (or never arrived).
+    /// A role dropped (or never arrived). Its battery goes with it: a reading from a device
+    /// that is not connected is not a reading.
     fn lost(&mut self, role: Role) {
         *self.slot(role) = None;
+        *self.battery_slot(role) = None;
+    }
+
+    /// The battery the device reported at connect, if it reports one at all.
+    fn set_battery(&mut self, role: Role, percent: Option<u8>) {
+        *self.battery_slot(role) = percent;
+    }
+
+    /// The battery of a role, for the status and the broker.
+    fn battery(&self, role: Role) -> Option<u8> {
+        match role {
+            Role::Trainer => self.trainer_battery,
+            Role::Strap => self.strap_battery,
+            Role::Controller => self.shifter_battery,
+        }
+    }
+
+    fn battery_slot(&mut self, role: Role) -> &mut Option<u8> {
+        match role {
+            Role::Trainer => &mut self.trainer_battery,
+            Role::Strap => &mut self.strap_battery,
+            Role::Controller => &mut self.shifter_battery,
+        }
+    }
+
+    /// The name a role is connected to, if any.
+    fn name(&self, role: Role) -> Option<&str> {
+        match role {
+            Role::Trainer => self.trainer.as_deref(),
+            Role::Strap => self.strap.as_deref(),
+            Role::Controller => self.shifter.as_deref(),
+        }
     }
 
     /// The whole session is down, so all three are.
@@ -557,6 +595,9 @@ pub struct RustbikeApp {
     session: Option<Session>,
     /// What the session's three roles are connected to, for the status line.
     devices: Devices,
+    /// The MQTT publisher, when the config has it switched on. `None` otherwise, and every
+    /// call site checks — an app that talks to a broker unasked is a surprise.
+    mqtt: Option<crate::mqtt::Publisher>,
     /// `Some(speed)` when `--no-ble` asked for a synthetic drive, so the window
     /// can be tested without hardware.
     sim_speed_kmh: Option<f64>,
@@ -808,7 +849,11 @@ impl RustbikeApp {
         // Taking the mouse away from the HUD is opt-in: with it on, the way back is a key
         // rather than the button the rider can see.
         let overlay_passthrough = overlay_passthrough.unwrap_or(config.ui.overlay_passthrough);
+        // Before the struct literal: `config` is moved into it, and the publisher wants the
+        // `[mqtt]` section first. `None` when MQTT is switched off.
+        let mqtt = crate::mqtt::Publisher::start(&config.mqtt);
         let mut app = Self {
+            mqtt,
             config,
             route,
             profile,
@@ -977,6 +1022,7 @@ impl RustbikeApp {
                         Role::Trainer => {}
                     }
                     self.devices.joined(role, &name);
+                    self.devices.set_battery(role, battery);
                     // The firmware of the two Click shells is worth seeing: they
                     // are separate devices and can disagree.
                     notes.push(format!(
@@ -1148,6 +1194,12 @@ impl RustbikeApp {
         // the one line in the log that outlives the window, and it says the two
         // numbers a rider wants after an hour (the engine has no averages yet,
         // they come with the end screen in M4).
+        if let Some(publisher) = &self.mqtt {
+            // Every frame offers the current values; the publisher's own thread decides what
+            // is worth a message (the interval, or a change of the ride state at once).
+            publisher.offer(self.mqtt_snapshot());
+        }
+
         if self.engine.state() == RideState::Finished && !self.finish_noted {
             self.finish_noted = true;
             let units = Units::from_name(&self.config.ui.units);
@@ -1217,6 +1269,45 @@ impl RustbikeApp {
                 cadence_rpm: Some(85.0),
                 heart_rate_bpm: None,
             })
+    }
+
+    /// What MQTT publishes.
+    ///
+    /// Built from the same values the HUD shows, so a number in Home Assistant and the
+    /// number on the bars cannot drift apart. The gradient is the one the rider *feels*
+    /// (`grade_sent_pct`: the route's gradient plus the surface's constant term) — that is
+    /// what a fan curve reacts to, not what the map says.
+    fn mqtt_snapshot(&self) -> crate::mqtt::Snapshot {
+        let inputs = self.ride_inputs();
+        crate::mqtt::Snapshot {
+            state: self.engine.state(),
+            speed_kmh: inputs.speed_kmh,
+            gradient_pct: self.engine.grade_sent_pct(),
+            power_w: inputs.power_w,
+            cadence_rpm: inputs.cadence_rpm,
+            heart_rate_bpm: inputs.heart_rate_bpm,
+            gear: self.session.as_ref().map(|session| session.gear()),
+            distance_m: self.engine.position_m(),
+            elapsed_s: self.engine.elapsed_s(),
+            best_delta_s: self.reference.as_ref().and_then(|reference| {
+                reference.delta(self.engine.position_m(), self.engine.elapsed_s())
+            }),
+            devices: crate::mqtt::ROLES.map(|role| crate::mqtt::Device {
+                role,
+                connected: self.devices.name(role).is_some(),
+                battery_pct: self.devices.battery(role),
+                // A connected device's signal strength is not something the BLE layer
+                // reports (only scans are), so the entity honestly reads `unknown`.
+                rssi_dbm: None,
+            }),
+        }
+    }
+
+    /// Say goodbye to the broker: the will covers a crash, this covers a clean quit.
+    fn shutdown_mqtt(&mut self) {
+        if let Some(mut publisher) = self.mqtt.take() {
+            publisher.stop();
+        }
     }
 
     fn telemetry_bar(&self, ui: &mut egui::Ui) {
@@ -2565,6 +2656,7 @@ impl eframe::App for RustbikeApp {
     fn on_exit(&mut self) {
         self.finish_recording();
         self.save_tuned();
+        self.shutdown_mqtt();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
