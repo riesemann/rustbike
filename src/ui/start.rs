@@ -17,6 +17,7 @@ use crate::config::{Config, Profile as ProfileConfig, Surface, SurfaceKind, Surf
 use crate::library::Library;
 use crate::ride::Resistance;
 use crate::training::{self, TrainingProfile};
+use crate::ui::history::{Again, HistoryAction, HistoryScreen};
 use crate::ui::profile::{PREVIEW, preview, preview_grades};
 use crate::ui::settings::{SettingsAction, SettingsScreen};
 use crate::ui::style::ROW_PT;
@@ -39,6 +40,9 @@ pub struct StartScreen {
     selected: usize,
     /// The settings page, while it is open. `None` means the route list is what is up.
     settings: Option<SettingsScreen>,
+    /// The ride list, while it is open — the archive in the place of the route list, which is where a
+    /// rider goes looking for a route they have already ridden.
+    history: Option<HistoryScreen>,
     /// The config as the screen has it: kept so the settings page can be opened from the list, and
     /// so what it saved can be picked up again. The fields below mirror the parts the list needs.
     config: Config,
@@ -59,6 +63,12 @@ pub struct StartScreen {
     /// The config file a choice made by feel is written back to.
     config_path: PathBuf,
     scale: f32,
+    /// How tall the foot of the screen was last time it was drawn.
+    ///
+    /// egui lays a panel out from the height it had **last frame**, so the frame in which the foot grows
+    /// draws it with its lines cut off — and a screen with nothing else to do has no reason to draw the
+    /// frame that would settle it. The screen asks for that frame itself.
+    foot_height: f32,
 }
 
 impl StartScreen {
@@ -72,6 +82,7 @@ impl StartScreen {
         let difficulty = difficulty_override.unwrap_or(config.difficulty.scale);
         Self {
             settings: None,
+            history: None,
             config: config.clone(),
             selected: library
                 .first_usable()
@@ -90,6 +101,7 @@ impl StartScreen {
             configured_kind: surface_override.unwrap_or(config.surface.kind),
             config_path: config_path.to_path_buf(),
             scale: config.ui.text_scale.clamp(0.6, 4.0),
+            foot_height: 0.0,
         }
     }
 
@@ -142,7 +154,59 @@ impl StartScreen {
 
     /// Report a failure from the outside (a route that would not load).
     pub fn fail(&mut self, text: String) {
+        // Back to the route list: a ride that would not start is a message the rider has to be able to
+        // read, and the list is where the messages are.
+        self.history = None;
         self.say(format!("cannot ride it: {text}"));
+    }
+
+    /// Open the ride list: read the archive, and say what it found, the way the ride view does — the
+    /// list is the same table in both places, so it has to be opened the same way in both.
+    fn open_history(&mut self) {
+        let mut history = HistoryScreen::new();
+        let dir = self.config.data_dir().join("rides");
+        history.load(&self.config, &dir);
+        match history.failed().map(str::to_string) {
+            Some(err) => self.say(format!("cannot read the history: {err}")),
+            None => self.say(format!(
+                "history: {} ride(s) in {}",
+                history.rides(),
+                dir.display()
+            )),
+        }
+        self.history = Some(history);
+    }
+
+    /// The ride list, while it is open: its keys, and then the table itself.
+    ///
+    /// A picked row rides that route again, which is the one thing this list is uniquely good for: it is
+    /// the only place a rider finds a route they have already ridden. A route that then will not load
+    /// comes back to the route list with the reason — see [`StartScreen::fail`].
+    fn history_ui(&mut self, ui: &mut Ui) -> StartAction {
+        let mut action = StartAction::None;
+        let mut leave = false;
+        ui.input(|input| {
+            if input.key_pressed(egui::Key::H) {
+                leave = true;
+            }
+        });
+        let Some(history) = self.history.as_mut() else {
+            return action;
+        };
+        match crate::ui::style::padded(ui, |ui| history.show(ui, &self.config, true)) {
+            HistoryAction::None => {}
+            HistoryAction::Close => leave = true,
+            HistoryAction::Again(Again::File(path)) => {
+                action = StartAction::Ride(path, self.resistance());
+            }
+            HistoryAction::Again(Again::Profile(profile)) => {
+                action = StartAction::Profile(profile, self.resistance());
+            }
+        }
+        if leave {
+            self.history = None;
+        }
+        action
     }
 
     /// The settings page, while it is open: its keys, and then the page itself.
@@ -346,6 +410,7 @@ impl StartScreen {
     fn handle_keys(&mut self, ui: &Ui) -> StartAction {
         let mut action = StartAction::None;
         let mut open_settings = false;
+        let mut open_history = false;
         ui.input(|input| {
             if input.key_pressed(egui::Key::Escape) || input.key_pressed(egui::Key::Q) {
                 action = StartAction::Quit;
@@ -361,6 +426,9 @@ impl StartScreen {
             }
             if input.key_pressed(egui::Key::C) {
                 open_settings = true;
+            }
+            if input.key_pressed(egui::Key::H) {
+                open_history = true;
             }
             for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
                 let key = match index {
@@ -387,6 +455,9 @@ impl StartScreen {
                 }
             }
         });
+        if open_history {
+            self.open_history();
+        }
         if open_settings {
             self.settings = Some(SettingsScreen::new(&self.config, &self.config_path));
         }
@@ -412,6 +483,9 @@ impl StartScreen {
         if self.settings.is_some() {
             return self.settings_ui(ui);
         }
+        if self.history.is_some() {
+            return self.history_ui(ui);
+        }
 
         // Both screens of this window keep the same distance from its edges: the list is padded here,
         // the settings page pads itself. The background above stays full bleed on purpose — the padding
@@ -424,57 +498,76 @@ impl StartScreen {
         let mut action = self.handle_keys(ui);
         let scale = self.scale;
 
-        ui.add_space(18.0 * scale);
-        ui.vertical_centered(|ui| {
-            ui.label(RichText::new("rustbike").size(40.0 * scale).strong());
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new("pick a route, pick what you are riding it on")
-                    .size(15.0 * scale)
-                    .weak(),
-            );
-        });
-        ui.add_space(14.0 * scale);
-        ui.separator();
-        ui.add_space(8.0 * scale);
-
-        // --- the training profiles -------------------------------------------
-        // First, because they are the sessions a rider picks by effort rather than by place - and
-        // the ones that can be ridden without shifting, which is what the compact HUD wants.
-        ui.label(RichText::new("TRAINING PROFILES").weak().size(13.0 * scale));
-        ui.add_space(4.0);
-        let mut clicked: Option<usize> = None;
-        for (index, profile) in training::PROFILES.iter().enumerate() {
-            let line = format!(
-                "{}  -  {:.1} km, +{:.0} m  -  {}",
-                profile.name,
-                profile.distance_m() / 1000.0,
-                profile.gain_m(),
-                profile.note
-            );
-            if profile_row(
-                ui,
-                profile,
-                &line,
-                index == self.selected,
-                scale,
-                self.config.profile.steep_max_pct,
-            )
-            .clicked()
-            {
-                clicked = Some(index);
-            }
+        // What the screen says about itself lives in the bottom-left corner, and its strip is reserved
+        // **before** the list is laid out — so it is the list that gives way, not the corner that moves.
+        // The settings page keeps its footnote the same way.
+        let foot = egui::Panel::bottom("start-foot")
+            // No frame: a place to put the lines, not a strip of its own.
+            .frame(egui::Frame::new())
+            .show(ui, |ui| self.footnote(ui, scale));
+        let foot_height = foot.response.rect.height();
+        if (foot_height - self.foot_height).abs() > 0.5 {
+            // One more frame, so that what is on screen is the settled strip and not a cut-off one.
+            self.foot_height = foot_height;
+            ui.ctx().request_repaint();
         }
 
-        ui.add_space(10.0 * scale);
-        ui.separator();
-        ui.add_space(8.0 * scale);
+        // The list scrolls, because a library is a list that grows: what does not fit in the window is
+        // reachable, instead of running under the corner the lines live in.
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.add_space(18.0 * scale);
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new("rustbike").size(40.0 * scale).strong());
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new("pick a route, pick what you are riding it on")
+                            .size(15.0 * scale)
+                            .weak(),
+                    );
+                });
+                ui.add_space(14.0 * scale);
+                ui.separator();
+                ui.add_space(8.0 * scale);
 
-        // --- the routes ------------------------------------------------------
-        ui.label(RichText::new("ROUTES").weak().size(13.0 * scale));
-        ui.add_space(4.0);
-        if self.library.is_empty() {
-            ui.label(
+                // --- the training profiles -------------------------------------------
+                // First, because they are the sessions a rider picks by effort rather than by place - and
+                // the ones that can be ridden without shifting, which is what the compact HUD wants.
+                crate::ui::style::section_label(ui, "TRAINING PROFILES", scale);
+                ui.add_space(4.0);
+                let mut clicked: Option<usize> = None;
+                for (index, profile) in training::PROFILES.iter().enumerate() {
+                    let line = format!(
+                        "{}  -  {:.1} km, +{:.0} m  -  {}",
+                        profile.name,
+                        profile.distance_m() / 1000.0,
+                        profile.gain_m(),
+                        profile.note
+                    );
+                    if profile_row(
+                        ui,
+                        profile,
+                        &line,
+                        index == self.selected,
+                        scale,
+                        self.config.profile.steep_max_pct,
+                    )
+                    .clicked()
+                    {
+                        clicked = Some(index);
+                    }
+                }
+
+                ui.add_space(10.0 * scale);
+                ui.separator();
+                ui.add_space(8.0 * scale);
+
+                // --- the routes ------------------------------------------------------
+                crate::ui::style::section_label(ui, "ROUTES", scale);
+                ui.add_space(4.0);
+                if self.library.is_empty() {
+                    ui.label(
                 RichText::new(format!(
                     "no routes yet - put GPX/TCX files into {} or press i to import from {}",
                     self.library.dir.display(),
@@ -482,124 +575,144 @@ impl StartScreen {
                 ))
                 .size(15.0 * scale),
             );
-        }
-        for (index, route) in self.library.routes.iter().enumerate() {
-            let row = index + training::PROFILES.len();
-            let line = match (&route.error, route.distance_m) {
-                (Some(error), _) => format!("{}  -  unreadable: {error}", route.name),
-                (None, Some(distance_m)) => format!(
-                    "{}  -  {:.1} km, +{:.0} m, {} climb(s)",
-                    route.name,
-                    distance_m / 1000.0,
-                    route.ascent_m.unwrap_or(0.0),
-                    route.climbs
-                ),
-                (None, None) => format!("{}  -  no elevation data", route.name),
-            };
-            let mut text = RichText::new(line).size(ROW_PT * scale);
-            if route.error.is_some() {
-                text = text.color(Color32::from_rgb(235, 110, 110));
-            }
-            if ui.selectable_label(row == self.selected, text).clicked() {
-                clicked = Some(row);
-            }
-        }
-        if let Some(row) = clicked {
-            self.selected = row;
-        }
-
-        ui.add_space(10.0 * scale);
-        ui.separator();
-        ui.add_space(8.0 * scale);
-
-        // --- the surface -----------------------------------------------------
-        ui.label(RichText::new("SURFACE").weak().size(13.0 * scale));
-        ui.add_space(4.0);
-        let mut picked: Option<SurfaceKind> = None;
-        ui.horizontal(|ui| {
-            for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
-                // The number is the key that picks it, so the number is on the button.
-                let label = format!("{} {}", index + 1, kind.as_str());
-                if ui
-                    .selectable_label(*kind == self.kind, RichText::new(label).size(20.0 * scale))
-                    .clicked()
-                {
-                    picked = Some(*kind);
                 }
-            }
-        });
-        if let Some(kind) = picked {
-            self.kind = kind;
-        }
-        ui.add_space(2.0);
-        ui.label(RichText::new(self.choice_line()).size(14.0 * scale).weak());
+                for (index, route) in self.library.routes.iter().enumerate() {
+                    let row = index + training::PROFILES.len();
+                    let line = match (&route.error, route.distance_m) {
+                        (Some(error), _) => format!("{}  -  unreadable: {error}", route.name),
+                        (None, Some(distance_m)) => format!(
+                            "{}  -  {:.1} km, +{:.0} m, {} climb(s)",
+                            route.name,
+                            distance_m / 1000.0,
+                            route.ascent_m.unwrap_or(0.0),
+                            route.climbs
+                        ),
+                        (None, None) => format!("{}  -  no elevation data", route.name),
+                    };
+                    let mut text = RichText::new(line).size(ROW_PT * scale);
+                    if route.error.is_some() {
+                        text = text.color(Color32::from_rgb(235, 110, 110));
+                    }
+                    if ui.selectable_label(row == self.selected, text).clicked() {
+                        clicked = Some(row);
+                    }
+                }
+                if let Some(row) = clicked {
+                    self.selected = row;
+                }
 
-        // --- what to press ---------------------------------------------------
-        ui.add_space(12.0 * scale);
-        ui.separator();
-        ui.add_space(6.0 * scale);
-        let mut start_clicked = false;
-        let mut import_clicked = false;
-        let mut config_clicked = false;
-        ui.horizontal(|ui| {
-            // The one that acts is the amber one; importing does something to the library, opening a
-            // page only goes there — Bootstrap's primary / secondary / outline in one row.
-            start_clicked = crate::ui::style::button_enabled(
-                ui,
-                self.selected_path().is_some() || self.selected_profile().is_some(),
-                crate::ui::style::Variant::Primary,
-                RichText::new("Ride (Enter)").size(18.0 * scale),
-            )
-            .clicked();
-            import_clicked = crate::ui::style::button(
-                ui,
-                crate::ui::style::Variant::Secondary,
-                RichText::new("Import (i)").size(18.0 * scale),
-            )
-            .clicked();
-            config_clicked = crate::ui::style::button(
-                ui,
-                crate::ui::style::Variant::Outline,
-                RichText::new("Config (c)").size(18.0 * scale),
-            )
-            .clicked();
-        });
-        if import_clicked {
-            self.import();
-        }
-        if config_clicked {
-            self.settings = Some(SettingsScreen::new(&self.config, &self.config_path));
-        }
-        // The button takes the same path as the key, so a file that cannot be read
-        // says why instead of closing the screen.
-        if start_clicked && (self.selected_path().is_some() || self.selected_profile().is_some()) {
-            action = self.start();
-        }
+                ui.add_space(10.0 * scale);
+                ui.separator();
+                ui.add_space(8.0 * scale);
 
+                // --- the surface -----------------------------------------------------
+                crate::ui::style::section_label(ui, "SURFACE", scale);
+                ui.add_space(4.0);
+                let mut picked: Option<SurfaceKind> = None;
+                ui.horizontal(|ui| {
+                    for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
+                        // The number is the key that picks it, so the number is on the button.
+                        let label = format!("{} {}", index + 1, kind.as_str());
+                        if ui
+                            .selectable_label(
+                                *kind == self.kind,
+                                RichText::new(label).size(20.0 * scale),
+                            )
+                            .clicked()
+                        {
+                            picked = Some(*kind);
+                        }
+                    }
+                });
+                if let Some(kind) = picked {
+                    self.kind = kind;
+                }
+                ui.add_space(2.0);
+                ui.label(RichText::new(self.choice_line()).size(14.0 * scale).weak());
+
+                // --- what to press ---------------------------------------------------
+                ui.add_space(12.0 * scale);
+                ui.separator();
+                ui.add_space(6.0 * scale);
+                let mut start_clicked = false;
+                let mut import_clicked = false;
+                let mut config_clicked = false;
+                let mut history_clicked = false;
+                ui.horizontal(|ui| {
+                    // The one that acts is the amber one; importing does something to the library, opening a
+                    // page only goes there — Bootstrap's primary / secondary / outline in one row.
+                    start_clicked = crate::ui::style::button_enabled(
+                        ui,
+                        self.selected_path().is_some() || self.selected_profile().is_some(),
+                        crate::ui::style::Variant::Primary,
+                        RichText::new("Ride (Enter)").size(18.0 * scale),
+                    )
+                    .clicked();
+                    import_clicked = crate::ui::style::button(
+                        ui,
+                        crate::ui::style::Variant::Secondary,
+                        RichText::new("Import (i)").size(18.0 * scale),
+                    )
+                    .clicked();
+                    config_clicked = crate::ui::style::button(
+                        ui,
+                        crate::ui::style::Variant::Outline,
+                        RichText::new("Config (c)").size(18.0 * scale),
+                    )
+                    .clicked();
+                    history_clicked = crate::ui::style::button(
+                        ui,
+                        crate::ui::style::Variant::Outline,
+                        RichText::new("History (h)").size(18.0 * scale),
+                    )
+                    .clicked();
+                });
+                if history_clicked {
+                    self.open_history();
+                }
+                if import_clicked {
+                    self.import();
+                }
+                if config_clicked {
+                    self.settings = Some(SettingsScreen::new(&self.config, &self.config_path));
+                }
+                // The button takes the same path as the key, so a file that cannot be read
+                // says why instead of closing the screen.
+                if start_clicked
+                    && (self.selected_path().is_some() || self.selected_profile().is_some())
+                {
+                    action = self.start();
+                }
+            });
+
+        action
+    }
+
+    /// The foot of the screen: the keys it answers to, what the last thing it did said, and where the two
+    /// directories are. One small line each, in the bottom-left corner — the state of the screen rather
+    /// than a fourth list, which is why it is not part of the list that scrolls.
+    fn footnote(&self, ui: &mut Ui, scale: f32) {
+        let size = crate::ui::style::FOOTNOTE_PT * scale;
         ui.add_space(4.0);
         ui.label(
             RichText::new(
-                "up/down choose   enter ride   1/2/3 surface   +/- difficulty   i import   c settings   esc quit",
+                "up/down choose   enter ride   1/2/3 surface   +/- difficulty   i import   c settings   h history   esc quit",
             )
-            .size(13.0 * scale)
+            .size(size)
             .weak(),
         );
         if let Some(status) = &self.status {
-            ui.add_space(4.0);
-            ui.label(RichText::new(status).size(14.0 * scale));
+            ui.label(RichText::new(status).size(size));
         }
-        ui.add_space(2.0);
         ui.label(
             RichText::new(format!(
                 "library: {}   import: {}",
                 self.library.dir.display(),
                 self.import_dir.display()
             ))
-            .size(12.0 * scale)
+            .size(size)
             .weak(),
         );
-
-        action
     }
 }
 
@@ -941,6 +1054,276 @@ mod tests {
             "the row text is {row_pt} px, ROW_PT * text_scale says {}",
             ROW_PT * 1.6
         );
+    }
+
+    /// The ride list is reachable from the start screen — "Die History sollte auch aus der Startseite
+    /// heraus per Button anzeigbar sein" — by the button and by `h`, and a row picked there comes back as
+    /// the action that starts that ride: the start screen's own keys are not in the way while the list is
+    /// up, and `enter` means the same thing it means in the route list.
+    #[test]
+    fn the_start_screen_opens_the_history_and_rides_from_it() {
+        let (config, config_path, _library, _shelf) = scratch("history");
+        let rides = config.data_dir().join("rides");
+        std::fs::create_dir_all(&rides).unwrap();
+        let mut meta = crate::record::RideMeta::new(
+            "not-a-profile".into(),
+            Some("Somewhere".into()),
+            1_700_000_000.0,
+            1.0,
+            true,
+            1200.0,
+            100.0,
+        );
+        meta.distance_m = 12_400.0;
+        std::fs::write(
+            rides.join("ride-1.meta.json"),
+            serde_json::to_string(&meta).unwrap(),
+        )
+        .unwrap();
+        let route = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/route.gpx");
+        std::fs::copy(route, rides.join("ride-1.tcx")).unwrap();
+
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+
+        // The button is on the screen, whether or not the list is open.
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        let button = output.shapes.iter().any(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => text.galley.text().starts_with("History"),
+            _ => false,
+        });
+        assert!(button, "the start screen offers the ride list");
+
+        // `h` opens it.
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::H,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::default(),
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        assert!(screen.history.is_some(), "h opens the ride list");
+
+        // Sitting in it: the table is what is drawn, not the route list.
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        let heading = output.shapes.iter().any(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => text.galley.text() == "distance",
+            _ => false,
+        });
+        let profiles = output.shapes.iter().any(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => text.galley.text().starts_with("TRAINING PROFILES"),
+            _ => false,
+        });
+        assert!(heading, "the table's headings are drawn");
+        assert!(
+            !profiles,
+            "and the route list is not: the list is in its place"
+        );
+
+        // Enter rides the picked row — the ride's own file, since it was ridden on one.
+        let mut action = StartAction::None;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::default(),
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                action = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(
+            action,
+            StartAction::Ride(rides.join("ride-1.tcx"), screen.resistance())
+        );
+
+        // The way back is on the page as a button, and `h` is the same key: the route list is up again.
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::H,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::default(),
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        assert!(screen.history.is_none(), "`h` gets back to the route list");
+        // The list itself is drawn from the next frame on: one screen delegates, and the one that takes
+        // over paints from the frame after that.
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        let profiles = output.shapes.iter().any(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => text.galley.text().starts_with("TRAINING PROFILES"),
+            _ => false,
+        });
+        assert!(profiles, "and the route list is drawn again");
+    }
+
+    /// The headings of the list are **white**, like the settings page's group headings — same words at
+    /// the same weight as the labels under them read as one more label.
+    #[test]
+    fn the_headings_of_the_list_are_white() {
+        let (config, config_path, _library, _shelf) = scratch("headings");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let mut output = egui::Context::default().run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1400.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        for title in ["TRAINING PROFILES", "ROUTES", "SURFACE"] {
+            let colour = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == title => {
+                        Some(text.galley.job.sections[0].format.color)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{title} was not drawn"));
+            assert_eq!(
+                colour,
+                egui::Color32::WHITE,
+                "'{title}' is drawn in {colour:?}"
+            );
+        }
+    }
+
+    /// The lines about the screen — the keys, what it last said, and where the files are — are the
+    /// smallest lines on it, in the bottom-left corner ("nach links unten (mit kleinerer Schriftgröße)").
+    /// They are reserved before the list, so a long library scrolls under nothing.
+    #[test]
+    fn the_lines_about_the_screen_sit_small_in_the_bottom_left() {
+        let (config, config_path, _library, _shelf) = scratch("footnote");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.say("history: 3 ride(s) in /tmp".to_string());
+        let scale = config.ui.text_scale.clamp(0.6, 4.0);
+        // The foot is laid out from its height last frame, so the screen asks for the frame that settles
+        // it — asserted, because without it the first frame on an idle screen is what a rider would see.
+        let ctx = egui::Context::default();
+        let mut settled = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1400.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        settled.textures_delta.clear();
+        assert!(
+            ctx.has_requested_repaint(),
+            "the screen asks for the frame that settles its foot"
+        );
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1400.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        let line = |starts: &str| -> (f32, f32, f32) {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text().starts_with(starts) => Some((
+                        text.pos.x,
+                        text.pos.y + text.galley.size().y,
+                        text.galley.job.sections[0].format.font_id.size,
+                    )),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("nothing starts with {starts:?}"))
+        };
+        for starts in ["up/down choose", "history: 3 ride(s)", "library:"] {
+            let (left, bottom, size) = line(starts);
+            assert!(
+                (left - crate::ui::style::PAGE_PAD).abs() < 1.5,
+                "{starts:?} starts at x={left:.1}, the page's padding is {}",
+                crate::ui::style::PAGE_PAD
+            );
+            assert!(
+                bottom > 900.0 - 100.0,
+                "{starts:?} ends at y={bottom:.1}, not in the bottom strip of the window"
+            );
+            assert_eq!(size, crate::ui::style::FOOTNOTE_PT * scale);
+            assert!(
+                size < crate::ui::style::ROW_PT * scale,
+                "{starts:?} is {size} px, a list row is {} px",
+                crate::ui::style::ROW_PT * scale
+            );
+        }
     }
 
     /// The route list keeps the same window padding as the settings page. Read off the text the screen

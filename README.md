@@ -357,8 +357,22 @@ are riding it on** — and this is where both are made.
 up/down  choose a row (j/k work too)     enter  ride it
 1/2/3    street | gravel | mtb           +/-    difficulty, in steps of 0.05
 i        import route files              c      settings (weight, surfaces, display, gearing)
-esc      quit
+h        the ride list                   esc    quit
 ```
+
+**History** opens the same ride list the ride view shows (the table described above),
+in the place of the route list — and there it is a list you can **use**: a row that is
+picked (`enter`, a double click, or the *Ride it again* button) **rides that route
+again**. That action and the *Back* button sit at the foot of the page, which keeps its
+strip of the window whatever the list does — a hundred rides scroll, the two buttons
+never leave — and `Back`, `h` and `esc` all go to the route list, which is the one thing this list is uniquely good for, because it is the only
+place a route you have ridden can be picked up from. A ride on a built-in session is
+repeated as that session; a ride on a file is repeated from **the ride's own TCX**, which
+is the route that was ridden, exactly, and sits right next to the sidecar — so a route
+file the rider has since moved or deleted is no reason for the list to be useless. The
+surface and difficulty it starts with are the ones the screen is showing, as for any
+other ride from here. Inside a ride (`h` in the keys above) the list is read and not
+picked: `enter` there would mean ending the ride in progress.
 
 The list is the **library**: every `.gpx`/`.tcx` in `<data_dir>/routes`, parsed so a row
 shows what tells two routes apart (`17.8 km, +75 m, 2 climbs`). A file that cannot be read

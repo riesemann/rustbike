@@ -21,7 +21,6 @@ use crate::ride::{Inputs, Resistance, RideEngine, RideState};
 use crate::route::Route;
 use crate::route::climb::ClimbList;
 use crate::route::profile::{ElevationProfile, ProfileReading, ProfileSample};
-use crate::training::TrainingProfile;
 use crate::ui::map::{self, MapState, PositionMarker};
 use crate::ui::profile as profile_view;
 use crate::ui::tiles::TileStore;
@@ -626,30 +625,16 @@ pub struct RustbikeApp {
     save_failed: bool,
     /// What the export button did — the directory it wrote to, or why it failed.
     exported: Option<String>,
-    /// The ride list, loaded when it is opened (a directory scan, newest first).
-    history: Option<crate::history::History>,
+
     /// Whether the history is in the place of the map / end screen right now.
     history_open: bool,
     /// The best complete ride on **this** route, if there is one: what the ride
     /// view compares against. Reloaded when a ride is written, so a new best is
     /// the reference straight away.
     reference: Option<crate::compare::RouteReference>,
-    /// The best ride of every route in the archive, for the history list (route id
-    /// -> fastest complete ride). Filled when the list is opened.
-    references: std::collections::HashMap<String, crate::compare::RouteReference>,
-    /// The history as the table draws it: one row per ride, its cells already formatted — built when the
-    /// list is opened rather than once a frame, and empty while it is closed.
-    history_rows: Vec<HistoryRow>,
-    /// How wide every history column but the name has to be, measured from the rows themselves when the
-    /// list is first laid out (see [`history_column_widths`]). Cleared when the list is opened.
-    history_fixed: Vec<f32>,
-    /// The built-in sessions' route ids, so that a ride in the list can be recognised as one of them: a
-    /// sidecar carries the route's id and nothing else about its shape.
-    profile_ids: Vec<(String, &'static TrainingProfile)>,
-    /// The picture of a ride on a **file**, keyed by its TCX. A sidecar carries the ride's distance and
-    /// its climb but not the shape of it, so the file has to be read back — once per ride, ever, and only
-    /// the first time a list shows it.
-    history_pictures: std::collections::HashMap<PathBuf, Vec<f64>>,
+    /// The ride list, drawn in the place of the map: loaded when it is opened (`h`).
+    history: crate::ui::history::HistoryScreen,
+
     /// How *this* ride ended against the best from before it (seconds, negative =
     /// faster). Taken when the ride finishes — before the reference is reloaded, or
     /// a new best would compare against itself — and shown on the end screen.
@@ -721,142 +706,6 @@ pub struct Options {
     pub overlay: bool,
     /// `--overlay-passthrough`: let the mouse through the HUD. `None` = `[ui]` decides.
     pub overlay_passthrough: Option<bool>,
-}
-
-/// One ride as the history table draws it: the cells, already formatted, and the picture of the ride.
-///
-/// The cells are in the order of [`HISTORY_COLUMNS`] and are formatted once, when the list is opened, so
-/// that a list of a thousand rides costs what it costs once and not once a frame.
-struct HistoryRow {
-    cells: [String; HISTORY_COLUMNS.len()],
-    /// The colour the standing is written in — the ride's own standing against the best of its route, so
-    /// `best` is gold and a gap is green or orange.
-    gap_colour: Option<egui::Color32>,
-    /// The route's gradients over its distance, one per column of the picture — empty where there is no
-    /// shape to draw: a file that has gone, or one that cannot be read back.
-    picture: Vec<f64>,
-}
-
-/// The history table's columns, in the order they are drawn: the heading, and whether the values in the
-/// column are read **right-aligned**. The numbers are, so that a column can be compared down its length;
-/// when and where are read as words.
-const HISTORY_COLUMNS: [(&str, bool); 9] = [
-    ("when", false),
-    ("route", false),
-    ("distance", true),
-    ("time", true),
-    ("avg W", true),
-    ("max W", true),
-    ("bpm", true),
-    ("up", true),
-    ("gap", true),
-];
-
-/// The column that takes what the other columns leave. A row is looked up by name, but a name can be cut
-/// short and a number cannot, so the name is the one column that gives way.
-const HISTORY_NAME: usize = 1;
-/// The column the standing is written in — the one cell that carries a colour of its own.
-const HISTORY_GAP: usize = 8;
-/// The colours the standing is written in: gold for the best ride on that route, green for one that beat
-/// it, orange for one that did not.
-const HISTORY_BEST_COLOUR: egui::Color32 = egui::Color32::from_rgb(240, 205, 70);
-const HISTORY_AHEAD_COLOUR: egui::Color32 = egui::Color32::from_rgb(120, 230, 140);
-const HISTORY_BEHIND_COLOUR: egui::Color32 = egui::Color32::from_rgb(235, 140, 70);
-/// The air above and below a row's content, and the strip the floating scroll bar is given instead of
-/// taking it off the last column.
-const HISTORY_ROW_PAD_Y: f32 = 3.0;
-const HISTORY_SCROLLBAR_ROOM: f32 = 12.0;
-/// The air between two columns, between the picture and the name, and between two rows.
-const HISTORY_COLUMN_GAP: f32 = 10.0;
-const HISTORY_PICTURE_GAP: f32 = 9.0;
-const HISTORY_ROW_SPACE: f32 = 5.0;
-/// How much of the name column has to be left before the picture is worth keeping — in characters of the
-/// row's own text, because that is what is being traded away.
-const HISTORY_MIN_NAME_CHARS: f32 = 10.0;
-
-/// How wide each column of the history table has to be: the widest thing in it — its heading or any
-/// ride's value — plus the air that separates it from the next one.
-///
-/// Measured rather than guessed from a number of characters, because "2026-10-25 14:03" is sixteen narrow
-/// characters and "1:23:45" is seven wide ones, and a table whose columns line up is the whole point of
-/// it. egui keeps the laid-out text of a string around, so measuring the same ride twice is a lookup.
-fn history_column_widths(ui: &egui::Ui, rows: &[HistoryRow], font: &egui::FontId) -> Vec<f32> {
-    let width_of = |text: &str| {
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
-            .size()
-            .x
-    };
-    HISTORY_COLUMNS
-        .iter()
-        .enumerate()
-        .map(|(index, (heading, _))| {
-            if index == HISTORY_NAME {
-                return 0.0;
-            }
-            let widest = rows
-                .iter()
-                .map(|row| width_of(&row.cells[index]))
-                .fold(width_of(heading), f32::max);
-            widest + HISTORY_COLUMN_GAP
-        })
-        .collect()
-}
-
-/// One row of the table: the picture in its column, then the cells, each in its own column and each
-/// aligned the way its column says.
-#[allow(clippy::too_many_arguments)]
-fn draw_history_row(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    row: &HistoryRow,
-    widths: &[f32],
-    picture: bool,
-    font: &egui::FontId,
-    colour: egui::Color32,
-    steep_max_pct: f64,
-) {
-    let mut x = rect.left();
-    if picture {
-        // The column is reserved whether or not this ride has a picture, so that the heading row and the
-        // rides are laid out to the same widths — a table whose heading sits 73 px to the left of its
-        // values is worse than no heading at all.
-        if !row.picture.is_empty() {
-            let plate = egui::Rect::from_min_size(
-                egui::pos2(x, rect.center().y - crate::ui::profile::PREVIEW.y / 2.0),
-                crate::ui::profile::PREVIEW,
-            );
-            crate::ui::profile::preview(painter, plate, &row.picture, steep_max_pct);
-        }
-        x += crate::ui::profile::PREVIEW.x + HISTORY_PICTURE_GAP;
-    }
-    for (index, (_, right_aligned)) in HISTORY_COLUMNS.iter().enumerate() {
-        let width = widths[index];
-        let colour = match index {
-            HISTORY_GAP => row.gap_colour.unwrap_or(colour),
-            _ => colour,
-        };
-        let galley = if index == HISTORY_NAME {
-            // The one cell that is cut: a name longer than its column ends in an ellipsis instead of
-            // pushing the numbers out of the window.
-            painter.layout_job(egui::text::LayoutJob::simple(
-                row.cells[index].clone(),
-                font.clone(),
-                colour,
-                width,
-            ))
-        } else {
-            painter.layout_no_wrap(row.cells[index].clone(), font.clone(), colour)
-        };
-        let y = rect.center().y - galley.size().y / 2.0;
-        let pos = if *right_aligned {
-            egui::pos2(x + width - galley.size().x, y)
-        } else {
-            egui::pos2(x, y)
-        };
-        painter.galley(pos, galley, colour);
-        x += width;
-    }
 }
 
 impl RustbikeApp {
@@ -997,14 +846,9 @@ impl RustbikeApp {
             finished: None,
             save_failed: false,
             exported: None,
-            history: None,
             history_open: false,
             reference: None,
-            references: std::collections::HashMap::new(),
-            history_rows: Vec::new(),
-            history_fixed: Vec::new(),
-            profile_ids: Vec::new(),
-            history_pictures: std::collections::HashMap::new(),
+            history: crate::ui::history::HistoryScreen::new(),
             finish_vs_best: None,
             record_failed: false,
             nav_enabled,
@@ -2237,12 +2081,18 @@ impl RustbikeApp {
         }
         self.history_open = true;
         let dir = self.config.data_dir().join("rides");
-        match crate::history::list_rides(&dir) {
-            Ok(history) => {
-                let broken = history.unreadable.len();
+        self.history.load(&self.config, &dir);
+        match self.history.failed().map(str::to_string) {
+            Some(err) => {
+                let text = format!("cannot read the history: {err}");
+                self.note(format!("error: {text}"));
+                self.last_error = Some(text);
+            }
+            None => {
+                let broken = self.history.unreadable();
                 self.note(format!(
                     "history: {} ride(s) in {}{}",
-                    history.rides.len(),
+                    self.history.rides(),
                     dir.display(),
                     if broken > 0 {
                         format!(", {broken} unreadable")
@@ -2250,287 +2100,8 @@ impl RustbikeApp {
                         String::new()
                     }
                 ));
-                // One reference per route, for the "best"/"+0:12" marks in the list.
-                self.references = crate::compare::fastest_per_route(&history.rides);
-                self.history = Some(history);
-                self.build_history();
-            }
-            Err(err) => {
-                let text = format!("cannot read the history: {err:#}");
-                self.note(format!("error: {text}"));
-                self.last_error = Some(text);
-                self.history = None;
             }
         }
-    }
-
-    /// Everything the history table needs, worked out when the list is opened: the rows as their cells,
-    /// and the picture of every ride.
-    ///
-    /// The built-in sessions are looked up by the **route id their shape produces**, because that is what
-    /// a ride's sidecar carries: the id and nothing else about the route. The pictures of rides on files
-    /// are kept in `history_pictures` across openings, so a file is read back once ever.
-    fn build_history(&mut self) {
-        self.profile_ids = crate::training::profiles_by_route_id(&self.config.profile);
-        self.history_fixed.clear();
-
-        let Some(history) = self.history.take() else {
-            self.history_rows.clear();
-            return;
-        };
-        let units = Units::from_name(&self.config.ui.units);
-        let offset = crate::history::local_offset();
-        let mut rows = Vec::with_capacity(history.rides.len());
-        for ride in &history.rides {
-            let meta = &ride.meta;
-            let summary = &meta.summary;
-
-            // Against the best of the same route: the best ride says so, a complete ride gets its gap,
-            // and a ride that stopped early gets nothing - a shorter ride is not a faster one.
-            let mut gap = String::new();
-            let mut gap_colour = None;
-            if let Some(reference) = self.references.get(&meta.route_id) {
-                match crate::compare::standing(ride, reference) {
-                    Some(crate::compare::Standing::Best) => {
-                        gap = "best".to_string();
-                        gap_colour = Some(HISTORY_BEST_COLOUR);
-                    }
-                    Some(crate::compare::Standing::Gap(delta)) => {
-                        gap = Units::format_delta(delta);
-                        gap_colour = Some(if delta <= 0.0 {
-                            HISTORY_AHEAD_COLOUR
-                        } else {
-                            HISTORY_BEHIND_COLOUR
-                        });
-                    }
-                    None => {}
-                }
-            }
-
-            let picture = self.ride_picture(ride);
-            rows.push(HistoryRow {
-                cells: [
-                    crate::history::format_started(meta.started_at_unix, offset),
-                    meta.route_name
-                        .clone()
-                        .unwrap_or_else(|| "(unnamed route)".to_string()),
-                    units.format_distance(meta.distance_m),
-                    Units::format_duration(meta.duration_s),
-                    summary
-                        .avg_power_w
-                        .map(|watts| format!("{watts:.0}"))
-                        .unwrap_or_default(),
-                    summary
-                        .max_power_w
-                        .map(|watts| format!("{watts}"))
-                        .unwrap_or_default(),
-                    summary
-                        .avg_heart_rate_bpm
-                        .map(|beats| format!("{beats:.0}"))
-                        .unwrap_or_default(),
-                    if summary.ascent_m > 0.5 {
-                        units.format_elevation(summary.ascent_m)
-                    } else {
-                        String::new()
-                    },
-                    gap,
-                ],
-                gap_colour,
-                picture,
-            });
-        }
-        self.history_rows = rows;
-        self.history = Some(history);
-    }
-
-    /// The shape of one ride, as its picture draws it: one gradient per column.
-    ///
-    /// A ride on a built-in session is drawn from the **definition** — the same numbers the start screen's
-    /// route list draws, so a session looks the same in both lists — while a ride on a file has no
-    /// definition and no shape in its sidecar, and its own TCX has to be read back. That read is why the
-    /// file pictures are kept: a directory of rides costs what it costs once, not once per opening.
-    fn ride_picture(&mut self, ride: &crate::history::RideEntry) -> Vec<f64> {
-        if let Some((_, profile)) = self
-            .profile_ids
-            .iter()
-            .find(|(id, _)| *id == ride.meta.route_id)
-        {
-            return crate::ui::profile::preview_grades(profile.distance_m(), |distance| {
-                profile.grade_at(distance)
-            });
-        }
-        if let Some(picture) = self.history_pictures.get(&ride.tcx) {
-            return picture.clone();
-        }
-        let picture = crate::route::load::load(&ride.tcx)
-            .map(|route| {
-                let elevation = crate::route::profile::ElevationProfile::from_route(
-                    &route,
-                    &self.config.profile,
-                );
-                crate::ui::profile::preview_grades(elevation.total_distance_m, |distance| {
-                    elevation
-                        .at_distance(distance)
-                        .map(|reading| reading.gradient_pct)
-                        .unwrap_or(0.0)
-                })
-            })
-            .unwrap_or_default();
-        self.history_pictures
-            .insert(ride.tcx.clone(), picture.clone());
-        picture
-    }
-
-    /// The ride list, as a **table**: one row per archived ride, newest first — the picture of the ride,
-    /// when it was, where, and what it cost.
-    ///
-    /// It takes the whole width of the drawing area the map would have, because a table that stops halfway
-    /// across the window is a table the eye has to hunt through. Every column but the name is as wide as
-    /// the widest value in it; the name takes what is left over, and gives way — its picture first, then
-    /// its own width — when the window is narrow or the text is large. The heading row is outside the
-    /// scrolling so that a reader can see what a number is without guessing.
-    fn history_screen(&mut self, ui: &mut egui::Ui) {
-        let scale = self.config.ui.text_scale.clamp(0.6, 4.0);
-        let units = Units::from_name(&self.config.ui.units);
-        let font = egui::FontId::proportional(crate::ui::style::ROW_PT * scale);
-        let row_colour = ui.visuals().text_color();
-        let head_colour = ui.visuals().weak_text_color();
-
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("History").size(30.0 * scale).strong());
-            match &self.history {
-                Some(history) => {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} rides - {} in total",
-                            history.rides.len(),
-                            units.format_distance(history.total_distance_m())
-                        ))
-                        .size(16.0 * scale)
-                        .weak(),
-                    );
-                }
-                None => {
-                    ui.label(
-                        egui::RichText::new("the ride directory could not be read")
-                            .size(crate::ui::style::ROW_PT * scale)
-                            .color(egui::Color32::from_rgb(235, 110, 100)),
-                    );
-                }
-            }
-        });
-        ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(6.0);
-        if self.history.is_none() {
-            return;
-        }
-        if self.history_rows.is_empty() {
-            ui.label(
-                egui::RichText::new("no rides yet - a finished ride lands here")
-                    .size(crate::ui::style::ROW_PT * scale)
-                    .weak(),
-            );
-        }
-
-        // The row: as tall as the picture or the text, whichever is taller, with air around it — the same
-        // row the start screen's route list draws, because it is the same kind of line.
-        let text_height = ui
-            .painter()
-            .layout_no_wrap("0".to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
-            .size()
-            .y;
-        let row_height = crate::ui::profile::PREVIEW.y.max(text_height) + 2.0 * HISTORY_ROW_PAD_Y;
-
-        // The columns: what the numbers need, measured once for this opening, and what is left for the
-        // name. The scroll bar floats over the content in egui, so the room it needs is held back here
-        // rather than taken off the rows — the heading row and the rides have to add up to the same thing.
-        if self.history_fixed.len() != HISTORY_COLUMNS.len() {
-            self.history_fixed = history_column_widths(ui, &self.history_rows, &font);
-        }
-        let table = ui.available_width() - HISTORY_SCROLLBAR_ROOM;
-        let numbers: f32 = self.history_fixed.iter().sum();
-        let character = ui
-            .painter()
-            .layout_no_wrap(
-                "0123456789".to_owned(),
-                font.clone(),
-                egui::Color32::PLACEHOLDER,
-            )
-            .size()
-            .x
-            / 10.0;
-        let picture_width = crate::ui::profile::PREVIEW.x + HISTORY_PICTURE_GAP;
-        let picture = table - numbers - picture_width >= HISTORY_MIN_NAME_CHARS * character;
-        let mut widths = self.history_fixed.clone();
-        widths[HISTORY_NAME] =
-            (table - numbers - if picture { picture_width } else { 0.0 }).max(0.0);
-
-        let heading = HistoryRow {
-            cells: HISTORY_COLUMNS.map(|(heading, _)| heading.to_string()),
-            gap_colour: None,
-            picture: Vec::new(),
-        };
-        let (head_rect, _) =
-            ui.allocate_exact_size(egui::vec2(table, row_height), egui::Sense::hover());
-        draw_history_row(
-            ui.painter(),
-            head_rect,
-            &heading,
-            &widths,
-            picture,
-            &font,
-            head_colour,
-            self.config.profile.steep_max_pct,
-        );
-
-        // The width fills the drawing area (a table has to), the height shrinks to the rides there are —
-        // so a full list runs off the bottom as it should, and a short one leaves the foot of the screen
-        // to what is left to say.
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, true])
-            .show_rows(ui, row_height, self.history_rows.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = HISTORY_ROW_SPACE;
-                for index in range {
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(table, row_height), egui::Sense::hover());
-                    draw_history_row(
-                        ui.painter(),
-                        rect,
-                        &self.history_rows[index],
-                        &widths,
-                        picture,
-                        &font,
-                        row_colour,
-                        self.config.profile.steep_max_pct,
-                    );
-                }
-            });
-
-        // A ride that cannot be read is named, not hidden: the file is on disk, so a rider who sees the
-        // count and not the ride would ask.
-        for broken in self
-            .history
-            .as_ref()
-            .map(|history| history.unreadable.as_slice())
-            .unwrap_or(&[])
-        {
-            ui.label(
-                egui::RichText::new(format!("unreadable: {broken}"))
-                    .size(crate::ui::style::ROW_PT * scale)
-                    .color(egui::Color32::from_rgb(235, 110, 100)),
-            );
-        }
-        ui.add_space(10.0);
-        ui.label(
-            egui::RichText::new(format!(
-                "h closes this - the files live in {}",
-                self.config.data_dir().join("rides").display()
-            ))
-            .size(crate::ui::style::ROW_PT * scale)
-            .weak(),
-        );
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
@@ -3044,7 +2615,11 @@ impl RustbikeApp {
             // (it is what the rider asked for), and the ride behind it keeps
             // running - `h` closes it again.
             if self.history_open {
-                self.history_screen(ui);
+                // Read, not picked: `enter` during a ride would mean ending the ride the rider is on.
+                let action = self.history.show(ui, &self.config, false);
+                if action == crate::ui::history::HistoryAction::Close {
+                    self.history_open = false;
+                }
                 return;
             }
             // The ride is over: the end screen takes the map's place (nothing is
@@ -4359,330 +3934,6 @@ mod tests {
             stuck.config.ui.overlay_width, before,
             "the big window is not the HUD's size, so nothing about it is written to the config"
         );
-    }
-
-    /// A ride in the history is a line in a list, exactly like a route on the start screen — "die
-    /// Einträge der History genau so groß darstellen, wie jetzt bei der Streckenauswahl". Both take the
-    /// size from one constant precisely so that this stays true; this reads what the history really
-    /// draws, so a number typed in by hand again fails here.
-    #[test]
-    fn a_history_row_is_as_big_as_a_route_row() {
-        let config = test_config("history-row-size");
-        let rides = config.data_dir().join("rides");
-        std::fs::create_dir_all(&rides).expect("the rides directory");
-        let mut meta = crate::record::RideMeta::new(
-            "route".into(),
-            Some("Flat Loop".into()),
-            1_700_000_000.0,
-            1.0,
-            true,
-            1200.0,
-            100.0,
-        );
-        meta.distance_m = 12_000.0;
-        meta.summary = crate::record::RideSummary {
-            samples: 15,
-            ..crate::record::RideSummary::default()
-        };
-        std::fs::write(
-            rides.join("ride-1.meta.json"),
-            serde_json::to_string(&meta).expect("serialise the sidecar"),
-        )
-        .expect("write the sidecar");
-        std::fs::write(rides.join("ride-1.tcx"), "<TrainingCenterDatabase/>")
-            .expect("write a stand-in tcx");
-
-        let mut root = Root::new(config, Options::default());
-        root.begin_profile(&crate::training::PROFILES[0]);
-        let mut app = root.ride.take().expect("the ride is up");
-        app.toggle_history();
-        assert!(app.history.is_some(), "the sidecar is read");
-
-        let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::pos2(0.0, 0.0),
-                    egui::vec2(1400.0, 900.0),
-                )),
-                ..Default::default()
-            },
-            |ui| app.history_screen(ui),
-        );
-        output.textures_delta.clear();
-
-        let row = output
-            .shapes
-            .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) if text.galley.text().contains("Flat Loop") => Some(text),
-                _ => None,
-            })
-            .expect("the ride's row");
-        let drawn = row.galley.job.sections[0].format.font_id.size;
-        let scale = app.config.ui.text_scale.clamp(0.6, 4.0);
-        assert_eq!(
-            drawn,
-            crate::ui::style::ROW_PT * scale,
-            "the history row is {drawn} px; a route row is ROW_PT * text_scale"
-        );
-    }
-
-    /// A sidecar in a scratch rides directory, so that a list of rides can be rendered without riding one.
-    fn write_ride(
-        rides: &std::path::Path,
-        stem: &str,
-        name: &str,
-        route_id: &str,
-        started: f64,
-        distance_m: f64,
-    ) {
-        let mut meta = crate::record::RideMeta::new(
-            route_id.into(),
-            Some(name.into()),
-            started,
-            1.0,
-            true,
-            1200.0,
-            100.0,
-        );
-        meta.distance_m = distance_m;
-        meta.summary = crate::record::RideSummary {
-            samples: 15,
-            avg_power_w: Some(187.0),
-            max_power_w: Some(412),
-            avg_heart_rate_bpm: Some(142.0),
-            ascent_m: 300.0,
-            ..crate::record::RideSummary::default()
-        };
-        std::fs::write(
-            rides.join(format!("{stem}.meta.json")),
-            serde_json::to_string(&meta).expect("serialise the sidecar"),
-        )
-        .expect("write the sidecar");
-        std::fs::copy(fixture("route.gpx"), rides.join(format!("{stem}.tcx")))
-            .expect("stand in a route for the ride");
-    }
-
-    /// The history is a **table**: the numbers line up so that a column can be read down its length, the
-    /// headings say what a column is, the table takes the whole width of the drawing area, and every row
-    /// carries the picture of the ride that was ridden.
-    #[test]
-    fn the_history_table_lines_its_columns_up_and_fills_the_area() {
-        let config = test_config("history-table");
-        let rides = config.data_dir().join("rides");
-        std::fs::create_dir_all(&rides).expect("the rides directory");
-        // One ride on a built-in session (recognised by its route id, drawn from the definition) and one
-        // on a file (whose shape has to be read back out of its TCX).
-        let profile_id = crate::training::profiles_by_route_id(&config.profile)
-            .into_iter()
-            .find(|(_, profile)| profile.name.starts_with("Flat"))
-            .map(|(id, _)| id)
-            .expect("the flat session");
-        write_ride(
-            &rides,
-            "ride-flat",
-            "Flat 20 km",
-            &profile_id,
-            1_700_000_000.0,
-            20_000.0,
-        );
-        write_ride(
-            &rides,
-            "ride-file",
-            "Somewhere",
-            "not-a-profile",
-            1_600_000_000.0,
-            5_400.0,
-        );
-
-        let mut root = Root::new(config, Options::default());
-        root.begin_profile(&crate::training::PROFILES[0]);
-        let mut app = root.ride.take().expect("the ride is up");
-        app.toggle_history();
-        let rows = app.history_rows.len();
-        assert_eq!(rows, 2, "both sidecars are read");
-
-        let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::pos2(0.0, 0.0),
-                    egui::vec2(1400.0, 900.0),
-                )),
-                ..Default::default()
-            },
-            |ui| app.history_screen(ui),
-        );
-        output.textures_delta.clear();
-
-        let texts: Vec<&egui::epaint::TextShape> = output
-            .shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) => Some(text),
-                _ => None,
-            })
-            .collect();
-        let find = |needle: &str| -> Vec<&egui::epaint::TextShape> {
-            texts
-                .iter()
-                .filter(|text| text.galley.text() == needle)
-                .copied()
-                .collect()
-        };
-        let plates: Vec<egui::Rect> = output
-            .shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect)
-                    if rect.fill == crate::ui::profile::PREVIEW_BG
-                        && (rect.rect.size() - crate::ui::profile::PREVIEW).length() < 1.0 =>
-                {
-                    Some(rect.rect)
-                }
-                _ => None,
-            })
-            .collect();
-
-        // Every ride has its picture: one from the built-in definition, one read back out of the TCX.
-        assert_eq!(plates.len(), rows, "one picture per ride: {plates:?}");
-
-        // The headings say what the columns are ...
-        for heading in [
-            "when", "route", "distance", "time", "avg W", "max W", "bpm", "up", "gap",
-        ] {
-            assert_eq!(find(heading).len(), 1, "the heading {heading:?} is missing");
-        }
-        // ... and the numbers are right-aligned: the two rides' distances end on the same edge, which is
-        // the whole reason for a table.
-        let distances = find("20.00 km");
-        let other = find("5.40 km");
-        assert_eq!(
-            (distances.len(), other.len()),
-            (1, 1),
-            "both distances are drawn"
-        );
-        let right = |text: &egui::epaint::TextShape| text.pos.x + text.galley.size().x;
-        assert!(
-            (right(distances[0]) - right(other[0])).abs() < 0.5,
-            "the distance column is not aligned: {} and {}",
-            right(distances[0]),
-            right(other[0])
-        );
-        // The rides are named with the same left edge, and the name column starts to the right of the
-        // picture that belongs to it.
-        let names = find("Somewhere");
-        assert_eq!(names.len(), 1, "the file ride is named");
-        assert!(
-            names[0].pos.x >= plates[0].right(),
-            "the name starts at {}, the picture ends at {}",
-            names[0].pos.x,
-            plates[0].right()
-        );
-        // The table runs to the right edge of the drawing area, give or take the strip kept free for the
-        // floating scroll bar.
-        let widest = texts.iter().map(|text| right(text)).fold(0.0f32, f32::max);
-        // The screen is rendered on its own, so its drawing area is the whole window, less the strip kept
-        // free for the scroll bar: the table has to reach into it, not stop where its text happens to end.
-        let area = 1400.0 - crate::app::HISTORY_SCROLLBAR_ROOM;
-        assert!(
-            widest > area - 8.0,
-            "the table stops at {widest:.1} in {area:.1} of area"
-        );
-    }
-
-    /// What the list says when there is nothing in it, or when a ride cannot be read, is the **same size
-    /// as the rows around it** — they are lines of the same list, and a message twice the size of the list
-    /// it interrupts is a message that shouts.
-    #[test]
-    fn the_history_list_speaks_at_the_size_of_its_rows() {
-        let config = test_config("history-messages");
-        let rides = config.data_dir().join("rides");
-        std::fs::create_dir_all(&rides).expect("the rides directory");
-        // One ride that can be read and one sidecar that cannot: both messages have to be in the list.
-        write_ride(
-            &rides,
-            "ride-good",
-            "Somewhere",
-            "not-a-profile",
-            1_700_000_000.0,
-            12_400.0,
-        );
-        std::fs::write(rides.join("ride-broken.meta.json"), "{ not a sidecar")
-            .expect("write a sidecar that cannot be read");
-
-        let mut root = Root::new(config, Options::default());
-        root.begin_profile(&crate::training::PROFILES[0]);
-        let mut app = root.ride.take().expect("the ride is up");
-        app.toggle_history();
-
-        let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::pos2(0.0, 0.0),
-                    egui::vec2(1400.0, 900.0),
-                )),
-                ..Default::default()
-            },
-            |ui| app.history_screen(ui),
-        );
-        output.textures_delta.clear();
-
-        let scale = app.config.ui.text_scale.clamp(0.6, 4.0);
-        let size_of = |starts: &str| -> f32 {
-            output
-                .shapes
-                .iter()
-                .find_map(|clipped| match &clipped.shape {
-                    egui::Shape::Text(text) if text.galley.text().starts_with(starts) => {
-                        Some(text.galley.job.sections[0].format.font_id.size)
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("nothing in the list starts with {starts:?}"))
-        };
-        assert_eq!(
-            size_of("unreadable:"),
-            crate::ui::style::ROW_PT * scale,
-            "an unreadable ride is named at the size of the rides around it"
-        );
-        assert_eq!(
-            size_of("Somewhere"),
-            crate::ui::style::ROW_PT * scale,
-            "and a ride that could be read is the same size"
-        );
-
-        // And an empty list says so at the same size, rather than in a headline.
-        let empty = test_config("history-empty");
-        std::fs::create_dir_all(empty.data_dir().join("rides")).expect("the rides directory");
-        let mut root = Root::new(empty, Options::default());
-        root.begin_profile(&crate::training::PROFILES[0]);
-        let mut app = root.ride.take().expect("the ride is up");
-        app.toggle_history();
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::pos2(0.0, 0.0),
-                    egui::vec2(1400.0, 900.0),
-                )),
-                ..Default::default()
-            },
-            |ui| app.history_screen(ui),
-        );
-        output.textures_delta.clear();
-        let empty_size = output
-            .shapes
-            .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) if text.galley.text().starts_with("no rides yet") => {
-                    Some(text.galley.job.sections[0].format.font_id.size)
-                }
-                _ => None,
-            })
-            .expect("the empty list says so");
-        assert_eq!(empty_size, crate::ui::style::ROW_PT * scale);
     }
 
     /// The end screen's buttons carry the same shape as everywhere else — the export in amber, history

@@ -223,6 +223,21 @@ impl Variant {
 /// The air a screen keeps from its window's own edges.
 pub const PAGE_PAD: f32 = 22.0;
 
+/// The size of a page's small print, in points before the rider's own scaling: the keys a screen answers
+/// to, where its files live, which file a save writes. The smallest line a page has, on purpose — a
+/// rider looks for it once.
+pub const FOOTNOTE_PT: f32 = 10.0;
+
+/// A heading that groups what comes under it. **White**, not the weak grey it used to be: it is a
+/// screen's structure, and at the same weight as the field labels under it, it read as one more label.
+pub fn section_label(ui: &mut Ui, title: &str, scale: f32) {
+    ui.label(
+        egui::RichText::new(title)
+            .color(Color32::WHITE)
+            .size(13.0 * scale),
+    );
+}
+
 /// The text size of **one line in a list** — a route on the start screen, a ride in the history —
 /// before the rider's own scaling. The smallest size the app uses on purpose: a list is long, the
 /// rider is looking for a line and not reading it, and the two lists that use it have to look like the

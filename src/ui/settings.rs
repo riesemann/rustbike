@@ -407,10 +407,6 @@ impl SettingsScreen {
     }
 }
 
-/// The size of the page's footnote, in points before the page's own text scaling: the smallest line on
-/// the page, under both the form's labels (Bootstrap's root) and the help texts beside the fields.
-const FOOTNOTE_PT: f32 = 10.0;
-
 /// The page's footnote: which file a save writes, and that it only writes what changed. Smaller than
 /// everything else on purpose — it is the small print of the page, and the one line a rider looks for
 /// once.
@@ -423,20 +419,15 @@ impl SettingsScreen {
                 self.path.display()
             ))
             .weak()
-            .size(FOOTNOTE_PT * scale),
+            .size(crate::ui::style::FOOTNOTE_PT * scale),
         );
     }
 }
 
-/// A group heading on the page. **White**, not the weak grey it used to be: it is the page's structure,
-/// not another field label, and at the same weight as the labels it read as one.
+/// A group heading on the page, with the air the form wants around it.
 fn section(ui: &mut Ui, title: &str, scale: f32) {
     ui.add_space(12.0);
-    ui.label(
-        RichText::new(title)
-            .color(egui::Color32::WHITE)
-            .size(13.0 * scale),
-    );
+    crate::ui::style::section_label(ui, title, scale);
     ui.add_space(4.0);
 }
 
