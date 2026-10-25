@@ -169,6 +169,12 @@ impl StartScreen {
     }
 
     /// The surface this ride will be on.
+    /// The config as this screen has it: the settings page writes into *this* copy, so it is what a
+    /// ride started from here has to be built from (see `Root::ride_this`).
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
     pub fn kind(&self) -> SurfaceKind {
         self.kind
     }
