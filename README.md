@@ -36,6 +36,13 @@ Milestones (see the project notes in the Obsidian wiki):
 * **M5** Strava upload
 * **M6** Windows/macOS builds
 
+## Documentation
+
+* [docs/](docs/) — the index of everything that is too long for this file.
+* [Home Assistant](docs/home-assistant.md) — rustbike as an MQTT device: the entity list, what
+  is published and when, and a ready-to-paste automation that runs a fan from the pedalled
+  watts.
+
 ## Building
 
 ```sh
