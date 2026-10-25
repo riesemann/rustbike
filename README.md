@@ -38,15 +38,18 @@ Milestones (see the project notes in the Obsidian wiki):
 
 ## Documentation
 
-The user manual lives in [`docs/`](docs/) — start at its [index](docs/README.md):
+The user manual lives in [`docs/`](docs/) — start at its [index](docs/README.md). The rest of
+this file is not a manual: it is the project's own account of how the app works and why, written
+for whoever reads the code.
 
-* [Using the app](docs/views/README.md) — the app view by view: route list, ride, navigation,
-  HUD, history, end of a ride, settings.
+
 * [Getting started](docs/getting-started.md) — what you need, build, first ride, where the data lives.
 * [Routes](docs/routes.md) — GPX/TCX, the routes directory, and the built-in training profiles.
 * [Configuration](docs/configuration.md) — the config file, section by section.
 * [Home Assistant](docs/home-assistant.md) — rustbike as an MQTT device, plus a ready-to-paste
   automation that runs a fan from the pedalled watts.
+* [Using the app](docs/views/README.md) — the app view by view: route list, ride, navigation,
+  HUD, history, end of a ride, settings.
 * [Troubleshooting](docs/troubleshooting.md) — trainer, strap, shifting, map, HUD.
 
 ## Building

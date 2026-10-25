@@ -18,6 +18,19 @@ If you resize it by hand, that size is written back into the config and the full
 previous size back on the way out. The numbers inside scale with `[ui] text_scale`; how
 transparent the window is is a constant, not a key.
 
+**Putting it over a video** — the app does the first half, the desktop the second:
+
+* The HUD is a borderless window, so your desktop resizes and moves it: with KWin's defaults,
+  **Alt + right-drag** resizes it and **Alt + left-drag** moves it. The plate is a drag handle
+  too, unless click-through is on.
+* **Staying above another window is a desktop setting, not a flag.** Under Wayland the window
+  level call the app makes is an empty function body — it asks and nothing happens. In KDE:
+  *System Settings → Window Management → Window Rules → New*, window title *is*
+  `rustbike overlay`, then *Keep above other windows* → *Force* → *Yes*.
+* **A fullscreen video covers it.** KWin puts fullscreen windows in a layer above the "above"
+  layer, so run the video **borderless/maximized** instead — to the eye the same thing, one
+  layer lower. On a second monitor none of this is needed.
+
 **Click-through** is deliberate and off by default: `[ui] overlay_passthrough = true` makes the
 window take no mouse input at all, which is the point of laying it over a video — with the cost
 that the *Full view* button cannot be clicked and the window cannot be dragged. With it on, `t`
