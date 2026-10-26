@@ -30,10 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the screen's status line, so it is on the home screen's foot when the rider goes back.
 - **The picked route is the one line in white, with a small blue triangle in front of it**, instead of one
   more grey field label: it is the answer the whole screen is for. The triangle is painted, not typed —
-  egui's default font set has no arrow — and wears the palette's blue, the tone the map's position marker
-  has. In the foot, the ride stays on the left and what is about the *app* rather than about this ride
+  egui's default font set has no arrow — sits a shade below the line's centre, and wears the same blue the
+  chosen surface chip is filled with. In the foot, the ride stays on the left and what is about the *app* rather than about this ride
   (*Config*, *Quit*) sits at the right end; the settings page's foot is split the same way (*Save* left;
   *Import routes* and *Back* right).
+- **Headings keep more air, from one place.** A group heading now draws its own breathing room above and
+  below itself (`style::HEADING_ABOVE_PT` / `HEADING_BELOW_PT`), and a page title its own gap
+  (`TITLE_GAP_PT`) — so "Route", "Surface" and the form's groups are the same distance from what they name
+  on every page, instead of each call site guessing.
 - **Every page of the start screen — home, picker, settings, ride list — is laid out the same way.**
   One window padding, one set of text tiers (`TITLE_PT` heading, `CONTROL_PT` button, `BODY_PT` prose,
   `ROW_PT` list row, `FOOTNOTE_PT` small print), and a page's action beside its `Back (esc)` button

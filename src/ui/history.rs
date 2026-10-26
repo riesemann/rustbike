@@ -389,7 +389,7 @@ impl HistoryScreen {
                 .weak(),
             );
         });
-        ui.add_space(10.0);
+        ui.add_space(crate::ui::style::TITLE_GAP_PT * scale);
         ui.separator();
         ui.add_space(6.0);
         if self.failed.is_some() {

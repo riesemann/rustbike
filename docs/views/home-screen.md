@@ -16,7 +16,8 @@ surface, start**.
   list belongs with the other two. None of the three rides anything by itself: each hands its route
   back here, and *Start ride* is the one place a ride begins.
 * **Route** — what was picked, as one line in **white** with a small blue triangle in front of it
-  (name, distance, metres climbed); the blue is the app's own, the tone the map's position marker has. Until something is picked it says so in the weak grey of a field label,
+  (name, distance, metres climbed). The triangle wears the same blue as the chosen surface chip, so
+  "this is the one" is one colour on the whole screen. Until something is picked it says so in the weak grey of a field label,
   and *Start ride* is not enabled.
 * **Surface** — which surface the ride is ridden on (`1` street, `2` gravel, `3` mtb). It is a
   setting, not a filter: it decides how much resistance the surface costs.

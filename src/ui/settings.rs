@@ -296,6 +296,7 @@ impl SettingsScreen {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Settings").size(TITLE_PT * scale).strong());
         });
+        ui.add_space(crate::ui::style::TITLE_GAP_PT * scale);
 
         // The form is one centred block: the label column right-aligned against a fixed column
         // width, the control after it — which is what makes the second column read as one line down
@@ -543,11 +544,11 @@ fn foot(ui: &mut Ui, path: &str, scale: f32) -> (bool, bool, bool) {
     (save, import, back)
 }
 
-/// A group heading on the page, with the air the form wants around it.
+/// A group heading on the page. The air around it comes from [`crate::ui::style::section_label`], which
+/// every page uses — one number for every heading in the app, so the form's groups breathe like the home
+/// screen's sections.
 fn section(ui: &mut Ui, title: &str, scale: f32) {
-    ui.add_space(12.0);
     crate::ui::style::section_label(ui, title, scale);
-    ui.add_space(4.0);
 }
 
 /// The form's geometry. The label column, the gap and the control column make up a block of a *known*

@@ -274,14 +274,33 @@ pub fn status_error(ui: &mut Ui, text: &str, scale: f32) {
     );
 }
 
-/// A heading that groups what comes under it. **White**, not the weak grey it used to be: it is a
-/// screen's structure, and at the same weight as the field labels under it, it read as one more label.
+/// How much air a **group heading** keeps above and below itself, in points before the rider's own
+/// scaling.
+///
+/// [`section_label`] draws it, so every heading on every page keeps the same distance from what is above
+/// it and from the row it names — "generell etwas mehr Abstand zu allen Titeln verwenden (einheitlich)".
+/// A page that adds its own `add_space` around a heading is the page that will end up with a second
+/// number.
+pub const HEADING_ABOVE_PT: f32 = 18.0;
+/// The air between a heading and the first thing under it. Larger than a row gap on purpose: a heading
+/// belongs to what follows it, and at a row's distance it read as part of the line above.
+pub const HEADING_BELOW_PT: f32 = 10.0;
+
+/// The air under a **page title** (the screen's own heading, [`TITLE_PT`]), before its content or the
+/// rule that separates it from it.
+pub const TITLE_GAP_PT: f32 = 16.0;
+
+/// A heading that groups what comes under it, with the air that belongs to one. **White**, not the weak
+/// grey it used to be: it is a screen's structure, and at the same weight as the field labels under it, it
+/// read as one more label.
 pub fn section_label(ui: &mut Ui, title: &str, scale: f32) {
+    ui.add_space(HEADING_ABOVE_PT * scale);
     ui.label(
         egui::RichText::new(title)
             .color(Color32::WHITE)
             .size(13.0 * scale),
     );
+    ui.add_space(HEADING_BELOW_PT * scale);
 }
 
 /// The text size of **one line in a list** — a route on the start screen, a ride in the history —

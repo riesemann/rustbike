@@ -1019,16 +1019,14 @@ impl StartScreen {
                             .weak(),
                     );
                 });
-                ui.add_space(16.0 * scale);
+                ui.add_space(crate::ui::style::TITLE_GAP_PT * scale);
                 ui.separator();
-                ui.add_space(10.0 * scale);
 
                 // --- the route -------------------------------------------------------
                 // One button per way to a route, and what was picked from them. The two pickers are the
                 // screen's own front doors and hand the choice back here; the ride list is the third way,
                 // because a route that has been ridden is a route the rider can pick up again.
                 crate::ui::style::section_label(ui, "ROUTE", scale);
-                ui.add_space(4.0);
                 let picked = self.choice.is_some();
                 let summary = self.choice_summary();
                 if picked {
@@ -1036,8 +1034,11 @@ impl StartScreen {
                     // line in white with the app's own route marker in front of it — not one more grey
                     // field label. The marker is **painted**: egui's default font set has no arrow, and a
                     // typed "→" arrives as a box.
+                    // The marker wears the **selection** tone of this screen — the same blue the chosen
+                    // surface chip is filled with — so "this is the one" is one colour wherever it appears.
+                    let marker_colour = ui.visuals().selection.bg_fill;
                     ui.horizontal(|ui| {
-                        route_marker(ui, BODY_PT * scale, crate::ui::style::BLUE);
+                        route_marker(ui, BODY_PT * scale, marker_colour);
                         ui.label(
                             RichText::new(summary)
                                 .size(BODY_PT * scale)
@@ -1076,15 +1077,13 @@ impl StartScreen {
                     self.open_picker(kind);
                 }
 
-                ui.add_space(12.0 * scale);
-                ui.separator();
                 ui.add_space(10.0 * scale);
+                ui.separator();
 
                 // --- the surface -----------------------------------------------------
                 // The same three choices as everywhere else, in the same order, with the key that picks
                 // each one printed on its own label.
                 crate::ui::style::section_label(ui, "SURFACE", scale);
-                ui.add_space(4.0);
                 let mut picked_surface: Option<SurfaceKind> = None;
                 ui.horizontal(|ui| {
                     for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
@@ -1169,7 +1168,7 @@ impl StartScreen {
                     ui.label(RichText::new(kind.title()).size(TITLE_PT * scale).strong());
                     ui.label(RichText::new(kind.note()).size(BODY_PT * scale).weak());
                 });
-                ui.add_space(10.0);
+                ui.add_space(crate::ui::style::TITLE_GAP_PT * scale);
                 ui.separator();
                 ui.add_space(6.0);
 
@@ -1285,6 +1284,10 @@ fn route_marker(ui: &mut Ui, line_height: f32, colour: Color32) {
         egui::vec2(height * MARKER_ASPECT, height),
         egui::Sense::hover(),
     );
+    // A shade below the row's centre ("bitte das Dreieck etwas weiter runter"): a line of text sits on its
+    // baseline, so its visual middle is below the middle of its box, and a marker centred on the box floats
+    // above the words it belongs to.
+    let rect = rect.translate(egui::vec2(0.0, line_height * MARKER_DROP));
     if ui.is_rect_visible(rect) {
         ui.painter().add(egui::Shape::convex_polygon(
             vec![
@@ -1303,6 +1306,8 @@ fn route_marker(ui: &mut Ui, line_height: f32, colour: Color32) {
 /// against the same number the drawing uses.
 const MARKER_OF_LINE: f32 = 0.62;
 const MARKER_ASPECT: f32 = 0.68;
+/// How far below the row's centre the marker sits, as a fraction of the line's height.
+const MARKER_DROP: f32 = 0.14;
 
 /// The air a route row keeps inside itself, and between its picture and the name.
 const ROW_PAD: egui::Vec2 = egui::vec2(6.0, 3.0);
@@ -1572,13 +1577,16 @@ mod tests {
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
-        let frame = |screen: &mut StartScreen| {
+        // The tone the screen's own style calls "selected" — the fill of the chosen surface chip.
+        let mut selection = egui::Color32::TRANSPARENT;
+        let mut frame = |screen: &mut StartScreen| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(rect),
                     ..Default::default()
                 },
                 |ui| {
+                    selection = ui.visuals().selection.bg_fill;
                     let _ = screen.ui(ui);
                 },
             );
@@ -1643,9 +1651,9 @@ mod tests {
             tip.x
         );
         assert_eq!(
-            colour,
-            crate::ui::style::BLUE,
-            "it wears the app's blue, the tone the map's position marker has"
+            colour, selection,
+            "it wears the same blue as the chosen surface chip — \"die gleiche Farbe … wie das blau der \
+             Untergrundwahl\""
         );
         assert!(
             height < BODY_PT * 1.6,
