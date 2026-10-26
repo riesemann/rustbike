@@ -431,11 +431,17 @@ becomes the ride by being picked on its own page and named here, which is why th
 
 **A picker is a page of its own**, in the place of the home screen:
 
-* **Real route** (`r`) — your own files: every `.gpx`/`.tcx` in `<data_dir>/routes`, parsed so a row
-  shows what tells two routes apart (`17.8 km, +75 m, 2 climbs`). A file that cannot be read is listed
+* **Real route** (`r`) — your own files: every `.gpx`/`.tcx` in `<data_dir>/routes`, in a table that says
+  what tells two routes apart — the distance, the ascent, how many climbs, and, for a file that carries
+  the clock of the ride it was recorded on, the day and the duration. A file that cannot be read is listed
   *with the reason* instead of silently going missing, and picking it says why rather than opening a ride
   over it. The picker opens on the first route that can actually be ridden.
 * **Virtual route** (`v`) — the built-in sessions described below: no file, no place, just a shape.
+
+Both are **tables**, drawn by the same code as the ride list: a picture of the route, the name in the one
+column that gives way, and the numbers right-aligned beside it under a heading row. A date and a duration
+only appear where the files have them — a route drawn by hand carries no timestamps, and a column of
+dashes would only take room from the name.
 
 `up`/`down` (or `j`/`k`) read the list, `enter` — or a double click, or the *Choose* button — takes the
 row the cursor is on and goes **back to the home screen** with it, and `esc` (or the *Back* button) goes

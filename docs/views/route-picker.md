@@ -24,6 +24,11 @@ line up in one place and not in another.
   the ascent. No file, no place, just a shape — and the session's own sentence on hover, where a table
   has no column for it.
 
+The **width** follows what the columns are worth: the real-route table runs the full width of the
+drawing area, as the ride list does, because its six columns and the name that is the point of the list
+earn it; the sessions' three columns stop at a measured width, because stretched across a wide window
+their numbers would sit a hand's width away from the names they belong to.
+
 **What you can do**
 
 | Key / mouse | Does |
@@ -34,9 +39,9 @@ line up in one place and not in another.
 | `esc`, the *Back* button | back to the home screen, nothing taken |
 
 The picker opens on a row that can actually be ridden (the first readable file, or the first
-session), and the cursor's row is the one the plate marks. The heading carries the kind of route, and the status line at the bottom left carries the
-keys and the two directories — including where routes are imported from, which now lives on the
-[settings page](settings-page.md).
+session), and the cursor's row is the one the plate marks. The heading carries the kind of route, and
+the status line at the bottom left carries the keys and the two directories — including where routes
+are imported from, which now lives on the [settings page](settings-page.md).
 
 Taking a route is not starting one: the home screen names what was picked, and *Start ride* there
 asks before anything begins. The ride list is the third picker in this sense — `enter` on one of its

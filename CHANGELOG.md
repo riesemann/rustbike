@@ -22,9 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   drawing as the ride list, not a second one. `ui::table` now owns that drawing for all three lists
   (columns, measured widths, the picked plate, the hit test), so the ride list and the pickers cannot
   drift apart. A file that cannot be read is a row in the fault colour with the reason on hover; a
-  session's own note is the row's tooltip, because a table has no column for a sentence. The pickers'
-  table stops at a comfortable width instead of the window's edge: with three columns, numbers pushed to
-  the far right would sit a hand's width away from the names they belong to.
+  session's own note is the row's tooltip, because a table has no column for a sentence. The fields keep
+  twice the horizontal air they had — a value that touches the plate's edge reads as clipped, and two
+  neighbouring numbers need a gap before they can be told apart — and the row holds an inset of its own
+  at both ends. The **real-route table runs the full width**, like the ride list's, because its six
+  columns and the name that is the point of the list earn it; the sessions' three columns stop at a
+  measured width, because stretched across a wide window they would put their numbers a hand's width
+  away from the names they belong to.
 - **The start screen is a home screen with a picker per kind of route.** It opens on one page that
   offers the two ways into a route — **Real route** (`r`, the rider's own GPX/TCX files) and
   **Virtual route** (`v`, the built-in sessions) — and each opens a **picker** of its own: one list,

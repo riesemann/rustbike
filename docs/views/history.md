@@ -10,6 +10,10 @@ name, the date, the distance, the moving time, the heart rate and the power. The
 stays put while the rows scroll, and the numbers are right-aligned so that a column can be read
 down its lengths.
 
+This is the reference the two route pickers are drawn by: the drawing itself lives in
+`src/ui/table.rs` and all three lists use it, so a column cannot line up here and not there. What a
+list decides is its own columns and what each row carries — see [route-picker.md](route-picker.md).
+
 **Where the rows come from**: the rides directory, each row read from the ride's own files —
 there is no second index anywhere that could disagree with what is on disk. The preview comes
 from the built-in profile when the ride was one, otherwise from the ride's own recorded track

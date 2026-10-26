@@ -30,6 +30,12 @@ that screen's keys do, where its files live, what it last did — and a fault in
 fault is written in), and **boxes** that ask before something happens. Every box puts `OK` at
 its **left** edge and the way out at its right, in every view.
 
+**Every list in the app is a table**, and there is one table: `src/ui/table.rs` draws the ride list and both
+route pickers — declared columns, widths measured from the values rather than guessed, the numbers
+right-aligned so a column can be read down its length, the name as the one column that gives way (cut with
+an ellipsis), a heading row outside the scroll area, and a row that is one clickable thing with the plate
+every other list draws. A list decides *what* a row carries, never how a table looks.
+
 Three more things the pages of the start screen share, so that they read as one app rather than four:
 the same window padding and the same text tiers (a page's heading, a button, a page's own prose, a
 list row, the small print); a page's **action and its `Back (esc)` button in the same bottom strip**,

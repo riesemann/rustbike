@@ -30,6 +30,12 @@ For each route the app builds, once:
 * a **100 m distance raster** (`bin_size_m`), which is what the progress bar and the
   best-time comparison use.
 
+If the file carries **timestamps** — a TCX course, a recorded ride, a GPX exported from one — the
+route also knows **when** it started and **how long** the file says it took (first trackpoint to
+last). Both are shown in the route picker. A route drawn by hand in a planner has no timestamps, and
+then neither is invented: the ride's pace comes from `cruise_speed_kmh` instead. The duration is
+only read when **every** point has a time, the same rule the ride simulation applies.
+
 The values above are configuration, not code: if a route is described in a way that does not
 match what it looks like, those are the numbers to change. The steepest gradient the colour
 ramp shows at full strength is `steep_max_pct`.
