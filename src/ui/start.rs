@@ -73,6 +73,19 @@ impl Kind {
         }
     }
 
+    /// How wide this kind's table may get — `f32::INFINITY` for a table that runs the whole width.
+    ///
+    /// The rider's own routes do: they carry a date, a distance, a time, an ascent and a climb count, and the
+    /// name that is the point of the list gets the room the numbers leave. The built-in sessions carry three
+    /// columns and no date; stretched across a wide window, their numbers would sit a hand's width from the
+    /// names they belong to, which reads as broken alignment rather than as air.
+    fn table_width(self, columns: usize, scale: f32) -> f32 {
+        match self {
+            Kind::Real => f32::INFINITY,
+            Kind::Virtual => (columns as f32 * PICKER_COLUMN_W).max(PICKER_TABLE_MIN_W) * scale,
+        }
+    }
+
     /// The sentence under the heading.
     fn note(self) -> &'static str {
         match self {
@@ -1212,9 +1225,11 @@ impl StartScreen {
                         ui.visuals().text_color(),
                         ui.visuals().weak_text_color(),
                         self.config.profile.steep_max_pct,
-                        // As wide as its columns need: the ride list's tables are measured, not guessed,
-                        // and a picker of six columns is wider than one of three.
-                        (columns.len() as f32 * PICKER_COLUMN_W).max(PICKER_TABLE_MIN_W) * scale,
+                        // The rider's own routes run the whole width, as the ride list's table does — with
+                        // six columns and a date in them, they earn it. The built-in sessions do not: three
+                        // columns stretched across the window would put their numbers a hand's width away
+                        // from the names they belong to.
+                        kind.table_width(columns.len(), scale),
                         &mut self.picker_widths,
                     );
                     if let Some(row) = outcome.clicked {
@@ -1425,9 +1440,8 @@ const HOME_KEYS: &str = "r real route   v virtual route   1/2/3 surface   +/- di
 /// What a picker answers to.
 const PICKER_KEYS: &str = "up/down choose   enter take it   esc back";
 
-/// How wide a picker's table may get: per column, before the rider's scaling. A table stretched across the
-/// whole window puts its numbers a hand's width from the names they belong to, so it is given one column's
-/// worth each and no more — with a floor, because three columns still need room for a name.
+/// How wide a picker's table may get, per column, before the rider's scaling — with a floor, because three
+/// columns still need room for a name.
 const PICKER_COLUMN_W: f32 = 118.0;
 const PICKER_TABLE_MIN_W: f32 = 430.0;
 
