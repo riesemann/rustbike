@@ -33,6 +33,11 @@ instantly — a route's gradient wobbles, and a camera that snapped with it woul
 the whole picture is built from the horizon's own place, the floor, the road and the signs all move with it
 and stay in agreement.
 
+The road's two edges meet **two pixels below** the horizon — on the line itself the road reads as a triangle
+glued to the sky. That point is not placed by hand: it is the distance whose projection lands exactly there
+(`ground_h * NEAR_M / 2`), so the edges keep their slope and stay on the same projection as the floor and the
+signs. The floor's lanes hang from the same point.
+
 The perspective is one projection used for everything — the road's edges, the lines, the signs: a point
 `z` metres ahead stands `near / z` of the way from the horizon down to the near edge of the ground, where
 `near` (3 m) is the distance that bottom edge stands for. Because there is one projection, the road, the

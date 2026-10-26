@@ -65,9 +65,12 @@ const LINE_EVERY_M: f32 = 2.5;
 /// How many floor lines are drawn: enough to reach the haze at the horizon (250 m) without drawing thousands
 /// where they would overlap into a solid band anyway.
 const LINES: usize = 100;
-/// How far the road's own edges reach: at 400 m they are a few pixels below the horizon, which is what
-/// "converging on the vanishing point" looks like when the drawing area is 600 px tall.
-const ROAD_FAR_M: f32 = 400.0;
+/// Where the road's two edges meet, in pixels **below** the horizon.
+///
+/// Exactly on the horizon line the road reads as a triangle glued to the sky; two pixels under it put the
+/// road *into* the ground, which is where it belongs. The distance that lands there comes out of the one
+/// projection (`ground_h * NEAR_M / drop`), so the edges keep their slope instead of being nudged by hand.
+const ROAD_VANISHING_DROP: f32 = 2.0;
 /// The line at the very bottom of the ground would be a smear; the view starts a little further out.
 const FIRST_M: f32 = 1.0;
 /// The gaps between the cells across the floor: how many lanes either side of the road are drawn.
@@ -268,21 +271,20 @@ fn draw_sky(painter: &egui::Painter, area: Rect, horizon: f32, cx: f32) {
 /// reads even where a floor line is thin.
 fn draw_road(painter: &egui::Painter, area: Rect, horizon: f32, ground_h: f32, cx: f32) {
     let near = scale_at(ground_h, NEAR_M) * ROAD_W_M / 2.0;
-    let top = scale_at(ground_h, ROAD_FAR_M) * ROAD_W_M / 2.0;
+    // The far end: the distance whose projection lands `ROAD_VANISHING_DROP` below the horizon.
+    let far_m = ground_h * NEAR_M / ROAD_VANISHING_DROP;
+    let top = scale_at(ground_h, far_m) * ROAD_W_M / 2.0;
     let points = vec![
         egui::pos2(cx - near, area.max.y),
-        egui::pos2(cx - top, horizon + below_horizon(ground_h, ROAD_FAR_M)),
-        egui::pos2(cx + top, horizon + below_horizon(ground_h, ROAD_FAR_M)),
+        egui::pos2(cx - top, horizon + ROAD_VANISHING_DROP),
+        egui::pos2(cx + top, horizon + ROAD_VANISHING_DROP),
         egui::pos2(cx + near, area.max.y),
     ];
     painter.add(egui::Shape::convex_polygon(points, ROAD, Stroke::NONE));
     for side in [-1.0f32, 1.0] {
         painter.line_segment(
             [
-                egui::pos2(
-                    cx + side * top,
-                    horizon + below_horizon(ground_h, ROAD_FAR_M),
-                ),
+                egui::pos2(cx + side * top, horizon + ROAD_VANISHING_DROP),
                 egui::pos2(cx + side * near, area.max.y),
             ],
             Stroke::new(2.5, EDGE),
@@ -301,7 +303,8 @@ fn draw_grid(
 ) {
     // The lanes first, under the rungs: they converge on the vanishing point, and every one of them is the
     // same line however far the ride has come.
-    let vanishing_y = horizon + below_horizon(ground_h, ROAD_FAR_M);
+    // The lanes hang from the same point the road's edges meet at, so the floor and the road agree.
+    let vanishing_y = horizon + ROAD_VANISHING_DROP;
     for lane in -SPOKES..=SPOKES {
         if lane == 0 {
             continue; // the road's own edges are already the middle two
@@ -486,6 +489,54 @@ mod tests {
 
     fn area() -> Rect {
         Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(1400.0, 900.0))
+    }
+
+    /// The road's edges meet two pixels *below* the horizon — on the line itself the road reads as a triangle
+    /// glued to the sky — and they still meet on the one projection, not on a hand-nudged point.
+    #[test]
+    fn the_road_converges_just_below_the_horizon() {
+        let ctx = egui::Context::default();
+        let arcade = Arcade {
+            travelled_m: 1_000.0,
+            speed_kmh: 25.0,
+            gradient_pct: 0.0,
+            units: Units::Metric,
+            paused: false,
+            horizon_shift: 0.0,
+        };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(area()),
+                ..Default::default()
+            },
+            |ui| show(ui, &arcade),
+        );
+        output.textures_delta.clear();
+        let horizon = area().min.y + area().height() * HORIZON_OF_AREA;
+        let road = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Path(path) if path.points.len() == 4 => Some(path.points.clone()),
+                _ => None,
+            })
+            .expect("the road is a four-corner polygon");
+        // Points 1 and 2 are the far end (0 and 3 are the near corners at the bottom edge).
+        for far in [&road[1], &road[2]] {
+            assert!(
+                (far.y - (horizon + ROAD_VANISHING_DROP)).abs() < 0.01,
+                "the far corner stands at {:.2}, the horizon at {horizon:.2}",
+                far.y
+            );
+        }
+        assert!(
+            (road[1].x - area().center().x).abs() < (road[2].x - area().center().x).abs() * 4.0,
+            "and the two far corners are close to the middle: {:?}",
+            (road[1].x, road[2].x)
+        );
+        // The edges run from those far corners to the bottom edge, so the road has a slope, not a rectangle.
+        assert!((road[0].y - area().max.y).abs() < 0.01);
+        assert!((road[3].y - area().max.y).abs() < 0.01);
     }
 
     /// The horizon walks with the gradient: a climb lifts it (more road, less sky), a descent drops it — and it
