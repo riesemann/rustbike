@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A Home Assistant blueprint: "Dynamo".** A lamp that glows with the pedalled watts — brightness following
+  the power sensor, off when the ride is idle or over, unchanged while it is paused. It takes the two
+  sensors, the lamp and three numbers as inputs
+  (`blueprints/automation/rustbike/dynamo.yaml`), and [the documentation](docs/home-assistant.md) shows the
+  same text with three ways to get it into an installation. A test keeps the two copies identical, because an
+  example that disagrees with the file is worse than no example.
 - **The bird view** (`v` in a ride, or *Bird* on the home screen): a side-scroller whose wing is the rider's
   power. Over the target the bird climbs, under it sinks, exactly on it holds (`height' = k * (watts /
   target(gradient) - 1)`) — the one change that makes a Flappy-Bird idea work on a trainer, which has no taps

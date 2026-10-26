@@ -1,0 +1,147 @@
+blueprint:
+  name: Dynamo - a lamp that glows with the pedalled watts
+  description: >-
+    Sets a lamp's brightness from the power rustbike publishes: dim while the rider spins up, bright at
+    effort, so the room glows with the watts. Switched off when the ride is idle or over, and left alone
+    while it is paused.
+
+    Needs rustbike's MQTT entities (see docs/home-assistant.md in the repository). Nothing is written by
+    hand: pick the two sensors and the lamp, and the rest are numbers.
+  domain: automation
+  source_url: https://github.com/riesemann/rustbike/blob/main/blueprints/automation/rustbike/dynamo.yaml
+  input:
+    power_sensor:
+      name: Power
+      description: rustbike's power sensor (W) - the device card's "Power".
+      selector:
+        entity:
+          domain: sensor
+          device_class: power
+    ride_state_sensor:
+      name: Ride state
+      description: >-
+        rustbike's ride state (idle / running / paused / finished). The lamp goes off when the ride is idle
+        or finished, and stays where it is while it is paused.
+      selector:
+        entity:
+          domain: sensor
+    light_entity:
+      name: Lamp
+      description: The lamp (or light group) that glows with the watts.
+      selector:
+        entity:
+          domain: light
+    max_watts:
+      name: Watts for full brightness
+      description: The power at which the lamp is at its brightest. Below it the brightness follows the watts.
+      default: 400
+      selector:
+        number:
+          min: 50
+          max: 1500
+          step: 25
+          unit_of_measurement: W
+          mode: slider
+    min_brightness:
+      name: Brightness at rest
+      description: What the lamp shows when the rider is only just turning the pedals.
+      default: 25
+      selector:
+        number:
+          min: 1
+          max: 200
+          mode: slider
+    max_brightness:
+      name: Brightness at full power
+      description: What the lamp shows at "watts for full brightness". Keep it above the brightness at rest.
+      default: 255
+      selector:
+        number:
+          min: 10
+          max: 255
+          mode: slider
+    transition_s:
+      name: Fade
+      description: >-
+        Seconds the lamp takes to reach a new brightness. One second is enough to turn the watt values (one a
+        second) into a glow instead of a flicker; zero makes it step.
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 5
+          step: 0.5
+          unit_of_measurement: s
+
+# The inputs, as names the templates below can read.
+variables:
+  power: !input power_sensor
+  ride: !input ride_state_sensor
+  lamp: !input light_entity
+  full_watts: !input max_watts
+  low: !input min_brightness
+  high: !input max_brightness
+  fade: !input transition_s
+
+# The power sensor publishes once a second, so this fires once a second; `single` keeps them from queuing up
+# behind a lamp that is slow to answer, and `silent` keeps the log quiet about the ones that were dropped.
+mode: single
+max_exceeded: silent
+
+trigger:
+  # Every new watt value. A `numeric_state` trigger with `for:` would never fire here: every new value
+  # restarts the dwell, and the brightness would never follow.
+  - platform: state
+    entity_id: !input power_sensor
+  # The ride ends, the app goes away (its Last Will does this), or nothing is being measured.
+  - platform: state
+    entity_id: !input ride_state_sensor
+    to:
+      - "idle"
+      - "finished"
+      - "unavailable"
+  - platform: state
+    entity_id: !input power_sensor
+    to:
+      - "unavailable"
+      - "unknown"
+
+condition: []
+
+action:
+  - choose:
+      # Off: the ride is not running, there is no measurement at all, or nobody is pedalling.
+      - conditions:
+          - or:
+              - condition: template
+                value_template: "{{ states(ride) in ['idle', 'finished', 'unavailable'] }}"
+              - condition: template
+                value_template: "{{ states(power) in ['unavailable', 'unknown'] }}"
+              - condition: template
+                value_template: "{{ states(power) | float(0) < 5 }}"
+        sequence:
+          - service: light.turn_off
+            target:
+              entity_id: !input light_entity
+            data:
+              transition: "{{ fade | float(1) }}"
+    default:
+      # A pause leaves the lamp where it is: someone who stops for a drink does not want the room to go dark.
+      - condition: template
+        value_template: "{{ states(ride) != 'paused' }}"
+      - variables:
+          watts: "{{ states(power) | float(0) }}"
+          level: >-
+            {%- set share = [watts / (full_watts | float(400)), 1] | min -%}
+            {{ (low | int + (high | int - low | int) * share) | round(0) | int }}
+      # Only act when the brightness really changes, or the lamp gets a command per second for nothing.
+      - condition: template
+        value_template: "{{ (state_attr(lamp, 'brightness') | int(-1)) != level }}"
+      # `brightness` and not `brightness_pct`: this is the 1..255 the attribute itself carries, so the level
+      # that was computed is the level that is set.
+      - service: light.turn_on
+        target:
+          entity_id: !input light_entity
+        data:
+          brightness: "{{ level | int }}"
+          transition: "{{ fade | float(1) }}"

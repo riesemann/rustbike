@@ -46,8 +46,9 @@ for whoever reads the code.
 * [Getting started](docs/getting-started.md) — what you need, build, first ride, where the data lives.
 * [Routes](docs/routes.md) — GPX/TCX, the routes directory, and the built-in training profiles.
 * [Configuration](docs/configuration.md) — the config file, section by section.
-* [Home Assistant](docs/home-assistant.md) — rustbike as an MQTT device, plus a ready-to-paste
-  automation that runs a fan from the pedalled watts.
+* [Home Assistant](docs/home-assistant.md) — rustbike as an MQTT device, a ready-to-paste automation that
+  runs a fan from the pedalled watts, and a **blueprint for a lamp that glows with them**
+  (`blueprints/automation/rustbike/dynamo.yaml`).
 * [Using the app](docs/views/README.md) — the app view by view: home screen, route picker, ride, navigation,
   HUD, history, end of a ride, settings.
 * [Troubleshooting](docs/troubleshooting.md) — trainer, strap, shifting, map, HUD.

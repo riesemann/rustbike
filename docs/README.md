@@ -13,8 +13,8 @@ What the README is too short for, in the order a new rider meets it.
 * **[Configuration](configuration.md)** — the configuration file: what each section is for,
   the keys a rider actually changes, and the app's two rules about that file.
 * **[Home Assistant](home-assistant.md)** — rustbike as an MQTT device: the entity list, what
-  is published and when, and a ready-to-paste automation that runs a fan from the pedalled
-  watts.
+  is published and when, a ready-to-paste automation that runs a fan from the pedalled watts, and
+  a blueprint for a lamp that glows with them.
 * **[Troubleshooting](troubleshooting.md)** — the trainer, the strap, shifting, the map, the
   HUD, and where a ride goes.
 
