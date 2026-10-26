@@ -21,8 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pushes and freezes when the pedals stop — no animation of its own, and a picture that cannot disagree with
   the trainer. Every five kilometres a sign with that kilometre on it (`_ / 5 \ _`) stands on the road,
   grows as it comes and passes under the rider; the corners carry the distance, the gradient, the speed and
-  the countdown to the next sign. Its two edges meet **two pixels below the horizon** (on the line itself the
-  road reads as a triangle glued to the sky), and the **horizon walks with the gradient** — a tenth of the picture either
+  the countdown to the next sign. Its two edges meet **ten pixels below the horizon** (on the line itself the
+  road reads as a triangle glued to the sky, and at two it still touched the horizon's glow), and abstract
+  **neon shapes drive past beside it** — a triangle, a diamond, a circle and a cross on slots bolted to the
+  distance, chosen by a hash of the slot, so the same stretch holds the same shapes on every ride, and the **horizon walks with the gradient** — a tenth of the picture either
   way, eased over a few seconds rather than snapping with the route — the readouts stand clear of the road
   instead of on it, and the first sign is the fifth kilometre: the start of a ride is not a mark anybody
   met. — it is a view, not a mode, and the ride,

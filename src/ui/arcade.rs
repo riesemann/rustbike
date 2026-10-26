@@ -67,10 +67,11 @@ const LINE_EVERY_M: f32 = 2.5;
 const LINES: usize = 100;
 /// Where the road's two edges meet, in pixels **below** the horizon.
 ///
-/// Exactly on the horizon line the road reads as a triangle glued to the sky; two pixels under it put the
-/// road *into* the ground, which is where it belongs. The distance that lands there comes out of the one
-/// projection (`ground_h * NEAR_M / drop`), so the edges keep their slope instead of being nudged by hand.
-const ROAD_VANISHING_DROP: f32 = 2.0;
+/// On the horizon line the road reads as a triangle glued to the sky, and at two pixels it still touched the
+/// horizon's own glow and looked like it stuck out above it. Ten leaves a clear sliver of sky between the
+/// end of the road and the line. The distance that lands there comes out of the one projection
+/// (`ground_h * NEAR_M / drop`), so the edges keep their slope instead of being nudged by hand.
+const ROAD_VANISHING_DROP: f32 = 10.0;
 /// The line at the very bottom of the ground would be a smear; the view starts a little further out.
 const FIRST_M: f32 = 1.0;
 /// The gaps between the cells across the floor: how many lanes either side of the road are drawn.
@@ -86,6 +87,23 @@ const SIGN_LEAST_W: f32 = 5.0;
 const PASSED_BANNER_M: f64 = 220.0;
 /// Every fifth kilometre is marked.
 const MARK_EVERY_M: f64 = 5_000.0;
+/// Roadside shapes: a slot every twenty-five metres, on one side or the other, big enough to be seen coming and
+/// far enough from the road's edge to never sit on it.
+const PROP_EVERY_M: f32 = 25.0;
+const PROP_LATERAL_M: f32 = 7.5;
+const PROP_SIZE_M: f32 = 2.6;
+/// How far out a shape is drawn. This is the road's own far end (`ground_h * NEAR_M / ROAD_VANISHING_DROP`,
+/// about 145 m), because a shape beyond it stood *above* the end of the road — a triangle floating in the sky.
+const PROP_VISIBLE_M: f32 = 140.0;
+const PROP_PASS_M: f32 = 4.0;
+/// How many slots ahead are considered each frame — as far as [`PROP_VISIBLE_M`] reaches.
+const PROP_SLOTS: usize = 6;
+/// A shape in the palette of the cabinet: the road's own cyan, and two that are only ever used beside it.
+const PROP_TINTS: [Color32; 3] = [
+    EDGE,
+    Color32::from_rgb(255, 60, 170),
+    Color32::from_rgb(190, 90, 255),
+];
 /// How far the horizon wanders, as a share of the drawing area's height, at the gradient that lifts it all
 /// the way: a climb lifts it (more road, less sky), a descent drops it. Small on purpose — a horizon that
 /// moves a fifth of the screen reads as a broken perspective, not as a hill.
@@ -158,6 +176,55 @@ pub fn line_zs(travelled_m: f64) -> Vec<f32> {
         .collect()
 }
 
+/// One shape standing beside the road.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Prop {
+    /// How far ahead it still is, in metres — the only thing the projection needs.
+    pub z_m: f32,
+    /// Which side of the road: `-1.0` left, `1.0` right.
+    pub side: f32,
+    /// Which outline: a triangle, a diamond, a circle or a cross.
+    pub shape: usize,
+    /// Which of the three neon colours it is drawn in.
+    pub tint: usize,
+}
+
+/// The shapes beside the road right now, **nearest last** (so they can be drawn in that order and overlap the
+/// way the eye expects).
+///
+/// The slots are bolted to the road every [`PROP_EVERY_M`] like the floor lines are, and a cheap hash of the
+/// slot number decides whether it carries a shape and which — so the road does not turn into a picket fence,
+/// two rides over the same stretch see the same shapes, and nothing has to be remembered between frames. Move
+/// a metre and the whole set shifts by a metre, which is what makes them drive past.
+pub fn props(travelled_m: f64) -> Vec<Prop> {
+    let travelled = travelled_m.max(0.0) as f32;
+    let first = (travelled / PROP_EVERY_M).floor();
+    let mut shapes: Vec<Prop> = (0..PROP_SLOTS)
+        .filter_map(|ahead| {
+            let slot = first + ahead as f32;
+            let z_m = (slot + 1.0) * PROP_EVERY_M - travelled;
+            if z_m > PROP_VISIBLE_M || z_m < PROP_PASS_M {
+                return None;
+            }
+            // The hash: every slot gets a number nothing else in the ride uses, and its bits decide what
+            // stands there. Empty slots keep the roadside from looking like a fence.
+            let tag = (slot as i64 as u32).wrapping_mul(2_654_435_761) ^ 0x9E37_79B9;
+            if tag.is_multiple_of(3) {
+                return None;
+            }
+            Some(Prop {
+                z_m,
+                side: if tag & 0x8000 == 0 { -1.0 } else { 1.0 },
+                shape: ((tag >> 5) % 4) as usize,
+                tint: ((tag >> 13) % 3) as usize,
+            })
+        })
+        .collect();
+    // Nearest last: a shape close to the rider must be drawn over one further out.
+    shapes.sort_by(|a, b| b.z_m.partial_cmp(&a.z_m).unwrap());
+    shapes
+}
+
 /// The projection: how far below the horizon a point `z_m` ahead of the camera stands.
 ///
 /// This is `near / z` of the ground's own height, which is the same thing as a real perspective divide with
@@ -197,6 +264,7 @@ pub fn show(ui: &mut egui::Ui, arcade: &Arcade) {
     );
     draw_road(&painter, area, horizon, ground_h, cx);
     draw_grid(&painter, area, horizon, ground_h, cx, arcade.travelled_m);
+    draw_props(&painter, area, horizon, ground_h, cx, arcade.travelled_m);
     draw_sign(&painter, area, horizon, ground_h, cx, arcade);
     draw_scanlines(&painter, area);
 
@@ -331,6 +399,73 @@ fn draw_grid(
             [egui::pos2(area.min.x, y), egui::pos2(area.max.x, y)],
             Stroke::new(1.0 + 1.6 * closeness, colour),
         );
+    }
+}
+
+/// The shapes beside the road: wireframe, neon, and gone as soon as they are level with the rider.
+fn draw_props(
+    painter: &egui::Painter,
+    area: Rect,
+    horizon: f32,
+    ground_h: f32,
+    cx: f32,
+    travelled_m: f64,
+) {
+    for prop in props(travelled_m) {
+        let base = horizon + below_horizon(ground_h, prop.z_m);
+        if base > area.max.y + 4.0 {
+            continue;
+        }
+        let scale = scale_at(ground_h, prop.z_m);
+        let half = scale * PROP_SIZE_M / 2.0;
+        if half < 1.2 {
+            continue; // a speck, not a shape
+        }
+        let centre = egui::pos2(cx + prop.side * scale * PROP_LATERAL_M, base - half);
+        let colour = PROP_TINTS[prop.tint.min(PROP_TINTS.len() - 1)];
+        // The stroke thins with distance, so a far shape is a hint of light rather than a wire frame.
+        let stroke = Stroke::new((half * 0.14).clamp(1.0, 3.0), colour);
+        match prop.shape {
+            0 => {
+                // A triangle, standing on a point.
+                let points = vec![
+                    egui::pos2(centre.x, centre.y - half),
+                    egui::pos2(centre.x - half, centre.y + half),
+                    egui::pos2(centre.x, centre.y + half),
+                ];
+                painter.add(egui::Shape::closed_line(points, stroke));
+            }
+            1 => {
+                // A diamond: a square turned on its corner.
+                let points = vec![
+                    egui::pos2(centre.x, centre.y - half),
+                    egui::pos2(centre.x + half, centre.y),
+                    egui::pos2(centre.x, centre.y + half),
+                    egui::pos2(centre.x - half, centre.y),
+                ];
+                painter.add(egui::Shape::closed_line(points, stroke));
+            }
+            2 => {
+                painter.circle_stroke(centre, half, stroke);
+            }
+            _ => {
+                // A cross, the way a roadside sign marks a junction.
+                painter.line_segment(
+                    [
+                        egui::pos2(centre.x - half, centre.y - half),
+                        egui::pos2(centre.x + half, centre.y + half),
+                    ],
+                    stroke,
+                );
+                painter.line_segment(
+                    [
+                        egui::pos2(centre.x - half, centre.y + half),
+                        egui::pos2(centre.x + half, centre.y - half),
+                    ],
+                    stroke,
+                );
+            }
+        }
     }
 }
 
@@ -489,6 +624,132 @@ mod tests {
 
     fn area() -> Rect {
         Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(1400.0, 900.0))
+    }
+
+    /// Roadside shapes: bolted to the road every slot, decided by the slot's own hash — so they are the same
+    /// shapes on the same stretch every ride, they keep their distance from each other, and moving a metre
+    /// moves them. That is what makes them drive past instead of floating.
+    #[test]
+    fn the_roadside_shapes_are_spaced_and_the_same_every_ride() {
+        let here = props(1_000.0);
+        assert_eq!(here, props(1_000.0), "the same metre holds the same shapes");
+        assert!(
+            !here.is_empty(),
+            "a stretch of road has something beside it"
+        );
+        assert!(
+            here.len() < PROP_SLOTS,
+            "not every slot carries a shape, or the road is a picket fence: {}",
+            here.len()
+        );
+        for pair in here.windows(2) {
+            assert!(
+                (pair[0].z_m - pair[1].z_m).abs() >= PROP_EVERY_M - 0.01,
+                "two shapes closer than a slot: {:?}",
+                (pair[0].z_m, pair[1].z_m)
+            );
+        }
+        assert!(
+            here.iter().any(|prop| prop.z_m < PROP_VISIBLE_M),
+            "and all of them are within sight"
+        );
+
+        // Both sides are used over a stretch, and more than one outline.
+        let mut left = false;
+        let mut right = false;
+        let mut shapes: Vec<usize> = Vec::new();
+        for metre in 0..600 {
+            for prop in props(metre as f64) {
+                left |= prop.side < 0.0;
+                right |= prop.side > 0.0;
+                if !shapes.contains(&prop.shape) {
+                    shapes.push(prop.shape);
+                }
+            }
+        }
+        assert!(left && right, "shapes stand on both sides");
+        assert!(
+            shapes.len() >= 3,
+            "and are not all the same outline: {shapes:?}"
+        );
+
+        // Riding on: a shape that was ahead is nearer, and eventually gone.
+        let ahead = props(1_000.0);
+        let nearest = ahead.last().expect("a shape").z_m;
+        let later = props(1_000.0 + 5.0);
+        assert!(
+            later
+                .iter()
+                .any(|prop| (prop.z_m - (nearest - 5.0)).abs() < 0.01),
+            "five metres on, the same shape is five metres nearer"
+        );
+    }
+
+    /// …and they are drawn: a wireframe outline per shape, in the cabinet's palette, off the road's tarmac.
+    #[test]
+    fn the_shapes_beside_the_road_are_painted() {
+        let ctx = egui::Context::default();
+        let arcade = Arcade {
+            travelled_m: 1_000.0,
+            speed_kmh: 25.0,
+            gradient_pct: 0.0,
+            units: Units::Metric,
+            paused: false,
+            horizon_shift: 0.0,
+        };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(area()),
+                ..Default::default()
+            },
+            |ui| show(ui, &arcade),
+        );
+        output.textures_delta.clear();
+        let mut painted = 0;
+        let mut widest = 0.0f32;
+        for clipped in &output.shapes {
+            match &clipped.shape {
+                egui::Shape::Path(path) => {
+                    let ink = match path.stroke.color {
+                        egui::epaint::ColorMode::Solid(colour) => colour,
+                        _ => Color32::PLACEHOLDER,
+                    };
+                    if PROP_TINTS.contains(&ink) && path.points.len() <= 4 {
+                        // A shape is *beside* the road: its corners all stand on one side of the centre line,
+                        // never straddling it. (How far out they are depends on the distance — a shape 250 m
+                        // away is five pixels from the middle, and that is the perspective working.)
+                        let centre = area().center().x;
+                        let sides: Vec<bool> =
+                            path.points.iter().map(|point| point.x > centre).collect();
+                        assert!(
+                            sides.iter().all(|right| *right == sides[0]),
+                            "a shape stands across the road: {:?}",
+                            path.points
+                        );
+                        widest = widest.max(
+                            path.points
+                                .iter()
+                                .map(|point| (point.x - centre).abs())
+                                .fold(0.0f32, f32::max),
+                        );
+                        painted += 1;
+                    }
+                }
+                egui::Shape::Circle(circle) => {
+                    if PROP_TINTS.contains(&circle.stroke.color) {
+                        painted += 1;
+                    }
+                }
+                egui::Shape::LineSegment { stroke, .. } if PROP_TINTS.contains(&stroke.color) => {
+                    painted += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            painted >= 2,
+            "the roadside shapes are on the screen: {painted}"
+        );
     }
 
     /// The road's edges meet two pixels *below* the horizon — on the line itself the road reads as a triangle

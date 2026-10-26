@@ -33,8 +33,8 @@ instantly — a route's gradient wobbles, and a camera that snapped with it woul
 the whole picture is built from the horizon's own place, the floor, the road and the signs all move with it
 and stay in agreement.
 
-The road's two edges meet **two pixels below** the horizon — on the line itself the road reads as a triangle
-glued to the sky. That point is not placed by hand: it is the distance whose projection lands exactly there
+The road's two edges meet **ten pixels below** the horizon — on the line itself the road reads as a triangle
+glued to the sky, and at two pixels it still touched the horizon's own glow. That point is not placed by hand: it is the distance whose projection lands exactly there
 (`ground_h * NEAR_M / 2`), so the edges keep their slope and stay on the same projection as the floor and the
 signs. The floor's lanes hang from the same point.
 
@@ -42,6 +42,16 @@ The perspective is one projection used for everything — the road's edges, the 
 `z` metres ahead stands `near / z` of the way from the horizon down to the near edge of the ground, where
 `near` (3 m) is the distance that bottom edge stands for. Because there is one projection, the road, the
 floor and the signs can never disagree about where the ground is.
+
+## Shapes at the roadside
+
+Abstract neon wireframes drive past beside the road: a triangle, a diamond, a circle and a cross, in the
+road's own cyan and two colours that are only ever used beside it. They are laid out like the floor lines —
+a slot bolted to the road every 25 m — and a cheap hash of the slot decides whether it carries a shape, which
+outline and which side. So the road is not a picket fence, the same stretch of road holds the same shapes on
+every ride, and moving a metre moves all of them: that is what makes them drive past rather than float. They
+are drawn from the road's own far end inwards (a shape past it would stand above the road, in the sky), and
+thinned by distance, so a far one is a hint of light rather than a wire frame.
 
 ## The sign every five kilometres
 

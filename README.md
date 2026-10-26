@@ -645,6 +645,9 @@ freezes when the pedals stop. That is the whole difference between a picture of 
   across the sky when the ride is paused.
 - **The horizon walks with the gradient** — up the screen on a climb (more road, less sky), down on a
   descent, at most a tenth of the picture and eased over a few seconds rather than snapping with the route.
+- **Shapes at the roadside**: neon wireframes (triangle, diamond, circle, cross) drive past beside the road,
+  laid out on slots bolted to the distance and chosen by a hash of the slot — so the same stretch holds the
+  same shapes every ride, and they move because the rider does.
 - **The sign is a gantry** — twelve metres wide — because a three-metre plaque is a dot nine hundred
   metres out, and a mark nobody sees coming is not a mark anybody meets. For the first two hundred metres
   after a mark its number is also announced across the sky.
