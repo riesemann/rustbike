@@ -965,21 +965,24 @@ impl StartScreen {
                     // begins because a highlight was on a row is a ride nobody chose.
                     start =
                         crate::ui::style::action_button(ui, can_start, "Start ride (Enter)", scale);
-                    // Then the page this screen edits its own constants on, and the way out of the app:
-                    // the foot is the page's controls, here as on the picker, the settings page and the
-                    // ride list.
-                    config = crate::ui::style::button(
-                        ui,
-                        crate::ui::style::Variant::Outline,
-                        RichText::new("Config (c)").size(CONTROL_PT * scale),
-                    )
-                    .clicked();
-                    quit = crate::ui::style::button(
-                        ui,
-                        crate::ui::style::Variant::Outline,
-                        RichText::new("Quit (esc)").size(CONTROL_PT * scale),
-                    )
-                    .clicked();
+                    // The page this screen edits its own constants on, and the way out of the app, sit at
+                    // the **right** end of the same strip: the ride stays where the eye starts reading,
+                    // and everything that is about the app rather than about this ride is over there. In a
+                    // right-to-left layout the first widget is the rightmost one, so Quit goes in first.
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        quit = crate::ui::style::button(
+                            ui,
+                            crate::ui::style::Variant::Outline,
+                            RichText::new("Quit (esc)").size(CONTROL_PT * scale),
+                        )
+                        .clicked();
+                        config = crate::ui::style::button(
+                            ui,
+                            crate::ui::style::Variant::Outline,
+                            RichText::new("Config (c)").size(CONTROL_PT * scale),
+                        )
+                        .clicked();
+                    });
                 });
                 ui.add_space(4.0);
                 foot_lines(ui, HOME_KEYS, status, Some(&paths), scale);
@@ -1027,8 +1030,23 @@ impl StartScreen {
                 crate::ui::style::section_label(ui, "ROUTE", scale);
                 ui.add_space(4.0);
                 let picked = self.choice.is_some();
-                let summary = RichText::new(self.choice_summary()).size(BODY_PT * scale);
-                ui.label(if picked { summary } else { summary.weak() });
+                let summary = self.choice_summary();
+                if picked {
+                    // What is about to be ridden is the answer this whole screen is for, so it is the one
+                    // line in white with the app's own route marker in front of it — not one more grey
+                    // field label. The marker is **painted**: egui's default font set has no arrow, and a
+                    // typed "→" arrives as a box.
+                    ui.horizontal(|ui| {
+                        route_marker(ui, BODY_PT * scale, Color32::WHITE);
+                        ui.label(
+                            RichText::new(summary)
+                                .size(BODY_PT * scale)
+                                .color(Color32::WHITE),
+                        );
+                    });
+                } else {
+                    ui.label(RichText::new(summary).size(BODY_PT * scale).weak());
+                }
                 ui.add_space(8.0);
                 let mut open: Option<Kind> = None;
                 let mut open_history = false;
@@ -1254,6 +1272,25 @@ fn foot_lines(
 /// The id of this screen's bottom strip, for the shared [`crate::ui::style::foot_panel`] — the home
 /// screen and a picker share it, because only one of them is up at a time.
 const FOOT_ID: &str = "start-foot";
+
+/// The mark in front of the route the rider has picked: a filled triangle pointing right.
+///
+/// **Painted**, like every other marker in this app: egui's default font set has no arrow — a typed `→`
+/// arrives as an empty box — and a shape takes its size and colour from the line it stands in front of.
+fn route_marker(ui: &mut Ui, height: f32, colour: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(height * 0.55, height), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![
+                egui::pos2(rect.left(), rect.top()),
+                egui::pos2(rect.left(), rect.bottom()),
+                egui::pos2(rect.right(), rect.center().y),
+            ],
+            colour,
+            egui::Stroke::NONE,
+        ));
+    }
+}
 
 /// The air a route row keeps inside itself, and between its picture and the name.
 const ROW_PAD: egui::Vec2 = egui::vec2(6.0, 3.0);
@@ -1481,6 +1518,109 @@ mod tests {
         assert!(
             at("Config (c)") > at("History (h)") && at("Start ride (Enter)") > at("History (h)"),
             "Config and the ride itself are in the foot, below the content"
+        );
+
+        // Within the strip: the ride at the left, and what is about the *app* rather than about this ride
+        // at the right end ("setze die buttons config und quit nach rechts").
+        let at_x = |needle: &str| -> f32 {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == needle => Some(text.pos.x),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{needle} was not drawn"))
+        };
+        let width = 1440.0;
+        assert!(
+            at_x("Config (c)") > width * 0.6,
+            "Config sits at the right end of the strip, not at {}",
+            at_x("Config (c)")
+        );
+        assert!(
+            at_x("Quit (esc)") > at_x("Config (c)"),
+            "with Quit to its right, as the way out"
+        );
+        assert!(
+            at_x("Start ride (Enter)") < width * 0.3,
+            "and the ride itself stays where the eye starts reading"
+        );
+    }
+
+    /// What is about to be ridden is the one line in **white**, with the app's route marker in front of it
+    /// — "die gewählte Strecke muss deutlicher (weiss) angezeigt werden (vielleicht noch ein arrow-right?
+    /// voranstellen)". Until something is picked the line stays the weak grey of a field label, and no
+    /// marker is drawn. The marker is **painted**, because egui's default font set has no arrow.
+    #[test]
+    fn the_picked_route_is_white_with_a_marker_in_front() {
+        let (config, config_path, _library, _shelf) = scratch("picked-route");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let frame = |screen: &mut StartScreen| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        // The summary line as it is drawn: where it starts, and in which colour.
+        let summary = |output: &egui::FullOutput, needle: &str| -> (f32, egui::Color32) {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text().contains(needle) => {
+                        Some((text.pos.x, text.galley.job.sections[0].format.color))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no line containing {needle}"))
+        };
+        let markers = |output: &egui::FullOutput| -> Vec<egui::Pos2> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Path(path) => path.points.first().copied(),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // Nothing picked: the line says so, in the weak colour, and there is no marker.
+        let _ = frame(&mut screen);
+        let output = frame(&mut screen);
+        let (_, colour) = summary(&output, "no route picked yet");
+        assert_ne!(
+            colour,
+            egui::Color32::WHITE,
+            "nothing picked is not the ride"
+        );
+        assert!(
+            markers(&output).is_empty(),
+            "and no marker is drawn in front of it"
+        );
+
+        // Picked: white, and the triangle sits to the left of the text.
+        screen.choice = Some(Choice::Profile(&training::PROFILES[2]));
+        let _ = frame(&mut screen);
+        let output = frame(&mut screen);
+        let (x, colour) = summary(&output, training::PROFILES[2].name);
+        assert_eq!(colour, egui::Color32::WHITE, "the picked route is white");
+        let marker = markers(&output);
+        assert_eq!(marker.len(), 1, "one marker: {marker:?}");
+        assert!(
+            marker[0].x < x,
+            "the marker stands in front of the line: {} against {x}",
+            marker[0].x
         );
     }
 

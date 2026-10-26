@@ -15,14 +15,15 @@ surface, start**.
   to ride ([history.md](history.md)). A route already ridden is a route you can pick up again, so the
   list belongs with the other two. None of the three rides anything by itself: each hands its route
   back here, and *Start ride* is the one place a ride begins.
-* **Route** — what was picked, as one line (name, distance, metres climbed). Until something is
-  picked it says so, and *Start ride* is not enabled.
+* **Route** — what was picked, as one line in **white** with a small triangle in front of it (name,
+  distance, metres climbed). Until something is picked it says so in the weak grey of a field label,
+  and *Start ride* is not enabled.
 * **Surface** — which surface the ride is ridden on (`1` street, `2` gravel, `3` mtb). It is a
   setting, not a filter: it decides how much resistance the surface costs.
 * **Difficulty** — `+` and `-` scale the route's gradient before it is sent to the trainer.
-* **The foot**: **Start ride** (the amber button, `enter`) — it begins the ride once a route is
-  picked — beside **Config (c)** and **Quit (esc)**. The page's own controls live down here, as on
-  every other page of the app.
+* **The foot**: **Start ride** (the amber button, `enter`) on the left — it begins the ride once a
+  route is picked — and what is about the *app* rather than about this ride at the right end:
+  **Config (c)** and **Quit (esc)**. The page's own controls live down here, as on every other page.
 * The status line at the bottom left (the keys, what the screen last said, and where the two
   route directories are).
 

@@ -124,7 +124,7 @@ the window opens, so there is no "go" key:
 ```
 space    pause / resume. Idle or finished, it starts a new ride (with a fresh
          ride file); a finished ride's banner goes with it
-b        on the end screen: back to the home screen (the next thing a rider wants)
+b        on the end screen: Back to the start page (the next thing a rider wants)
 h        the ride history, newest first — and Escape gets back out of it
 f        fit the route into the map (leaves the navigation view)
 n        the navigation view: course up, tilted

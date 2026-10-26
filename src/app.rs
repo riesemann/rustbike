@@ -2025,11 +2025,13 @@ impl RustbikeApp {
             {
                 self.toggle_history();
             }
-            // The ride is over: the next thing a rider wants is the next route.
+            // The ride is over: the next thing a rider wants is the next route — and that is the start
+            // screen, so the button says where it goes. "Routes (b)" named the page this app had before
+            // it had a home screen; a label that names a page which no longer exists is a wrong label.
             if crate::ui::style::button(
                 ui,
                 crate::ui::style::Variant::Outline,
-                egui::RichText::new("Routes (b)").size(17.0 * scale),
+                egui::RichText::new("Back to the start page (b)").size(17.0 * scale),
             )
             .clicked()
             {

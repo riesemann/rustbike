@@ -24,7 +24,7 @@ rider wants to read:
 
 | Key | Does |
 | --- | --- |
-| `b` | back to the home screen |
+| `b` | *Back to the start page* — the next route |
 | `space` | straight into a new ride, with a fresh ride file |
 
 The `FINISHED` banner belongs to this moment too: when a ride reaches the end of its route on
