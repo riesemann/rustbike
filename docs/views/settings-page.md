@@ -26,6 +26,9 @@ themselves and where they come from: [Routes](../routes.md).
 | `esc` | back to the home screen, unsaved changes left alone |
 | `q` | quit the app — it asks first |
 
+The foot is split like the home screen's: **Save (s)** on the left (what this page itself does), and
+**Import routes (i)** with **Back (esc)** at the right end (the library, and the way out).
+
 **How it saves**
 
 * **`s` (or the Save button) writes what you changed** — one line at a time, and only the lines

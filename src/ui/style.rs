@@ -33,6 +33,10 @@ pub const INK: Color32 = Color32::from_rgb(0x34, 0x3C, 0x54);
 pub const PEACH: Color32 = Color32::from_rgb(0xFC, 0xBC, 0x8C);
 /// `#B4B3C3` — the muted text on a dark surface.
 pub const GREY: Color32 = Color32::from_rgb(0xB4, 0xB3, 0xC3);
+/// `#1946D2` — the app's blue: the map's position marker, and the marker in front of the route the
+/// rider has picked. The one saturated tone of the palette that is not the amber, and the only one that
+/// means "this is the one" without meaning "press me".
+pub const BLUE: Color32 = Color32::from_rgb(0x19, 0x46, 0xD2);
 /// `#602E12` — the dark edge, for outlines that have to read as drawn rather than as filled.
 pub const BROWN: Color32 = Color32::from_rgb(0x60, 0x2E, 0x12);
 /// `#397234` — the reassuring one: a step that is done, a target that is met.

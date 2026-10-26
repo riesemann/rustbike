@@ -28,10 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Importing moved to the settings page** (*Import routes*, or `i` there). It is something done to
   the library once rather than a step of every ride; the answer is still a box, and the line stays as
   the screen's status line, so it is on the home screen's foot when the rider goes back.
-- **The picked route is the one line in white, with a triangle in front of it**, instead of one more
-  grey field label: it is the answer the whole screen is for. The triangle is painted, not typed —
-  egui's default font set has no arrow. In the foot, the ride stays on the left and what is about the
-  *app* rather than about this ride (*Config*, *Quit*) sits at the right end.
+- **The picked route is the one line in white, with a small blue triangle in front of it**, instead of one
+  more grey field label: it is the answer the whole screen is for. The triangle is painted, not typed —
+  egui's default font set has no arrow — and wears the palette's blue, the tone the map's position marker
+  has. In the foot, the ride stays on the left and what is about the *app* rather than about this ride
+  (*Config*, *Quit*) sits at the right end; the settings page's foot is split the same way (*Save* left;
+  *Import routes* and *Back* right).
 - **Every page of the start screen — home, picker, settings, ride list — is laid out the same way.**
   One window padding, one set of text tiers (`TITLE_PT` heading, `CONTROL_PT` button, `BODY_PT` prose,
   `ROW_PT` list row, `FOOTNOTE_PT` small print), and a page's action beside its `Back (esc)` button

@@ -516,17 +516,23 @@ fn foot(ui: &mut Ui, path: &str, scale: f32) -> (bool, bool, bool) {
     let mut import = false;
     let mut back = false;
     ui.horizontal(|ui| {
+        // The page's own action on the left, where the eye starts reading and where the home screen keeps
+        // its ride; what is about the *library* or about leaving at the right end — the same two ends as
+        // on the home screen ("auf der Config-Seite die buttons auch links und rechts aufteilen"). In a
+        // right-to-left layout the first widget is the rightmost, so the way out goes in first.
         save = crate::ui::style::action_button(ui, true, "Save (s)", scale);
-        // What this page does to the library: copy the new route files in. It is here rather than on the
-        // home screen, because it is done once — a rider who came to ride should not have to step over
-        // the shelf every time.
-        import = crate::ui::style::button(
-            ui,
-            crate::ui::style::Variant::Secondary,
-            RichText::new("Import routes (i)").size(crate::ui::style::CONTROL_PT * scale),
-        )
-        .clicked();
-        back = crate::ui::style::back_button(ui, "esc", scale);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            back = crate::ui::style::back_button(ui, "esc", scale);
+            // What this page does to the library: copy the new route files in. It is here rather than on
+            // the home screen, because it is done once — a rider who came to ride should not have to step
+            // over the shelf every time.
+            import = crate::ui::style::button(
+                ui,
+                crate::ui::style::Variant::Secondary,
+                RichText::new("Import routes (i)").size(crate::ui::style::CONTROL_PT * scale),
+            )
+            .clicked();
+        });
     });
     ui.add_space(4.0);
     crate::ui::style::status_line(
@@ -731,6 +737,63 @@ mod tests {
         assert!(
             styled,
             "the Save button has to be the amber plate with Bootstrap's 6 px radius"
+        );
+    }
+
+    /// The page's foot is split the way the home screen's is — "auf der Config-Seite die buttons auch
+    /// links und rechts aufteilen": what the page itself does (*Save*) on the left, and what belongs to the
+    /// library or to leaving (*Import routes*, *Back*) at the right end. Read off the drawn text, so a
+    /// button that wanders back to the left fails here.
+    #[test]
+    fn the_foot_is_split_left_and_right() {
+        let (config, path) = scratch("foot-split");
+        let mut page = SettingsScreen::new(&config, &path);
+        let ctx = egui::Context::default();
+        let width = 1200.0;
+        let mut frame = || {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(width, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = page.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        // The strip is a panel, so it settles on the frame after it first appears.
+        let _ = frame();
+        let _ = frame();
+        let output = frame();
+
+        let at_x = |needle: &str| -> f32 {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == needle => Some(text.pos.x),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{needle} was not drawn"))
+        };
+        assert!(
+            at_x("Save (s)") < width * 0.3,
+            "Save is the page's own action, on the left: {}",
+            at_x("Save (s)")
+        );
+        assert!(
+            at_x("Import routes (i)") > width * 0.55,
+            "Import routes is about the library, at the right end: {}",
+            at_x("Import routes (i)")
+        );
+        assert!(
+            at_x("Back (esc)") > at_x("Import routes (i)"),
+            "with the way out at its right, as on the home screen"
         );
     }
 

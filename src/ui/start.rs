@@ -1037,7 +1037,7 @@ impl StartScreen {
                     // field label. The marker is **painted**: egui's default font set has no arrow, and a
                     // typed "→" arrives as a box.
                     ui.horizontal(|ui| {
-                        route_marker(ui, BODY_PT * scale, Color32::WHITE);
+                        route_marker(ui, BODY_PT * scale, crate::ui::style::BLUE);
                         ui.label(
                             RichText::new(summary)
                                 .size(BODY_PT * scale)
@@ -1273,12 +1273,18 @@ fn foot_lines(
 /// screen and a picker share it, because only one of them is up at a time.
 const FOOT_ID: &str = "start-foot";
 
-/// The mark in front of the route the rider has picked: a filled triangle pointing right.
+/// The mark in front of the route the rider has picked: a small filled triangle pointing right.
 ///
 /// **Painted**, like every other marker in this app: egui's default font set has no arrow — a typed `→`
 /// arrives as an empty box — and a shape takes its size and colour from the line it stands in front of.
-fn route_marker(ui: &mut Ui, height: f32, colour: Color32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(height * 0.55, height), egui::Sense::hover());
+/// It is deliberately **smaller than the line** it points at ("das Dreieck etwas kleiner"): it marks the
+/// line, it is not a second thing to read. `line_height` is the height of the text it stands beside.
+fn route_marker(ui: &mut Ui, line_height: f32, colour: Color32) {
+    let height = line_height * MARKER_OF_LINE;
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(height * MARKER_ASPECT, height),
+        egui::Sense::hover(),
+    );
     if ui.is_rect_visible(rect) {
         ui.painter().add(egui::Shape::convex_polygon(
             vec![
@@ -1291,6 +1297,12 @@ fn route_marker(ui: &mut Ui, height: f32, colour: Color32) {
         ));
     }
 }
+
+/// How tall the route marker stands next to a line of text, as a fraction of that line's height — and how
+/// wide the triangle is against its own height. Kept here so a test can say "smaller than the line"
+/// against the same number the drawing uses.
+const MARKER_OF_LINE: f32 = 0.62;
+const MARKER_ASPECT: f32 = 0.68;
 
 /// The air a route row keeps inside itself, and between its picture and the name.
 const ROW_PAD: egui::Vec2 = egui::vec2(6.0, 3.0);
@@ -1550,8 +1562,10 @@ mod tests {
 
     /// What is about to be ridden is the one line in **white**, with the app's route marker in front of it
     /// — "die gewählte Strecke muss deutlicher (weiss) angezeigt werden (vielleicht noch ein arrow-right?
-    /// voranstellen)". Until something is picked the line stays the weak grey of a field label, and no
-    /// marker is drawn. The marker is **painted**, because egui's default font set has no arrow.
+    /// voranstellen)", and then "das Dreieck etwas kleiner und unser blau als Farbe verwenden". Until
+    /// something is picked the line stays the weak grey of a field label, and no marker is drawn. The
+    /// marker is **painted** (egui's default font set has no arrow), wears [`crate::ui::style::BLUE`] —
+    /// the map's position-marker tone — and is smaller than the line it points at.
     #[test]
     fn the_picked_route_is_white_with_a_marker_in_front() {
         let (config, config_path, _library, _shelf) = scratch("picked-route");
@@ -1584,12 +1598,17 @@ mod tests {
                 })
                 .unwrap_or_else(|| panic!("no line containing {needle}"))
         };
-        let markers = |output: &egui::FullOutput| -> Vec<egui::Pos2> {
+        // The marker as it was drawn: where its tip is, how tall it is, and in which colour.
+        let markers = |output: &egui::FullOutput| -> Vec<(egui::Pos2, f32, egui::Color32)> {
             output
                 .shapes
                 .iter()
                 .filter_map(|clipped| match &clipped.shape {
-                    egui::Shape::Path(path) => path.points.first().copied(),
+                    egui::Shape::Path(path) => {
+                        let top = path.points.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+                        let bottom = path.points.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+                        Some((path.points[0], bottom - top, path.fill))
+                    }
                     _ => None,
                 })
                 .collect()
@@ -1617,10 +1636,21 @@ mod tests {
         assert_eq!(colour, egui::Color32::WHITE, "the picked route is white");
         let marker = markers(&output);
         assert_eq!(marker.len(), 1, "one marker: {marker:?}");
+        let (tip, height, colour) = marker[0];
         assert!(
-            marker[0].x < x,
+            tip.x < x,
             "the marker stands in front of the line: {} against {x}",
-            marker[0].x
+            tip.x
+        );
+        assert_eq!(
+            colour,
+            crate::ui::style::BLUE,
+            "it wears the app's blue, the tone the map's position marker has"
+        );
+        assert!(
+            height < BODY_PT * 1.6,
+            "and stays smaller than the line it points at: {height} px against {}",
+            BODY_PT * 1.6
         );
     }
 

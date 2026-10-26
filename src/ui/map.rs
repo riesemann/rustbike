@@ -115,7 +115,10 @@ pub struct MapResponse {
 
 /// Colour of the position marker / heading arrow that links the elevation
 /// profile to the map.
-pub const MARKER_COLOR: Color32 = Color32::from_rgb(25, 70, 210);
+///
+/// The app's blue, and the one place the palette gives it to: [`crate::ui::style::BLUE`]. It keeps its
+/// own name here because it says what it marks, not which tone it is.
+pub const MARKER_COLOR: Color32 = crate::ui::style::BLUE;
 
 /// Radius of the best ride's ring, and half the thickness of its casing.
 ///
