@@ -40,7 +40,7 @@ Two rules the file follows:
 | Key | Meaning |
 | --- | --- |
 | `data_dir` | where routes and rides live. Default `~/.local/share/rustbike` |
-| `import_dir` | what `i` copies routes from |
+| `import_dir` | what the *Import routes* button on the settings page copies routes from |
 | `export_dir` | where a ride's export lands when you ask for one on the end screen |
 
 Three directories, all of them plain files — that is the whole backup story.

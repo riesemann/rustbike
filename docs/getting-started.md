@@ -16,7 +16,7 @@ synthetically, so you can look at everything except the trainer.
 
 ```sh
 cargo build --release              # the binary is target/release/rustbike
-cargo run                          # development: opens on the route list
+cargo run                          # development: opens on the home screen
 ```
 
 The first start writes a commented configuration file to
@@ -31,8 +31,10 @@ Every key in it may be omitted (the defaults apply), and a file you point at you
 
 ## Your first ride
 
-1. `cargo run` — the start screen: pick a route (or a built-in training profile), the
-   surface, the difficulty.
+1. `cargo run` — the home screen: *Real route* (`r`) to pick one of your own files or *Virtual
+   route* (`v`) for a built-in training session, then the surface and the difficulty, then
+   *Start ride* (`enter`). Picking a route and starting the ride are two steps, and the second one
+   asks.
 2. Get on the bike and turn the cranks. The app connects to the trainer when it opens, sends
    the slope once the FTMS handshake is through (a few seconds — the status line says when),
    and records from the first metre.
@@ -47,7 +49,7 @@ Every key in it may be omitted (the defaults apply), and a file you point at you
 | What | Where |
 | --- | --- |
 | Configuration | `~/.config/rustbike/config.toml` |
-| Your routes | `~/.local/share/rustbike/routes` (GPX/TCX; `i` on the start screen imports them from the import directory) |
+| Your routes | `~/.local/share/rustbike/routes` (GPX/TCX; the *Import routes* button on the settings page pulls them out of the import directory) |
 | Your rides | `~/.local/share/rustbike/rides` (one set of files per ride, see [Configuration](configuration.md#paths)) |
 
 Both directories are plain files: copying them somewhere is the whole backup. Nothing here

@@ -4,13 +4,14 @@ One page per view. The screens the app puts up are:
 
 | View | How to get there | Page |
 | --- | --- | --- |
-| Route list (the start screen) | `cargo run` | [route-list.md](route-list.md) |
+| Home screen (the start screen) | `cargo run` | [home-screen.md](home-screen.md) |
+| Route picker | `r` or `v` on the home screen | [route-picker.md](route-picker.md) |
 | Ride view | pick a route, or `cargo run -- route.gpx` | [ride-view.md](ride-view.md) |
 | Navigation view | `n` in the ride | [navigation-view.md](navigation-view.md) |
 | Compact HUD | `t` in the ride, or `--overlay` | [compact-hud.md](compact-hud.md) |
-| History | `h` on the route list, or `h` in the ride | [history.md](history.md) |
+| History | `h` on the home screen, or `h` in the ride | [history.md](history.md) |
 | End of a ride | the ride reaches the finish line, or `e` | [end-screen.md](end-screen.md) |
-| Settings | `c` on the route list | [settings-page.md](settings-page.md) |
+| Settings | `c` on the home screen | [settings-page.md](settings-page.md) |
 
 Every page is written so that a screenshot can be dropped in without touching the text. The
 convention, when we add them:
@@ -28,3 +29,9 @@ Two things the whole app shares: the **status line** at the bottom left of every
 that screen's keys do, where its files live, what it last did — and a fault in the colour a
 fault is written in), and **boxes** that ask before something happens. Every box puts `OK` at
 its **left** edge and the way out at its right, in every view.
+
+Three more things the pages of the start screen share, so that they read as one app rather than four:
+the same window padding and the same text tiers (a page's heading, a button, a page's own prose, a
+list row, the small print); a page's **action and its `Back (esc)` button in the same bottom strip**,
+with the page above scrolling instead of pushing them off the window; and the rule that a pick is a
+pick — nothing begins because a row was highlighted.

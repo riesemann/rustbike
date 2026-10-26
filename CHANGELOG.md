@@ -5,6 +5,37 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **The start screen is a home screen with a picker per kind of route.** It opens on one page that
+  offers the two ways into a route — **Real route** (`r`, the rider's own GPX/TCX files) and
+  **Virtual route** (`v`, the built-in sessions) — and each opens a **picker** of its own: one list,
+  `up`/`down` (or `j`/`k`) read it, `enter` — or a double click, or the *Choose* button — takes the row
+  the cursor is on and hands it back to the home screen, and `esc` goes back with nothing taken. The
+  home screen names what was picked, and its one amber button (*Start ride*) waits until something is:
+  a ride that begins because a row was highlighted is a ride nobody chose. So the route is picked on
+  the picker, the surface and the difficulty are set on the home screen, and starting asks (*start
+  now?*) — the same question repeating a ride from the history asks. The picker of the real routes
+  opens on the first file that can actually be ridden, and a file that cannot be read refuses with its
+  reason in the status line.
+- **Importing moved to the settings page** (*Import routes*, or `i` there). It is something done to
+  the library once rather than a step of every ride; the answer is still a box, and the line stays as
+  the screen's status line, so it is on the home screen's foot when the rider goes back.
+- **Every page of the start screen — home, picker, settings, ride list — is laid out the same way.**
+  One window padding, one set of text tiers (`TITLE_PT` heading, `CONTROL_PT` button, `BODY_PT` prose,
+  `ROW_PT` list row, `FOOTNOTE_PT` small print), and a page's action beside its `Back (esc)` button
+  (`ui::style::back_button`) in the **same bottom strip**, which the page above scrolls under rather
+  than pushing off the window. The strip goes through one helper (`ui::style::foot_panel`) that also
+  asks for the frame that settles it, so a page never stays on screen with its own foot cut off. The
+  settings page's *Save* moved out of its header into that strip, next to the new *Import routes*.
+
+### Fixed
+
+- **A letter typed into a settings field is no longer a command.** `s`, `i` and `q` only act while no
+  text field has the keyboard — typing a path used to save (and now would have imported) mid-word.
+
 ## [0.4.0] - 2026-10-24
 
 ### Added

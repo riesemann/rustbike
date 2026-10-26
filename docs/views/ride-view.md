@@ -1,6 +1,6 @@
 # Ride view
 
-The ride itself: pick a route on the route list, or `cargo run -- route.gpx`.
+The ride itself: pick a route on the home screen, or `cargo run -- route.gpx`.
 
 <!-- screenshot: docs/views/screenshots/ride-view.png -->
 

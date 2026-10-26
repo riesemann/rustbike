@@ -48,7 +48,7 @@ for whoever reads the code.
 * [Configuration](docs/configuration.md) — the config file, section by section.
 * [Home Assistant](docs/home-assistant.md) — rustbike as an MQTT device, plus a ready-to-paste
   automation that runs a fan from the pedalled watts.
-* [Using the app](docs/views/README.md) — the app view by view: route list, ride, navigation,
+* [Using the app](docs/views/README.md) — the app view by view: home screen, route picker, ride, navigation,
   HUD, history, end of a ride, settings.
 * [Troubleshooting](docs/troubleshooting.md) — trainer, strap, shifting, map, HUD.
 
@@ -63,7 +63,7 @@ cargo clippy --all-targets -- -D warnings
 ## Running
 
 ```sh
-cargo run                                # the start screen: pick a route and a surface
+cargo run                                # the home screen: pick a route, the surface, start
 cargo run -- /path/to/route.gpx          # the ride view (map, profile, telemetry)
 cargo run -- --surface mtb route.gpx     # ... with the ride costing what an mtb costs
 cargo run -- --probe --grade 3 --gear 8  # headless: connect the trainer, ride, shift
@@ -76,7 +76,7 @@ cargo run -- --probe --raw --scan 25         # headless: dump every frame, take 
 cargo run -- --probe --pucks right           # headless: talk to the right Click shell only
 ```
 
-Without a route file the window opens on the **start screen** (below); with one it goes
+Without a route file the window opens on the **home screen** (below); with one it goes
 straight into the ride, which is what every other note here assumes. The config file
 (`~/.config/rustbike/config.toml`) is written as a commented template on first start, so
 there is a file to edit for the weight, the surface and the paths — every key may be
@@ -124,7 +124,7 @@ the window opens, so there is no "go" key:
 ```
 space    pause / resume. Idle or finished, it starts a new ride (with a fresh
          ride file); a finished ride's banner goes with it
-b        on the end screen: back to the route list (the next thing a rider wants)
+b        on the end screen: back to the home screen (the next thing a rider wants)
 h        the ride history, newest first — and Escape gets back out of it
 f        fit the route into the map (leaves the navigation view)
 n        the navigation view: course up, tilted
@@ -174,10 +174,10 @@ and quit the app.
 Where they are used: leaving the app is a question rather than a key ("Quit rustbike?", with *Stay* as the
 way out); an import answers with what it did ("3 routes saved", or that there was nothing new); picking a
 row in the ride list **asks before it starts anything** ("Start now?" with the route named, *OK* / *Cancel*)
-— a ride should not begin because a list was clicked, and the answer is the moment the rider gets up. Picking
-a row in the **route list** — a built-in session or a file — asks exactly the same way, so the two lists are
-one behaviour: `enter` or the Ride button asks, and only *OK* starts. A route that cannot be read is the one
-case that is not a question: it is a line in the foot with the reason. And a
+— a ride should not begin because a list was clicked, and the answer is the moment the rider gets up. Starting
+a ride from the **home screen** asks in exactly the same words, whether the route came out of a picker or out
+of that list, so the two are one behaviour: *Start ride* (or `enter`) asks, and only *OK* starts. A route that
+cannot be read is the one case that is not a question: it is a line in the foot with the reason. And a
 ride that is written out says where it went ("Ride saved", with the file), or why it could not be.
 
 A ride that is over asks whether it should be **kept** ("save ride?", with the distance and the time it is
@@ -407,24 +407,43 @@ shifted for before they arrive rather than ground out a gear too hard.
 
 ## The start screen
 
-Run the window without a route and it opens on a list of yours to choose from. Two
-decisions belong before a ride rather than inside it — **which route**, and **what you
-are riding it on** — and this is where both are made.
+Run the window without a route and it opens on the **home screen** — the front end of a session, in the
+order a ride is set up in: pick a route, pick the surface, start.
 
 ```
-up/down  choose a row (j/k work too)     enter  start it — asked first
-1/2/3    street | gravel | mtb           +/-    difficulty, in steps of 0.05
-i        import route files              c      settings (weight, surfaces, display, gearing)
-h        the ride list                   esc    quit (asked first)
+REAL ROUTE (r)      your own files         →  the picker, then back here with one picked
+VIRTUAL ROUTE (v)   built-in sessions      →  the picker, then back here with one picked
+1/2/3               street | gravel | mtb  what the ride costs
++/-                 difficulty, in steps of 0.05
+START RIDE (enter)  begins the ride        — asked first, and only once a route is picked
+c                   settings (weight, surfaces, display, gearing)
+h                   the ride list         esc  quit (asked first)
 ```
 
-**History** opens the same ride list the ride view shows (the table described above),
-in the place of the route list — and there it is a list you can **use**: a row that is
+Two decisions belong before a ride rather than inside it — **which route**, and **what you are riding it
+on** — and this is where both are made. Nothing is ridden off this screen by being *highlighted*: a route
+becomes the ride by being picked on its own page and named here, which is why the amber button waits.
+
+**A picker is a page of its own**, in the place of the home screen:
+
+* **Real route** (`r`) — your own files: every `.gpx`/`.tcx` in `<data_dir>/routes`, parsed so a row
+  shows what tells two routes apart (`17.8 km, +75 m, 2 climbs`). A file that cannot be read is listed
+  *with the reason* instead of silently going missing, and picking it says why rather than opening a ride
+  over it. The picker opens on the first route that can actually be ridden.
+* **Virtual route** (`v`) — the built-in sessions described below: no file, no place, just a shape.
+
+`up`/`down` (or `j`/`k`) read the list, `enter` — or a double click, or the *Choose* button — takes the
+row the cursor is on and goes **back to the home screen** with it, and `esc` (or the *Back* button) goes
+back without taking anything. The home screen then names what was picked, and that is what *Start ride*
+rides. Both lists are long, so they scroll; the controls and the small print stay in the window's bottom
+strip.
+
+**History** (`h`) opens the same ride list the ride view shows (the table described above)
+in the place of the home screen — and there it is a list you can **use**: a row that is
 picked (`enter`, a double click, or the *Ride it again* button) **rides that route
 again**. That action and the *Back* button sit at the foot of the page, which keeps its
 strip of the window whatever the list does — a hundred rides scroll, the two buttons
-never leave — and `Back`, `h` and `esc` all go to the route list, which is the one thing this list is uniquely good for, because it is the only
-place a route you have ridden can be picked up from. A ride on a built-in session is
+never leave — and `Back`, `h` and `esc` all go back to the home screen, which is where every ride starts. A ride on a built-in session is
 repeated as that session; a ride on a file is repeated from **the ride's own TCX**, which
 is the route that was ridden, exactly, and sits right next to the sidecar — so a route
 file the rider has since moved or deleted is no reason for the list to be useless. The
@@ -432,13 +451,13 @@ surface and difficulty it starts with are the ones the screen is showing, as for
 other ride from here. Inside a ride (`h` in the keys above) the list is read and not
 picked: `enter` there would mean ending the ride in progress.
 
-The list is the **library**: every `.gpx`/`.tcx` in `<data_dir>/routes`, parsed so a row
-shows what tells two routes apart (`17.8 km, +75 m, 2 climbs`). A file that cannot be read
-is listed *with the reason* instead of silently going missing, and pressing enter on it
-says why rather than opening a ride over it. `i` copies every route file out of
-`[paths] import_dir` (`~/Dokumente/GPX-Data` by default) that the library does not have
-yet — never overwriting what is there, because the rider's own copy wins. No file dialog:
-one key, no new dependency, and the originals stay where they are.
+The picker of the real routes is the **library**: the files themselves, nothing else — no index, no
+database, so a file dropped into the folder is there on the next look. **Importing** moved to the
+settings page (the *Import routes* button, or `i` there), because it is something done to the library
+once rather than a step of every ride: it copies every route file out of `[paths] import_dir`
+(`~/Dokumente/GPX-Data` by default) that the library does not have yet — never overwriting what is
+there, because the rider's own copy wins. No file dialog: one key, no new dependency, and the originals
+stay where they are.
 
 ### Training profiles
 
@@ -498,12 +517,13 @@ the map's place.
 heart rate), what the ride costs (the three rolling resistances and the difficulty), the display
 (units, text size, the compact HUD's size), the gearing the trainer is told
 about (start gear, its implied wheel, your bike's metres per crank turn) and where routes are
-imported from.
+imported from — plus the **Import routes** button itself (`i`), because pulling new files into the
+library is done once rather than before every ride.
 
 It edits a **draft** and writes **only what you changed**, in place — the same writer the
 feel-tuned resistance uses — so the file keeps its comments, a page nobody touched writes nothing at
-all, and **Esc** leaves with the changes unsaved (the list then runs with what the file really says).
-`s` or the Save button writes them.
+all, and **Esc** leaves with the changes unsaved (the home screen then runs with what the file really
+says). *Save (s)* — the amber button in the page's foot — writes them.
 
 This page is where the **Bootstrap-shaped style** (`src/ui/style.rs`) is being tried out: 6 px corner
 radius, a 1 px hairline, flat controls that do not grow on hover, a 0.15 s colour transition, and
@@ -513,10 +533,15 @@ instead of darker, which is the one deliberate deviation: a darker dark is invis
 surfaces. Text and controls are read at Bootstrap's root size (1 rem = 16 px) rather than egui's
 13 px, and the control padding and height follow from it, the way Bootstrap's `rem` scale does.
 
-Both screens of this window — the route list and the settings page — keep the same **window padding**
-(`ui::style::PAGE_PAD`, 22 px), so nothing is laid out flush against an edge. It inlays only what is
-*laid out*: the opaque background a screen paints stays full bleed, which is why the start screen still
-covers its window.
+**Every page of this window** — the home screen, a picker, the settings page and the ride list — keeps the
+same **window padding** (`ui::style::PAGE_PAD`, 22 px) and the same three text tiers
+(`ui::style::style`: `TITLE_PT` for a page's heading, `CONTROL_PT` for a button, `BODY_PT` for a page's own
+prose, `ROW_PT` for a line in a list, `FOOTNOTE_PT` for the small print), so moving between them feels like
+turning pages of one app. Its controls and its small print sit in the **same bottom strip** on every page —
+the page's action beside its `Back (esc)` button (`ui::style::back_button`), through one helper that also
+asks for the frame that settles the strip (`ui::style::foot_panel`) — and the page above scrolls rather than
+pushing them off the window. Padding inlays only what is *laid out*: the opaque background a screen paints
+stays full bleed, which is why the home screen still covers its window.
 
 Each row's **help** text sits on the field's own line, not under it, and the note of the file a save
 writes is in the page's **bottom-left corner** in small print (`FOOTNOTE_PT`, the smallest line on the
@@ -532,9 +557,10 @@ The **whole style** described above is a `ui.scope`: the fields, the sliders and
 page carry it, and the rest of the app keeps egui's own look around them. **Buttons are the exception** —
 they carry the shape on every screen (`ui::style::button` applies it inside its own call), because a
 button that looks different depending on the screen it sits on is the one thing a style is for. The
-three-step scale is the same everywhere: the button that *acts* is the amber primary (start screen: Ride;
-end screen: Export), the one that does something to the data is the filled neutral (Import, History), and
-the way to another screen is the outline (Config, Routes). A button that may not be pressed keeps egui's
+three-step scale is the same everywhere: the button that *acts* is the amber primary (home screen: *Start
+ride*; end screen: *Export*; a picker: *Choose*), the one that does something to the library is the filled
+neutral (*Import routes*, the two ways into a picker), and the way to another screen — including every
+`Back` — is the outline (*Config*, *History*, *Quit*). A button that may not be pressed keeps egui's
 faded look — `opacity: .65` in Bootstrap is the same idea. The compact HUD's own **Full view** button is
 left alone on purpose: a control of Bootstrap's height does not fit a 130 px plate.
 

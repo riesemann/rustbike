@@ -4,10 +4,10 @@
 
 A route is a **GPX** or **TCX** file with elevation data — the app needs the altitude to know
 what the road does. Files live in the routes directory (`~/.local/share/rustbike/routes` by
-default) and are read from there every time the start screen opens: dropping a file into
+default) and are read from there every time the route picker opens: dropping a file into
 that folder is all it takes.
 
-`i` on the start screen copies every readable route out of the directory named by
+The *Import routes* button on the settings page (or `i` there) copies every readable route out of the directory named by
 `[paths] import_dir` (by file name, never overwriting one that is already there). The
 app suggests `~/Dokumente/GPX-Data`; anything else works too.
 
@@ -37,7 +37,7 @@ ramp shows at full strength is `steep_max_pct`.
 ## Built-in training profiles
 
 Five routes that need no file, generated from stretches of gradient. They are listed under
-*Training profiles* on the start screen, next to your own routes:
+*Virtual routes* on the home screen, next to your own files:
 
 | Profile | What it is |
 | --- | --- |

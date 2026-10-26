@@ -21,7 +21,7 @@ use crate::config::Config;
 use crate::history::{History, RideEntry};
 use crate::training::TrainingProfile;
 use crate::ui::profile::PREVIEW;
-use crate::ui::style::ROW_PT;
+use crate::ui::style::{BODY_PT, ROW_PT, TITLE_PT};
 use crate::units::Units;
 
 /// What the rider asked the list for.
@@ -372,14 +372,18 @@ impl HistoryScreen {
 
         ui.add_space(14.0);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("History").size(30.0 * scale).strong());
+            ui.label(
+                egui::RichText::new("History")
+                    .size(TITLE_PT * scale)
+                    .strong(),
+            );
             ui.label(
                 egui::RichText::new(format!(
                     "{} rides - {} in total",
                     self.rides.len(),
                     units.format_distance(self.rides.iter().map(|ride| ride.meta.distance_m).sum())
                 ))
-                .size(16.0 * scale)
+                .size(BODY_PT * scale)
                 .weak(),
             );
         });
@@ -401,11 +405,10 @@ impl HistoryScreen {
         // laid out: a list of a hundred rides would otherwise push the two things a rider can do here off
         // the bottom of the window, which is how this page was reported ("der gelbe Button ist nicht ganz
         // sichtbar"). The settings page keeps its footnote the same way.
-        let mut ride_again = false;
-        let mut back = false;
-        let foot = egui::Panel::bottom("history-foot")
-            .frame(egui::Frame::new())
-            .show(ui, |ui| {
+        // The page's controls and its lines live in the bottom strip, through the shared helper: what a
+        // rider can do here (ride it again, leave) sits in the same corner as on every other page.
+        let (ride_again, back) =
+            crate::ui::style::foot_panel(ui, "history-foot", &mut self.foot_height, |ui| {
                 // A ride that cannot be read is named, not hidden: the file is on disk, so a rider who
                 // sees the count and not the ride would ask.
                 // A fault, and a ride that cannot be read, are status lines like everything else in a
@@ -420,29 +423,26 @@ impl HistoryScreen {
                 for broken in &self.unreadable {
                     crate::ui::style::status_error(ui, &format!("unreadable: {broken}"), scale);
                 }
-                ui.add_space(4.0);
+                ui.add_space(6.0);
+                let mut ride_again = false;
+                let mut back = false;
                 ui.horizontal(|ui| {
                     if pickable {
-                        ride_again = crate::ui::style::button_enabled(
+                        ride_again = crate::ui::style::action_button(
                             ui,
                             !self.rows.is_empty(),
-                            crate::ui::style::Variant::Primary,
-                            egui::RichText::new("Ride it again (Enter)").size(18.0 * scale),
-                        )
-                        .clicked();
+                            "Ride it again (Enter)",
+                            scale,
+                        );
                     }
-                    // The way back with the mouse, and the same key the page answers to: `esc` on the start
-                    // screen, `h` inside a ride.
-                    back = crate::ui::style::button(
+                    // The way back with the mouse, and the same key the page answers to: `esc` on the
+                    // start screen, `h` inside a ride. The shared helper, so it is the same button on
+                    // every page of the app.
+                    back = crate::ui::style::back_button(
                         ui,
-                        crate::ui::style::Variant::Outline,
-                        egui::RichText::new(format!(
-                            "Back ({})",
-                            if pickable { "esc" } else { "h" }
-                        ))
-                        .size(18.0 * scale),
-                    )
-                    .clicked();
+                        if pickable { "esc" } else { "h" },
+                        scale,
+                    );
                 });
                 ui.add_space(4.0);
                 crate::ui::style::status_line(
@@ -460,13 +460,8 @@ impl HistoryScreen {
                     },
                     scale,
                 );
+                (ride_again, back)
             });
-        let foot_height = foot.response.rect.height();
-        if (foot_height - self.foot_height).abs() > 0.5 {
-            // One more frame, so that what is on screen is the settled layout and not this one.
-            self.foot_height = foot_height;
-            ui.ctx().request_repaint();
-        }
 
         // The row: as tall as the picture or the text, whichever is taller, with air around it — the same
         // row the start screen's route list draws, because it is the same kind of line.

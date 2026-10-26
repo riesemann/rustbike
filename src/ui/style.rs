@@ -223,10 +223,34 @@ impl Variant {
 /// The air a screen keeps from its window's own edges.
 pub const PAGE_PAD: f32 = 22.0;
 
-/// The size of a page's small print, in points before the rider's own scaling: the keys a screen answers
-/// to, where its files live, which file a save writes. The smallest line a page has, on purpose — a
-/// rider looks for it once.
+/// The size of a page's small print, in points before the rider's own scaling: the keys a screen
+/// answers to, where its files live, which file a save writes. The smallest line a page has, on
+/// purpose — a rider looks for it once.
 pub const FOOTNOTE_PT: f32 = 10.0;
+
+/// The size of a page's own title — the heading that says which screen is up.
+///
+/// One number for every page of the app, so the settings page, the ride list and a picker all start
+/// at the same height and a rider moving between them does not see the type jump.
+pub const TITLE_PT: f32 = 30.0;
+
+/// The app's own name on the home screen.
+///
+/// Larger than any heading below it: it is the one line that says where the rider has landed, and it
+/// is what makes the screen read as the front end of a session rather than as one more list.
+pub const HOME_TITLE_PT: f32 = 42.0;
+
+/// The size of a **button's** label on a page, before the rider's own scaling.
+///
+/// One number for every control of the app outside the ride view: "the same action looks the same on
+/// every screen" is what this constant is for, and a button that sizes itself is the second number
+/// that starts drifting.
+pub const CONTROL_PT: f32 = 18.0;
+
+/// The size of a line of **body text** on a page: the sentence under a heading, a route's summary,
+/// a value the rider is reading rather than pressing. Smaller than [`CONTROL_PT`], larger than
+/// [`ROW_PT`], so a page's own prose, its controls and its list stay three distinguishable tiers.
+pub const BODY_PT: f32 = 15.0;
 
 /// One **status line**: what a screen answers to, where its files are, what it last did.
 ///
@@ -305,6 +329,64 @@ pub fn button_enabled(
         ui.button(text)
     })
     .inner
+}
+
+/// The way out of a page, in the same place on every page: the outlined button beside the page's
+/// own action, labelled with the key it mirrors.
+///
+/// A page reachable by a key is a page a mouse-only rider cannot leave, and a way back spelled
+/// differently on each screen ("Back (esc)", "Back (h)", a bare "Back") is a way back the rider has
+/// to look for. One function, so the label and the shape are the same everywhere.
+pub fn back_button(ui: &mut Ui, key: &str, scale: f32) -> bool {
+    button(
+        ui,
+        Variant::Outline,
+        egui::RichText::new(format!("Back ({key})")).size(CONTROL_PT * scale),
+    )
+    .clicked()
+}
+
+/// The action button of a page: the one the rider is meant to press, in the filled amber.
+///
+/// Same label size as [`back_button`] — the pair belongs to the page, not to the screen that happens
+/// to draw it.
+pub fn action_button(ui: &mut Ui, enabled: bool, text: &str, scale: f32) -> bool {
+    button_enabled(
+        ui,
+        enabled,
+        Variant::Primary,
+        egui::RichText::new(text).size(CONTROL_PT * scale),
+    )
+    .clicked()
+}
+
+/// Reserve the bottom strip of a page, draw it, and ask for the frame that settles it.
+///
+/// egui sizes a panel from the size it had **last** frame and clips its content to that: the frame in
+/// which the strip grows shows it cut off, and egui asks for no repaint for it — so on an idle screen
+/// the clipped frame is what the rider sees. Asking for that extra frame here is the whole fix, and it
+/// is one function so that every page of the app keeps its controls and its small print the same way.
+///
+/// The panel is reserved *before* the page's content, which is what makes the content give way instead
+/// of the strip moving off the window. `id` has to be the page's own (a panel's stored size is keyed by
+/// it), and `remembered` is the height seen last frame — one field per page.
+pub fn foot_panel<R>(
+    ui: &mut Ui,
+    id: &'static str,
+    remembered: &mut f32,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let foot = egui::Panel::bottom(id)
+        // No frame: a place to put a page's controls and small print, not a strip of its own — with the
+        // default margin the content would sit 8 px in from the page's own left edge.
+        .frame(egui::Frame::new())
+        .show(ui, add);
+    let height = foot.response.rect.height();
+    if (height - *remembered).abs() > 0.5 {
+        *remembered = height;
+        ui.ctx().request_repaint();
+    }
+    foot.inner
 }
 
 /// `TextEdit`'s margin, so a text field comes out as tall as the controls beside it.

@@ -15,15 +15,22 @@ use std::path::PathBuf;
 use egui::{RichText, Ui};
 
 use crate::config::{Config, Setting};
+use crate::ui::style::TITLE_PT;
 
 /// What the page wants the window to do next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsAction {
     None,
-    /// Back to the route list.
+    /// Back to the home screen.
     Back,
-    /// Quit (the same as on the route list).
+    /// Quit (the same as on the home screen).
     Quit,
+    /// Import new routes out of the configured directory.
+    ///
+    /// The page does not import itself: the library belongs to the screen that owns this page, so the
+    /// page only *asks* — which is what keeps one owner for the files and one place the answer is
+    /// printed.
+    Import,
 }
 
 /// The page's state: the config as opened, the rider's edits, and what the last save said.
@@ -34,6 +41,9 @@ pub struct SettingsScreen {
     original: Config,
     path: PathBuf,
     status: Option<String>,
+    /// How tall the foot of the page was last time it was drawn — the shared settle check
+    /// ([`crate::ui::style::foot_panel`]) reads it.
+    foot_height: f32,
 }
 
 impl SettingsScreen {
@@ -43,6 +53,7 @@ impl SettingsScreen {
             original: config.clone(),
             path: path.to_path_buf(),
             status: None,
+            foot_height: 0.0,
         }
     }
 
@@ -261,38 +272,29 @@ impl SettingsScreen {
         let mut action = SettingsAction::None;
         let scale = self.draft.ui.text_scale.clamp(0.6, 4.0);
 
-        // The footnote about the file lives in the bottom-left corner, not under the title: it is the
-        // state of the file rather than part of the form. Reserved **before** anything else is laid out,
-        // so it is the scroll area above that gives way, not the corner that moves.
-        egui::Panel::bottom("settings-footnote")
-            // No frame: the panel is a place to put the footnote, not a strip of its own — with the
-            // default margin the line would sit 8 px in from the page's own left edge.
-            .frame(egui::Frame::new())
-            .show(ui, |ui| self.footnote(ui, scale));
-
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Settings").size(32.0 * scale).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Save acts, Back leaves: the two halves of Bootstrap's primary/outline pair.
-                if crate::ui::style::button(
-                    ui,
-                    crate::ui::style::Variant::Primary,
-                    RichText::new("Save (s)").size(18.0 * scale),
-                )
-                .clicked()
-                {
-                    self.save();
-                }
-                if crate::ui::style::button(
-                    ui,
-                    crate::ui::style::Variant::Outline,
-                    RichText::new("Back (esc)").size(18.0 * scale),
-                )
-                .clicked()
-                {
-                    action = SettingsAction::Back;
-                }
+        // The page's controls live in its foot, in the same corner as every other page's: what the page
+        // does (save, import) beside the way back. Reserved **before** anything else is laid out, so it
+        // is the scroll area above that gives way, not the corner that moves — the same shape the home
+        // screen and a picker keep, through the same helper.
+        let path = self.path.display().to_string();
+        let (save, import, back) =
+            crate::ui::style::foot_panel(ui, "settings-footnote", &mut self.foot_height, |ui| {
+                foot(ui, &path, scale)
             });
+        if save {
+            self.save();
+        }
+        if back {
+            action = SettingsAction::Back;
+        }
+        if import {
+            action = SettingsAction::Import;
+        }
+
+        // The header is the page's name and nothing else: a control up here would be a second place a
+        // page's actions live.
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Settings").size(TITLE_PT * scale).strong());
         });
 
         // The form is one centred block: the label column right-aligned against a fixed column
@@ -422,6 +424,13 @@ impl SettingsScreen {
                                 .hint_text("~/Dokumente/GPX-Data"),
                         );
                     });
+                    row(ui, "Import", |ui| {
+                        help(
+                            ui,
+                            "the Import button in the foot (or i) copies what is new into the library",
+                            scale,
+                        );
+                    });
                     section(ui, "MQTT (HOME ASSISTANT)", scale);
                     row(ui, "Publish", |ui| {
                         ui.selectable_value(&mut self.draft.mqtt.enabled, false, "off");
@@ -495,21 +504,37 @@ impl SettingsScreen {
     }
 }
 
-/// The page's footnote: which file a save writes, and that it only writes what changed. Smaller than
-/// everything else on purpose — it is the small print of the page, and the one line a rider looks for
-/// once.
-impl SettingsScreen {
-    fn footnote(&self, ui: &mut Ui, scale: f32) {
-        ui.add_space(4.0);
-        crate::ui::style::status_line(
+/// The page's foot: what the page does (save, import), the way out, and the small print about the file
+/// it writes.
+///
+/// Drawn inside the shared [`crate::ui::style::foot_panel`], in the same corner as every other page's
+/// controls, at the same size; the small print is smaller than everything else on purpose — it is the one
+/// line a rider looks for once. The three bools are `true` when the rider pressed that button this frame.
+fn foot(ui: &mut Ui, path: &str, scale: f32) -> (bool, bool, bool) {
+    ui.add_space(6.0);
+    let mut save = false;
+    let mut import = false;
+    let mut back = false;
+    ui.horizontal(|ui| {
+        save = crate::ui::style::action_button(ui, true, "Save (s)", scale);
+        // What this page does to the library: copy the new route files in. It is here rather than on the
+        // home screen, because it is done once — a rider who came to ride should not have to step over
+        // the shelf every time.
+        import = crate::ui::style::button(
             ui,
-            &format!(
-                "{}  -  only what you change is written, in place",
-                self.path.display()
-            ),
-            scale,
-        );
-    }
+            crate::ui::style::Variant::Secondary,
+            RichText::new("Import routes (i)").size(crate::ui::style::CONTROL_PT * scale),
+        )
+        .clicked();
+        back = crate::ui::style::back_button(ui, "esc", scale);
+    });
+    ui.add_space(4.0);
+    crate::ui::style::status_line(
+        ui,
+        &format!("{path}  -  only what you change is written, in place"),
+        scale,
+    );
+    (save, import, back)
 }
 
 /// A group heading on the page, with the air the form wants around it.
@@ -1026,17 +1051,39 @@ mod tests {
         let mut page = SettingsScreen::new(&config, &path);
         let ctx = egui::Context::default();
         let screen = egui::vec2(1200.0, 900.0);
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen)),
-                ..Default::default()
-            },
-            |ui| {
-                let _ = page.ui(ui);
-            },
+        let mut frame = || {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen)),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = page.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            (output, page.foot_height)
+        };
+        // The foot is a panel, and egui clips a panel to the size it had last frame — so the page asks for
+        // the frame that settles it (asserted, because without that request the clipped strip is what stays
+        // on an idle screen), and the frame after that is the one a rider sees: the strip is as tall as its
+        // content (the buttons *and* the line) and no longer growing.
+        let _ = frame();
+        assert!(
+            ctx.has_requested_repaint(),
+            "the page asks for the frame that settles its foot"
         );
-        output.textures_delta.clear();
-
+        let (_, second) = frame();
+        let (_, third) = frame();
+        assert_eq!(
+            second, third,
+            "the strip has settled at {second} px, and it was {third} px a frame later"
+        );
+        assert!(
+            second > 40.0,
+            "the strip carries its buttons and its line, not one control: {second} px"
+        );
+        let (output, _) = frame();
         let (left, bottom, size) = output
             .shapes
             .iter()
