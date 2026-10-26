@@ -678,6 +678,10 @@ impl StartScreen {
             View::Arcade => {
                 "a cabinet's floor of neon lines, a sign every five kilometres".to_string()
             }
+            View::Bird => {
+                "a side-scroller flown by the watts: over the target climbs, under it sinks"
+                    .to_string()
+            }
         }
     }
 

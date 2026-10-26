@@ -202,7 +202,7 @@ impl Config {
              follow_map = {}\n\
              emojis = {}\n\
              text_scale = {}   # multiplier for the telemetry/status text\n\
-             view = \"{}\"   # map | line | arcade - chosen on the home screen, `v` in the ride\n\
+             view = \"{}\"   # map | line | arcade | bird - chosen on the home screen, `v` in the ride\n\
              side_panel_width = {}  # width of the right-hand \"what is ahead\" column\n\
              keep_awake = {}   # hold the screen awake while riding\n\
              overlay_width = {}   # compact HUD (`T` in the ride, or --overlay)\n\
@@ -483,17 +483,21 @@ pub enum View {
     Line,
     /// The arcade floor: a cabinet's neon lines running under the rider, a sign every five kilometres.
     Arcade,
+    /// The bird: a side-scroller whose wing is the rider's power — over the target climbs, under it sinks, and
+    /// every 250 m a gate to fly through. A missed gate costs the streak, never the ride.
+    Bird,
 }
 
 impl View {
     /// Every view, in the order the home screen offers them.
-    pub const ALL: [View; 3] = [View::Map, View::Line, View::Arcade];
+    pub const ALL: [View; 4] = [View::Map, View::Line, View::Arcade, View::Bird];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Map => "map",
             Self::Line => "line",
             Self::Arcade => "arcade",
+            Self::Bird => "bird",
         }
     }
 
@@ -503,6 +507,7 @@ impl View {
             Self::Map => "Map",
             Self::Line => "Distance",
             Self::Arcade => "Arcade",
+            Self::Bird => "Bird",
         }
     }
 
@@ -1316,13 +1321,15 @@ mod tests {
             "with a place, `v` goes map → line"
         );
         assert_eq!(View::Line.next(true), View::Arcade);
-        assert_eq!(View::Arcade.next(true), View::Map, "and round again");
+        assert_eq!(View::Arcade.next(true), View::Bird);
+        assert_eq!(View::Bird.next(true), View::Map, "and round again");
         assert_eq!(
             View::Line.next(false),
             View::Arcade,
             "without a place, the map is skipped"
         );
-        assert_eq!(View::Arcade.next(false), View::Line);
+        assert_eq!(View::Arcade.next(false), View::Bird);
+        assert_eq!(View::Bird.next(false), View::Line);
     }
 
     #[test]

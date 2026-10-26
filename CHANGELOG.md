@@ -9,8 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The bird view** (`v` in a ride, or *Bird* on the home screen): a side-scroller whose wing is the rider's
+  power. Over the target the bird climbs, under it sinks, exactly on it holds (`height' = k * (watts /
+  target(gradient) - 1)`) — the one change that makes a Flappy-Bird idea work on a trainer, which has no taps
+  but continuous watts. The target is 130 W on the flat, plus or minus 20 W per percent of gradient, floor
+  60 W, so a climb asks for more exactly as the trainer does; without a power meter the cadence flies it
+  (~2.2 W per turn) and the corner says that it had to guess. A gate every 250 m, its opening placed by a hash
+  of the gate's own number, so the same ride meets the same gates. A missed gate costs the **streak**, never
+  the ride: the ground is a stall, not a death, and nothing in a view may end, pause or change a ride.
 - **The view is chosen before the ride.** The home screen has a *View* row beside the route and the
-  surface — **Map**, **Distance** (the ride as one line with its kilometres) and **Arcade** — and the choice
+  surface — **Map**, **Distance** (the ride as one line with its kilometres), **Arcade** and **Bird** — and the choice
   is kept in `[ui] view`, so the next ride opens in the view this one was watched in. `v` in the ride cycles
   the views and `a` goes straight to the arcade one. **The map needs a place behind the route**, so a ride on
   a built-in session cannot use it: the chip is shown and disabled with the reason under it, and that ride

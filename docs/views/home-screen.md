@@ -22,7 +22,8 @@ and the view, start**.
 * **Surface** — which surface the ride is ridden on (`1` street, `2` gravel, `3` mtb). It is a
   setting, not a filter: it decides how much resistance the surface costs.
 * **View** — what the ride will *look* like: **Map** (the route's own place), **Distance** (the ride as
-  one line with its kilometres) or **Arcade** (a cabinet's neon floor, [arcade-view.md](arcade-view.md)).
+  one line with its kilometres), **Arcade** (a cabinet's neon floor, [arcade-view.md](arcade-view.md)) or
+  **Bird** (a side-scroller flown by the watts, [bird-view.md](bird-view.md)).
   The map needs a place behind the route, so it is the one choice a built-in session cannot offer — the
   chip is there, disabled, with the reason under it, and a session rides on *Distance* until a route from
   a file is picked. The choice is written to the config when it changes, so the next ride starts with the
