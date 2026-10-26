@@ -141,6 +141,8 @@ e        end the ride here: it asks whether to keep it ("save ride?" — the fil
          would be at the finish line), and the end screen comes up with what was ridden
 t        the compact HUD and back — a small, borderless, transparent window with the few
          numbers, for laying over something else (see "A HUD over a video")
+a        the arcade view and back — an 80s cabinet's floor of lines in the map's place, and a
+         sign with the kilometre on it every five kilometres (see "The arcade view")
 ```
 
 Shifting from the keyboard needs a session (any BLE connection): the gears live
@@ -612,6 +614,35 @@ is ~163 W against ~71 W at the same speed, so the old simulation was charging ab
 what the road does, which lands the resistance near +1.8–2.0 % for a rider of ~160 W. Start
 somewhere in there, press `D` (or `d`) until the speed you see is the speed you ride, and
 the app keeps it.
+
+## The arcade view
+
+`a` in a ride puts a floor of neon lines where the map is: a sunset on the horizon, a road running out of
+it, and lines across the ground that come at the rider. It is painted, not textured, and it has no
+animation of its own — **the distance ridden moves the floor**, so it rushes when the rider pushes and
+freezes when the pedals stop. That is the whole difference between a picture of speed and a speedometer:
+
+```
+                       sun on the horizon
+    ________________________|________________________   <- horizon
+                            /\
+                           /  \
+        _ / 5 \ _         /    \        <- a sign every 5 km, growing as it comes
+                         /      \
+   _____________________/________\_____________________
+   ^ floor lines every 2.5 m: the nearer, the thicker and brighter
+```
+
+- **Every five kilometres** a sign stands on the road with that kilometre on it, in the shape the request
+  drew: `_ / 5 \ _`. It appears small at the horizon, grows, and flies out under the rider's feet — the
+  number on it is the mark being reached, not the distance ridden. The bottom of the screen says how far
+  the next one is.
+- **The corners** carry what a cabinet would: the distance and the gradient bottom left, the speed bottom
+  right, the countdown to the next sign in the middle. Scanlines over the whole picture, and `PAUSED`
+  across the sky when the ride is paused.
+- It fits **both** kinds of ride — a training profile and a file — because a distance is all it needs.
+  `a` again gives the map back, and nothing about the ride changes either way: same route, same grade on
+  the trainer, same recording.
 
 ## Headless check (no hardware, no window)
 

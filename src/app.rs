@@ -679,6 +679,10 @@ pub struct RustbikeApp {
 
     /// Whether the history is in the place of the map / end screen right now.
     history_open: bool,
+    /// Whether the **arcade view** stands in the place of the map: an 80s cabinet's floor of lines that the
+    /// distance ridden slides under the rider. A view, not a mode: the ride, the trainer and the recording
+    /// are the same, and `a` takes the map back.
+    arcade: bool,
     /// The best complete ride on **this** route, if there is one: what the ride
     /// view compares against. Reloaded when a ride is written, so a new best is
     /// the reference straight away.
@@ -906,6 +910,7 @@ impl RustbikeApp {
             save_failed: false,
             exported: None,
             history_open: false,
+            arcade: false,
             // No box at the start of a ride: whether now is the time is asked on the page the route was
             // picked on (the start screen asks before it starts anything), and a ride that is already
             // running is not news.
@@ -2243,6 +2248,7 @@ impl RustbikeApp {
         let mut rescan = false;
         let mut scale_by: Option<f32> = None;
         let mut toggle_history = false;
+        let mut toggle_arcade = false;
         let mut toggle_overlay = false;
         let mut end_ride = false;
         ctx.input(|input| {
@@ -2316,6 +2322,11 @@ impl RustbikeApp {
             if input.key_pressed(egui::Key::D) {
                 tune = Some(if input.modifiers.shift { 0.1 } else { -0.1 });
             }
+            // `a`: the arcade view and back. It takes the map's place rather than changing
+            // anything about the ride, so it is safe to try mid-climb.
+            if input.key_pressed(egui::Key::A) {
+                toggle_arcade = true;
+            }
             // `t`: the compact HUD and back. The key exists as well as the HUD's own
             // button, because with `overlay_passthrough` the button is past the mouse.
             if input.key_pressed(egui::Key::T) {
@@ -2331,6 +2342,13 @@ impl RustbikeApp {
         if end_ride && matches!(self.engine.state(), RideState::Running | RideState::Paused) {
             self.engine.finish();
             self.note("ride ended by hand - the end screen says what was ridden".into());
+        }
+        if toggle_arcade {
+            self.arcade = !self.arcade;
+            self.note(format!(
+                "arcade view {}",
+                if self.arcade { "on" } else { "off" }
+            ));
         }
         if toggle_overlay {
             self.set_overlay(ctx, !self.overlay);
@@ -2807,6 +2825,24 @@ impl RustbikeApp {
             // moving any more, and this is what the rider wants to read).
             if self.engine.state() == RideState::Finished {
                 self.end_screen(ui);
+                return;
+            }
+            // The arcade view, where the rider asked for it: a cabinet's floor instead of a map. It fits
+            // both kinds of ride, because a distance is all it needs — a route's map is more useful, but
+            // the choice is his, mid-ride, with one key.
+            if self.arcade {
+                let inputs = self.ride_inputs();
+                let shown = self.reading_at_position();
+                crate::ui::arcade::show(
+                    ui,
+                    &crate::ui::arcade::Arcade {
+                        travelled_m: self.engine.position_m(),
+                        speed_kmh: inputs.speed_kmh,
+                        gradient_pct: shown.map(|reading| reading.gradient_pct).unwrap_or(0.0),
+                        units: Units::from_name(&self.config.ui.units),
+                        paused: self.engine.state() != RideState::Running,
+                    },
+                );
                 return;
             }
             // A training profile has no place, so a map of it would be a picture of nothing: what is
@@ -4286,6 +4322,80 @@ mod tests {
         assert!(
             !written.iter().any(|name| name.ends_with(".tcx")),
             "but no ride was written: {written:?}"
+        );
+    }
+
+    /// `a` puts the **arcade view** in the map's place, and `a` again gives the map back. It is a view and
+    /// not a mode: nothing about the ride changes — the same route, the same engineer, the same recording —
+    /// and the ride keeps running underneath while the floor slides by.
+    #[test]
+    fn the_arcade_view_stands_in_the_maps_place_until_it_is_asked_to_leave() {
+        let mut root = Root::new(
+            test_config("ride-arcade"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let frame = |app: &mut RustbikeApp, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.draw(ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        // Only this view draws the road's two cyan edges and the amber sign's plate.
+        let arcade_marks = |output: &egui::FullOutput| -> (usize, usize) {
+            let mut edges = 0;
+            let mut plates = 0;
+            for clipped in &output.shapes {
+                match &clipped.shape {
+                    egui::Shape::LineSegment { stroke, .. }
+                        if stroke.color == crate::ui::arcade::EDGE =>
+                    {
+                        edges += 1;
+                    }
+                    egui::Shape::Rect(rect) if rect.fill == crate::ui::arcade::SIGN_PLATE => {
+                        plates += 1;
+                    }
+                    _ => {}
+                }
+            }
+            (edges, plates)
+        };
+
+        assert!(!app.arcade, "the map is what a ride opens on");
+        let _ = frame(&mut app, vec![]);
+        let _ = frame(&mut app, key_of(egui::Key::A));
+        assert!(app.arcade, "`a` asks for the arcade view");
+        let shown = frame(&mut app, vec![]);
+        let (edges, _) = arcade_marks(&shown);
+        assert_eq!(edges, 2, "the road has its two bright edges: {edges}");
+        // The sign itself is five kilometres away at the start of a ride (the first mark is the five, not
+        // the zero), so it is not on the screen yet — the arcade module's own test covers its approach.
+        assert_eq!(
+            app.engine.state(),
+            RideState::Running,
+            "a view does not pause the ride"
+        );
+
+        let _ = frame(&mut app, key_of(egui::Key::A));
+        assert!(!app.arcade, "`a` gives the map back");
+        let back = frame(&mut app, vec![]);
+        assert_eq!(
+            arcade_marks(&back),
+            (0, 0),
+            "and nothing of the cabinet is left on the screen"
         );
     }
 

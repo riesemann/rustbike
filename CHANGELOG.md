@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The arcade view (`a` in a ride).** A floor of neon lines running out of a sunset on the horizon, in the
+  map's place: an 80s cabinet's way of showing speed, painted rather than textured. The lines are bolted to
+  the ground every 2.5 m and **the distance ridden is what moves them**, so the floor rushes when the rider
+  pushes and freezes when the pedals stop — no animation of its own, and a picture that cannot disagree with
+  the trainer. Every five kilometres a sign with that kilometre on it (`_ / 5 \ _`) stands on the road,
+  grows as it comes and passes under the rider; the corners carry the distance, the gradient, the speed and
+  the countdown to the next sign. `a` again gives the map back — it is a view, not a mode, and the ride,
+  the trainer and the recording are untouched.
+
 ### Changed
 
 - **A route file that carries a clock shows its day and its duration.** Most GPX exports are drawn, not

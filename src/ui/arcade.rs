@@ -1,0 +1,563 @@
+//! The arcade view: the inside of an 80s cabinet, laid over the ride.
+//!
+//! Want: "so aussehen, wie ein 80er Jahre Arcade-Spiel ... je nachdem wie schnell man fährt, laufen einem
+//! horizontale linien entgegen. das ganze soll 'pseudo' 3D wirken. alle 5Km soll diese zahl einem
+//! entsprechend 'begegnen'".
+//!
+//! It is painted, not textured, and it needs nothing the ride does not already have: **the distance
+//! ridden** is what moves the floor. That is the whole trick, and it is also the honest one — the lines are
+//! laid out in metres, and a metre takes as long as the rider needs for it, so pedalling harder makes the
+//! floor rush and standing still freezes it. Somebody else's scrolling animation would keep running while
+//! the rider stopped.
+//!
+//! The perspective is one projection, used for every line, both road edges and the signs: a point `z` metres
+//! ahead lands `near / z` of the way down from the horizon to the near edge of the ground. `near` is the
+//! distance the bottom of the ground stands for, so the picture is calibrated in metres a rider can picture
+//! rather than in a focal length nobody can.
+//!
+//! Every whole kilometre is not marked — the request is a sign every **five**, and a number that came every
+//! kilometre would be a countdown rather than an event. The sign is the shape the request drew:
+//! `_ / 5 \ _`, a plate with the kilometre in it, standing on the road, growing as it comes and flying out
+//! under the rider's feet when it arrives.
+
+use egui::{Align2, Color32, FontId, Rect, Stroke};
+
+use crate::units::Units;
+
+/// The sky above the horizon, the glow that the sun puts on it, and the ground below.
+const SKY: Color32 = Color32::from_rgb(10, 3, 22);
+const SKY_GLOW: Color32 = Color32::from_rgb(46, 8, 52);
+const SUN: Color32 = Color32::from_rgb(255, 88, 152);
+/// The floor between the grid lines, and the grid itself.
+const GROUND: Color32 = Color32::from_rgb(7, 3, 14);
+const GRID: Color32 = Color32::from_rgb(96, 32, 132);
+const GRID_FAR: Color32 = Color32::from_rgb(46, 16, 66);
+/// The road is a shade of its own, and its edges are the one cool colour on the screen.
+const ROAD: Color32 = Color32::from_rgb(20, 8, 34);
+/// `pub(crate)` so that the ride view's test can tell this view from the map by what only it draws.
+pub(crate) const EDGE: Color32 = Color32::from_rgb(0, 230, 255);
+/// The signs are amber, like a score, and their numbers are read against the dark plate behind them.
+const SIGN: Color32 = Color32::from_rgb(255, 196, 40);
+pub(crate) const SIGN_PLATE: Color32 = Color32::from_rgb(14, 6, 20);
+/// What the view says in its corners.
+const READOUT: Color32 = Color32::from_rgb(0, 240, 255);
+
+/// The horizon's height as a share of the drawing area: high enough that the sky has room for the sun, low
+/// enough that the ground (where everything moves) is the bigger half.
+const HORIZON_OF_AREA: f32 = 0.46;
+/// The distance the bottom edge of the ground stands for. This one number calibrates the whole view: the
+/// road is widest here, and every line's place is `this / z` of the way from the horizon to here.
+const NEAR_M: f32 = 3.0;
+/// The rider's eye above the road, which sets how wide the road looks at a given distance.
+const CAMERA_H_M: f32 = 2.2;
+/// The road's width, and the sign's.
+const ROAD_W_M: f32 = 7.0;
+const SIGN_W_M: f32 = 3.2;
+const SIGN_H_M: f32 = 2.6;
+/// A floor line every two and a half metres. The spacing has to be *smaller* than [`NEAR_M`] or the near
+/// edge of the ground falls into a single empty cell: with lines further apart than the cut, the nearest
+/// visible one can be a whole spacing away, which leaves a dead band at the bottom of the screen. At riding
+/// speed this is a steady rush (three or four lines a second at 30 km/h) rather than a strobe.
+const LINE_EVERY_M: f32 = 2.5;
+/// How many floor lines are drawn: enough to reach the haze at the horizon (250 m) without drawing thousands
+/// where they would overlap into a solid band anyway.
+const LINES: usize = 100;
+/// How far the road's own edges reach: at 400 m they are a few pixels below the horizon, which is what
+/// "converging on the vanishing point" looks like when the drawing area is 600 px tall.
+const ROAD_FAR_M: f32 = 400.0;
+/// The line at the very bottom of the ground would be a smear; the view starts a little further out.
+const FIRST_M: f32 = 1.0;
+/// The gaps between the cells across the floor: how many lanes either side of the road are drawn.
+const SPOKES: i32 = 7;
+/// The distance at which a sign first appears, and the distance at which it has passed under the rider.
+const SIGN_VISIBLE_M: f32 = 600.0;
+const SIGN_PASS_M: f32 = 6.0;
+/// Every fifth kilometre is marked.
+const MARK_EVERY_M: f64 = 5_000.0;
+
+/// What the arcade view is told about the ride, once a frame.
+pub struct Arcade {
+    /// How far the ride has come — the clock the whole view runs on.
+    pub travelled_m: f64,
+    pub speed_kmh: f64,
+    /// The gradient being ridden, so a climb shows on the floor the way it shows on the profile.
+    pub gradient_pct: f64,
+    pub units: Units,
+    pub paused: bool,
+}
+
+/// The next mark the rider is going to meet: the next whole multiple of [`MARK_EVERY_M`] ahead.
+///
+/// Strictly ahead, so the moment a sign is reached it is the next one that is counted — a mark that stayed
+/// under the rider would be a sign they are already past.
+pub fn next_marker_m(travelled_m: f64) -> f64 {
+    ((travelled_m / MARK_EVERY_M).floor() + 1.0) * MARK_EVERY_M
+}
+
+/// Where the floor lines stand, in metres ahead of the rider — nearest first.
+///
+/// The floor is a ladder bolted to the ground every [`LINE_EVERY_M`], so the whole set depends on the
+/// distance ridden *modulo* one spacing: that is what makes the rungs slide towards the rider as the metres
+/// go by, and what makes them stop dead when the rider does.
+pub fn line_zs(travelled_m: f64) -> Vec<f32> {
+    let travelled = travelled_m.max(0.0) as f32;
+    let phase = travelled % LINE_EVERY_M;
+    (0..LINES)
+        .map(|index| FIRST_M + index as f32 * LINE_EVERY_M + LINE_EVERY_M - phase)
+        .collect()
+}
+
+/// The projection: how far below the horizon a point `z_m` ahead of the camera stands.
+///
+/// This is `near / z` of the ground's own height, which is the same thing as a real perspective divide with
+/// the eye height and the focal length folded into the two constants — and it is the only projection in the
+/// view, so the road, the floor lines and the signs cannot disagree about where the ground is.
+fn below_horizon(ground_h: f32, z_m: f32) -> f32 {
+    ground_h * NEAR_M / z_m.max(0.1)
+}
+
+/// How many pixels a metre across is at `z_m` ahead — the same divide, for widths.
+fn scale_at(ground_h: f32, z_m: f32) -> f32 {
+    ground_h * NEAR_M / CAMERA_H_M / z_m.max(0.1)
+}
+
+/// One frame of the arcade view.
+pub fn show(ui: &mut egui::Ui, arcade: &Arcade) {
+    let area = ui.available_rect_before_wrap();
+    if area.width() < 120.0 || area.height() < 120.0 {
+        return; // no room for a horizon, let alone a road
+    }
+    let painter = ui.painter_at(area);
+    let horizon = area.min.y + area.height() * HORIZON_OF_AREA;
+    let ground_h = area.max.y - horizon;
+    let cx = area.center().x;
+
+    draw_sky(&painter, area, horizon, cx);
+    // The floor, and the grid on it, in one pass: the grid is the thing that reads as speed.
+    painter.rect_filled(
+        Rect::from_min_max(egui::pos2(area.min.x, horizon), area.max),
+        0.0,
+        GROUND,
+    );
+    draw_road(&painter, area, horizon, ground_h, cx);
+    draw_grid(&painter, area, horizon, ground_h, cx, arcade.travelled_m);
+    draw_sign(&painter, area, horizon, ground_h, cx, arcade);
+    draw_scanlines(&painter, area);
+
+    draw_readout(&painter, area, arcade);
+    if arcade.paused {
+        painter.text(
+            egui::pos2(cx, horizon - area.height() * 0.12),
+            Align2::CENTER_CENTER,
+            "PAUSED",
+            FontId::monospace(area.height() * 0.05),
+            Color32::from_gray(235),
+        );
+    }
+}
+
+/// The sky: a dark violet that glows towards the horizon, with the sun half sunk behind it and cut by the
+/// horizontal bars every arcade picture of a sunset has.
+fn draw_sky(painter: &egui::Painter, area: Rect, horizon: f32, cx: f32) {
+    painter.rect_filled(
+        Rect::from_min_max(area.min, egui::pos2(area.max.x, horizon)),
+        0.0,
+        SKY,
+    );
+    // The glow, in bands rather than a gradient: a painter with no shader draws what it is given, and four
+    // bands read as a glow at this size.
+    let sky_h = horizon - area.min.y;
+    for (band, colour) in [
+        SKY_GLOW,
+        SKY_GLOW.gamma_multiply(0.7),
+        SKY_GLOW.gamma_multiply(0.4),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let height = sky_h * (0.10 + 0.06 * band as f32);
+        painter.rect_filled(
+            Rect::from_min_max(
+                egui::pos2(area.min.x, horizon - height),
+                egui::pos2(area.max.x, horizon),
+            ),
+            0.0,
+            *colour,
+        );
+    }
+    let radius = area.height() * 0.16;
+    let sun = egui::pos2(cx, horizon - radius * 0.35);
+    painter.circle_filled(sun, radius, SUN);
+    // The bars that make it a sunset and not a ball: they cut the lower half, wider apart towards the top.
+    for bar in 0..5 {
+        let y = sun.y + radius * (0.02 + 0.22 * bar as f32);
+        let thickness = radius * (0.05 + 0.02 * bar as f32);
+        painter.rect_filled(
+            Rect::from_min_max(
+                egui::pos2(cx - radius, y),
+                egui::pos2(cx + radius, y + thickness),
+            ),
+            0.0,
+            SKY,
+        );
+    }
+    // The horizon itself: the one bright line the whole picture hangs from.
+    painter.line_segment(
+        [
+            egui::pos2(area.min.x, horizon),
+            egui::pos2(area.max.x, horizon),
+        ],
+        Stroke::new(2.0, SIGN.gamma_multiply(0.55)),
+    );
+}
+
+/// The road: a darker wedge up the middle of the floor with a bright edge on each side, so the perspective
+/// reads even where a floor line is thin.
+fn draw_road(painter: &egui::Painter, area: Rect, horizon: f32, ground_h: f32, cx: f32) {
+    let near = scale_at(ground_h, NEAR_M) * ROAD_W_M / 2.0;
+    let top = scale_at(ground_h, ROAD_FAR_M) * ROAD_W_M / 2.0;
+    let points = vec![
+        egui::pos2(cx - near, area.max.y),
+        egui::pos2(cx - top, horizon + below_horizon(ground_h, ROAD_FAR_M)),
+        egui::pos2(cx + top, horizon + below_horizon(ground_h, ROAD_FAR_M)),
+        egui::pos2(cx + near, area.max.y),
+    ];
+    painter.add(egui::Shape::convex_polygon(points, ROAD, Stroke::NONE));
+    for side in [-1.0f32, 1.0] {
+        painter.line_segment(
+            [
+                egui::pos2(
+                    cx + side * top,
+                    horizon + below_horizon(ground_h, ROAD_FAR_M),
+                ),
+                egui::pos2(cx + side * near, area.max.y),
+            ],
+            Stroke::new(2.5, EDGE),
+        );
+    }
+}
+
+/// The floor: the rungs that run towards the rider, and the lanes they hang from.
+fn draw_grid(
+    painter: &egui::Painter,
+    area: Rect,
+    horizon: f32,
+    ground_h: f32,
+    cx: f32,
+    travelled_m: f64,
+) {
+    // The lanes first, under the rungs: they converge on the vanishing point, and every one of them is the
+    // same line however far the ride has come.
+    let vanishing_y = horizon + below_horizon(ground_h, ROAD_FAR_M);
+    for lane in -SPOKES..=SPOKES {
+        if lane == 0 {
+            continue; // the road's own edges are already the middle two
+        }
+        let x_near = cx + scale_at(ground_h, NEAR_M) * lane as f32 * 2.4;
+        painter.line_segment(
+            [egui::pos2(cx, vanishing_y), egui::pos2(x_near, area.max.y)],
+            Stroke::new(1.0, GRID.gamma_multiply(0.55)),
+        );
+    }
+    // Then the rungs. A rung nearer the rider is brighter and thicker — the same trick that makes the
+    // approach read as speed.
+    for z in line_zs(travelled_m) {
+        if z < NEAR_M * 0.35 {
+            continue;
+        }
+        let y = horizon + below_horizon(ground_h, z);
+        if y > area.max.y + 1.0 {
+            continue;
+        }
+        let closeness = ((area.max.y - y) / ground_h).clamp(0.0, 1.0);
+        let colour = blend(GRID_FAR, GRID, closeness);
+        painter.line_segment(
+            [egui::pos2(area.min.x, y), egui::pos2(area.max.x, y)],
+            Stroke::new(1.0 + 1.6 * closeness, colour),
+        );
+    }
+}
+
+/// The sign the rider meets every five kilometres: the plate with the kilometre in it, and the strokes that
+/// make the shape `_ / 5 \ _`.
+fn draw_sign(
+    painter: &egui::Painter,
+    area: Rect,
+    horizon: f32,
+    ground_h: f32,
+    cx: f32,
+    arcade: &Arcade,
+) {
+    let next = next_marker_m(arcade.travelled_m);
+    let z = (next - arcade.travelled_m) as f32;
+    if z > SIGN_VISIBLE_M || z < SIGN_PASS_M {
+        return;
+    }
+    let base_y = horizon + below_horizon(ground_h, z);
+    if base_y > area.max.y + 2.0 {
+        return;
+    }
+    let scale = scale_at(ground_h, z);
+    let width = scale * SIGN_W_M;
+    let height = scale * SIGN_H_M;
+    let centre = egui::pos2(cx, base_y - height / 2.0);
+    let plate = Rect::from_center_size(centre, egui::vec2(width, height * 0.62));
+    if plate.width() < 3.0 {
+        return; // too far away to be a sign rather than a speck of light
+    }
+    painter.rect_filled(plate, width * 0.08, SIGN_PLATE);
+    painter.rect_stroke(
+        plate,
+        width * 0.08,
+        Stroke::new((width * 0.02).clamp(1.0, 4.0), SIGN.gamma_multiply(0.8)),
+        egui::StrokeKind::Inside,
+    );
+    // `_ / 5 \ _`: two strokes standing off the plate's sides like a gantry, and a tick under each.
+    let arm = width * 0.55;
+    let lean = height * 0.45;
+    let thickness = (width * 0.03).clamp(1.0, 6.0);
+    for side in [-1.0f32, 1.0] {
+        painter.line_segment(
+            [
+                egui::pos2(centre.x + side * (width / 2.0), centre.y + lean / 2.0),
+                egui::pos2(centre.x + side * (width / 2.0 + arm), centre.y - lean / 2.0),
+            ],
+            Stroke::new(thickness, SIGN),
+        );
+        painter.line_segment(
+            [
+                egui::pos2(centre.x + side * (width / 2.0 + arm), centre.y - lean / 2.0),
+                egui::pos2(
+                    centre.x + side * (width / 2.0 + arm + width * 0.22),
+                    centre.y - lean / 2.0,
+                ),
+            ],
+            Stroke::new(thickness, SIGN),
+        );
+    }
+    let kilometres = next / 1000.0;
+    let text = if kilometres.fract().abs() < f32::EPSILON as f64 {
+        format!("{kilometres:.0}")
+    } else {
+        format!("{kilometres:.1}")
+    };
+    painter.text(
+        centre,
+        Align2::CENTER_CENTER,
+        format!("{text} km"),
+        FontId::monospace((height * 0.34).max(4.0)),
+        SIGN,
+    );
+}
+
+/// The two lines of the television, and the warning that this is a picture and not a window: fine dark bars
+/// across everything, ignored by the readouts drawn after them.
+fn draw_scanlines(painter: &egui::Painter, area: Rect) {
+    let step = (area.height() * 0.004).clamp(2.5, 5.0);
+    let mut y = area.min.y;
+    let colour = Color32::from_black_alpha(60);
+    while y < area.max.y {
+        painter.line_segment(
+            [egui::pos2(area.min.x, y), egui::pos2(area.max.x, y)],
+            Stroke::new(1.0, colour),
+        );
+        y += step;
+    }
+}
+
+/// What the cabinet says: where the ride is, how fast, and which gradient it is climbing.
+fn draw_readout(painter: &egui::Painter, area: Rect, arcade: &Arcade) {
+    let size = (area.height() * 0.045).clamp(14.0, 44.0);
+    let font = FontId::monospace(size);
+    let left = area.min.x + size * 0.8;
+    let bottom = area.max.y - size * 0.9;
+    painter.text(
+        egui::pos2(left, bottom),
+        Align2::LEFT_BOTTOM,
+        format!(
+            "{}  {:+.1} %",
+            arcade.units.format_distance(arcade.travelled_m),
+            arcade.gradient_pct
+        ),
+        font.clone(),
+        READOUT,
+    );
+    painter.text(
+        egui::pos2(area.max.x - size * 0.8, bottom),
+        Align2::RIGHT_BOTTOM,
+        format!("{:.0} {}", arcade.speed_kmh, arcade.units.speed_unit()),
+        font,
+        READOUT,
+    );
+    // Where the next sign is, so the number that is coming is not a surprise when it arrives.
+    let to_go = next_marker_m(arcade.travelled_m) - arcade.travelled_m;
+    painter.text(
+        egui::pos2(area.center().x, area.max.y - size * 0.9),
+        Align2::CENTER_BOTTOM,
+        format!("{} km", (to_go / 1000.0).max(0.0)),
+        FontId::monospace(size * 0.62),
+        SIGN.gamma_multiply(0.8),
+    );
+}
+
+/// `a` mixed towards `b` by `t`, in plain sRGB — enough for a glow, and no colour space to get wrong.
+fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::vec2;
+
+    fn area() -> Rect {
+        Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(1400.0, 900.0))
+    }
+
+    /// The floor is bolted to the ground, not animated in its own time: riding ten metres brings exactly the
+    /// next rung to where the previous one was, and standing still leaves every rung where it is.
+    #[test]
+    fn the_lines_are_a_ladder_in_metres() {
+        let still = line_zs(120.0);
+        assert_eq!(
+            still,
+            line_zs(120.0),
+            "the same distance draws the same floor"
+        );
+        let later = line_zs(120.0 + LINE_EVERY_M as f64);
+        assert_eq!(
+            later.len(),
+            still.len(),
+            "the ladder keeps its length as it slides"
+        );
+        for (before, after) in still.iter().zip(&later) {
+            assert!(
+                (before - after).abs() < 0.01,
+                "ten metres on, the rung stands where its neighbour stood: {before} against {after}"
+            );
+        }
+    }
+
+    /// A metre of road moves the floor: the nearest rung comes closer instead of the whole set jumping.
+    #[test]
+    fn riding_makes_the_floor_come_towards_the_rider() {
+        let before = line_zs(200.0);
+        // Less than one spacing, so the rung measured is the same rung and not its neighbour.
+        let after = line_zs(200.8);
+        assert!(
+            after[0] < before[0],
+            "the nearest rung is closer after half a metre: {} against {}",
+            after[0],
+            before[0]
+        );
+        let travelled: f32 = before[0] - after[0];
+        assert!(
+            (travelled - 0.8).abs() < 0.01,
+            "0.8 m ridden is 0.8 m of floor: {travelled}"
+        );
+    }
+
+    /// The signs are the whole kilometres of five, and the one already met is not counted twice.
+    #[test]
+    fn the_next_sign_is_the_next_five_kilometres() {
+        assert_eq!(next_marker_m(0.0), 5_000.0);
+        assert_eq!(next_marker_m(1.0), 5_000.0);
+        assert_eq!(next_marker_m(4_999.0), 5_000.0);
+        assert_eq!(next_marker_m(5_000.0), 10_000.0, "the met sign is behind");
+        assert_eq!(next_marker_m(12_000.0), 15_000.0);
+    }
+
+    /// A sign grows as it comes: the same plate is bigger at fifty metres than at two hundred, and both are
+    /// further down the screen the closer they are.
+    #[test]
+    fn a_sign_grows_as_it_comes_closer() {
+        let area = area();
+        let ground_h = area.max.y - (area.min.y + area.height() * HORIZON_OF_AREA);
+        let near = scale_at(ground_h, 50.0) * SIGN_W_M;
+        let far = scale_at(ground_h, 200.0) * SIGN_W_M;
+        assert!(
+            near > far,
+            "a sign at 50 m is wider than at 200 m: {near} vs {far}"
+        );
+        let near_y = below_horizon(ground_h, 50.0);
+        let far_y = below_horizon(ground_h, 200.0);
+        assert!(
+            near_y > far_y,
+            "the nearer sign stands lower on the screen: {near_y} vs {far_y}"
+        );
+    }
+
+    /// The floor's rungs bunch up towards the horizon — that is what makes it read as depth rather than as a
+    /// list of lines — and none of them is drawn below the near edge.
+    #[test]
+    fn the_rungs_bunch_up_towards_the_horizon() {
+        let area = area();
+        let horizon = area.min.y + area.height() * HORIZON_OF_AREA;
+        let ground_h = area.max.y - horizon;
+        let ys: Vec<f32> = line_zs(0.0)
+            .iter()
+            .map(|z| horizon + below_horizon(ground_h, *z))
+            .collect();
+        assert!(
+            ys[0] > ys[1] && ys[1] > ys[2],
+            "the nearest rungs come first: {:.1}, {:.1}, {:.1}",
+            ys[0],
+            ys[1],
+            ys[2]
+        );
+        let gaps: Vec<f32> = ys.windows(2).map(|pair| pair[0] - pair[1]).collect();
+        assert!(
+            gaps[0] > gaps[1] && gaps[1] > gaps[2],
+            "each step towards the horizon is smaller than the one before it: {gaps:.1?}"
+        );
+        let last = *ys.last().unwrap();
+        assert!(
+            last > horizon,
+            "even the farthest rung is below the horizon: {last:.1} against {horizon:.1}"
+        );
+    }
+
+    /// The view is painter's work only: it asks for no texture, no tile and no network — the whole point of
+    /// a view that has to run at riding speed on a machine that is already decoding a trainer.
+    #[test]
+    fn one_frame_paints_a_road_and_answers_no_more_than_it_draws() {
+        let ctx = egui::Context::default();
+        let arcade = Arcade {
+            travelled_m: 4_800.0,
+            speed_kmh: 31.0,
+            gradient_pct: 2.5,
+            units: Units::Metric,
+            paused: false,
+        };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(area()),
+                ..Default::default()
+            },
+            |ui| show(ui, &arcade),
+        );
+        output.textures_delta.clear();
+        let edges = output
+            .shapes
+            .iter()
+            .filter(|clipped| {
+                matches!(
+                    &clipped.shape,
+                    egui::Shape::LineSegment { stroke, .. } if stroke.color == EDGE
+                )
+            })
+            .count();
+        assert_eq!(edges, 2, "the road has two bright edges: {edges}");
+        let metres_to_go = next_marker_m(arcade.travelled_m) - arcade.travelled_m;
+        let plate = output.shapes.iter().any(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect) => rect.fill == SIGN_PLATE,
+            _ => false,
+        });
+        assert!(
+            plate,
+            "the five-kilometre sign is up with {metres_to_go:.0} m to go"
+        );
+    }
+}

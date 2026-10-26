@@ -9,6 +9,7 @@ One page per view. The screens the app puts up are:
 | Ride view | pick a route, or `cargo run -- route.gpx` | [ride-view.md](ride-view.md) |
 | Navigation view | `n` in the ride | [navigation-view.md](navigation-view.md) |
 | Compact HUD | `t` in the ride, or `--overlay` | [compact-hud.md](compact-hud.md) |
+| Arcade view | `a` in the ride | [arcade-view.md](arcade-view.md) |
 | History | `h` on the home screen, or `h` in the ride | [history.md](history.md) |
 | End of a ride | the ride reaches the finish line, or `e` | [end-screen.md](end-screen.md) |
 | Settings | `c` on the home screen | [settings-page.md](settings-page.md) |
