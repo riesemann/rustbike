@@ -14,9 +14,12 @@ line up in one place and not in another.
 **The two pickers** differ only in what they list:
 
 * **Real route** (`r`) — your own GPX/TCX files from the routes directory, one row each: the picture,
-  the name, the distance, the ascent and how many climbs the file has. A file that cannot be read is a
-  row in the fault colour saying *unreadable*, with the reason on hover; it is never the row the picker
-  opens on, and it refuses to be picked with that reason in the status line.
+  the name, the distance, the ascent and how many climbs the file has. A file that carries the clock of
+  the ride it was recorded on also shows **when** that ride started and **how long** it took; a route
+  drawn by hand carries no timestamps, so those two columns are not drawn at all rather than filled with
+  dashes — a column that says nothing only takes room away from the name. A file that cannot be read is
+  a row in the fault colour saying *unreadable*, with the reason on hover; it is never the row the
+  picker opens on, and it refuses to be picked with that reason in the status line.
 * **Virtual route** (`v`) — the five built-in training sessions, with the same picture, the distance and
   the ascent. No file, no place, just a shape — and the session's own sentence on hover, where a table
   has no column for it.

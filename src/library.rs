@@ -30,6 +30,12 @@ pub struct RouteFile {
     pub distance_m: Option<f64>,
     pub ascent_m: Option<f64>,
     pub climbs: usize,
+    /// How long the file's own clock says the route takes, in seconds — `None` when the file carries no
+    /// timestamps, which is most planned (not recorded) routes. A route recorded on a ride carries that
+    /// ride's time; a drawn one does not, and a made-up number would be worse than none.
+    pub duration_s: Option<f64>,
+    /// The timestamp of the route's first point, in seconds since the Unix epoch — the day it was recorded.
+    pub started_at: Option<f64>,
     pub modified: Option<SystemTime>,
     /// Why the file could not be used — shown in red instead of the numbers, because
     /// a route that silently does not appear is worse than one that says why.
@@ -52,6 +58,8 @@ impl RouteFile {
             distance_m: None,
             ascent_m: None,
             climbs: 0,
+            duration_s: None,
+            started_at: None,
             modified,
             error: None,
         };
@@ -70,6 +78,14 @@ impl RouteFile {
                     entry.distance_m = Some(profile.total_distance_m);
                     entry.ascent_m = Some(profile.ascent_m);
                     entry.climbs = ClimbList::from_profile(&profile, config).climbs.len();
+                    // The file's own clock, where it has one. `timed` is the profile's own verdict on
+                    // whether every sample carries a time, so the duration is the time the file was ridden
+                    // in and not a guess stitched together from some of its timestamps.
+                    if profile.timed {
+                        entry.duration_s =
+                            profile.samples.last().and_then(|sample| sample.elapsed_s);
+                        entry.started_at = route.points().find_map(|point| point.time);
+                    }
                 }
             }
             Err(err) => entry.error = Some(format!("{err:#}")),

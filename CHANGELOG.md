@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A route file that carries a clock shows its day and its duration.** Most GPX exports are drawn, not
+  ridden, and carry no timestamps; the ones that do — a TCX course, a recorded ride — hold the day the
+  ride started and the time it took, and the real-route picker now draws both as columns (`when`,
+  `time`) beside the distance and the ascent. The duration is the file's own: bounded by its first and
+  last trackpoint, and read only when **every** sample carries a time (the same verdict the ride
+  simulation uses, `ElevationProfile::timed`), so it is never stitched together from some of them. The
+  two columns appear only where the files fill them: a library of drawn routes looks exactly as it did.
 - **The two route pickers are tables like the ride list.** A picture in the first column, the name in
   the one column that gives way (cut with an ellipsis when the window is narrow), the distances, climbs
   and ascents right-aligned beside it, and a heading row that stays put while the list scrolls — the same

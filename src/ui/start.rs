@@ -80,24 +80,7 @@ impl Kind {
             Kind::Virtual => "a built-in session - a generated line with no place behind it",
         }
     }
-
-    /// The table's columns: the same shape the ride list draws, with the cells this kind of route has.
-    fn columns(self) -> &'static [crate::ui::table::Column] {
-        match self {
-            Kind::Real => &REAL_COLUMNS,
-            Kind::Virtual => &VIRTUAL_COLUMNS,
-        }
-    }
 }
-
-/// The rider's own routes: the name gives way, then what tells two files apart — a climb count is the one
-/// number a picture of the shape cannot answer.
-const REAL_COLUMNS: [crate::ui::table::Column; 4] = [
-    crate::ui::table::name("route"),
-    crate::ui::table::number("distance"),
-    crate::ui::table::number("up"),
-    crate::ui::table::number("climbs"),
-];
 
 /// The built-in sessions: no climb count (the picture *is* the shape), and the session's own sentence is the
 /// row's tooltip, because a table has no column for a sentence.
@@ -1219,17 +1202,19 @@ impl StartScreen {
                     // right-aligned beside it, a heading row outside the scroll area, and the plate under
                     // the pointer and under the row the cursor is on ("diese [die History] ist die gute
                     // Referenz").
-                    let rows = self.picker_rows(kind);
+                    let (columns, rows) = self.picker_table(kind);
                     let outcome = crate::ui::table::show(
                         ui,
-                        kind.columns(),
+                        &columns,
                         &rows,
                         Some(self.cursor(kind)),
                         &egui::FontId::proportional(ROW_PT * scale),
                         ui.visuals().text_color(),
                         ui.visuals().weak_text_color(),
                         self.config.profile.steep_max_pct,
-                        PICKER_TABLE_W * scale,
+                        // As wide as its columns need: the ride list's tables are measured, not guessed,
+                        // and a picker of six columns is wider than one of three.
+                        (columns.len() as f32 * PICKER_COLUMN_W).max(PICKER_TABLE_MIN_W) * scale,
                         &mut self.picker_widths,
                     );
                     if let Some(row) = outcome.clicked {
@@ -1254,9 +1239,31 @@ impl StartScreen {
     /// formatted cells per ride. The **picture** is the one thing that costs something — a route's shape is
     /// not in its library row, so the file is parsed again, once per file ever (see
     /// [`StartScreen::route_picture`]).
-    fn picker_rows(&mut self, kind: Kind) -> Vec<PickerRow> {
+    fn picker_table(&mut self, kind: Kind) -> (Vec<crate::ui::table::Column>, Vec<PickerRow>) {
+        use crate::ui::table::{name, number, text};
         let units = Units::from_name(&self.config.ui.units);
-        match kind {
+        let columns = match kind {
+            Kind::Virtual => VIRTUAL_COLUMNS.to_vec(),
+            Kind::Real => {
+                // A column is drawn only where the files fill it: a route drawn but never ridden carries no
+                // timestamps, and a column of dashes says less than no column at all. "Und auch ein Datum,
+                // wenn es das gibt."
+                let dated = self.library.routes.iter().any(|r| r.started_at.is_some());
+                let timed = self.library.routes.iter().any(|r| r.duration_s.is_some());
+                let mut columns = vec![name("route")];
+                if dated {
+                    columns.push(text("when"));
+                }
+                columns.push(number("distance"));
+                if timed {
+                    columns.push(number("time"));
+                }
+                columns.push(number("up"));
+                columns.push(number("climbs"));
+                columns
+            }
+        };
+        let rows = match kind {
             Kind::Virtual => training::PROFILES
                 .iter()
                 .map(|profile| PickerRow {
@@ -1277,6 +1284,9 @@ impl StartScreen {
                 // `&mut self` while the rows are being built. A library row is a path, a name and a handful of
                 // numbers — there is no payload to copy.
                 let routes = self.library.routes.clone();
+                let dated = columns.iter().any(|column| column.heading == "when");
+                let timed = columns.iter().any(|column| column.heading == "time");
+                let offset = crate::history::local_offset();
                 let mut rows = Vec::with_capacity(routes.len());
                 for route in &routes {
                     let picture = match route.error {
@@ -1284,31 +1294,50 @@ impl StartScreen {
                         Some(_) => Vec::new(),
                         None => self.route_picture(&route.path),
                     };
-                    rows.push(PickerRow {
-                        cells: match route.error {
-                            Some(_) => vec![
-                                route.name.clone(),
-                                "unreadable".to_string(),
-                                String::new(),
-                                String::new(),
-                            ],
-                            None => vec![
-                                route.name.clone(),
+                    // The cells are built in the order the columns were: the name, the day it was recorded
+                    // (where the files have one), the distance, the time it took, the climb and the ascent.
+                    let mut cells = vec![route.name.clone()];
+                    if dated {
+                        cells.push(
+                            route
+                                .started_at
+                                .map(|started| crate::history::format_started(started, offset))
+                                .unwrap_or_default(),
+                        );
+                    }
+                    if route.error.is_some() {
+                        // What is said instead of numbers, in the column the numbers would have started in.
+                        cells.push("unreadable".to_string());
+                    } else {
+                        cells.push(
+                            route
+                                .distance_m
+                                .map(|distance| units.format_distance(distance))
+                                .unwrap_or_else(|| "no elevation".into()),
+                        );
+                        if timed {
+                            cells.push(
                                 route
-                                    .distance_m
-                                    .map(|distance| units.format_distance(distance))
-                                    .unwrap_or_else(|| "no elevation".into()),
-                                route
-                                    .ascent_m
-                                    .map(|ascent| units.format_elevation(ascent))
+                                    .duration_s
+                                    .map(Units::format_duration)
                                     .unwrap_or_default(),
-                                match route.climbs {
-                                    0 => String::new(),
-                                    1 => "1 climb".to_string(),
-                                    climbs => format!("{climbs} climbs"),
-                                },
-                            ],
-                        },
+                            );
+                        }
+                        cells.push(
+                            route
+                                .ascent_m
+                                .map(|ascent| units.format_elevation(ascent))
+                                .unwrap_or_default(),
+                        );
+                        cells.push(match route.climbs {
+                            0 => String::new(),
+                            1 => "1 climb".to_string(),
+                            climbs => format!("{climbs} climbs"),
+                        });
+                    }
+                    cells.resize(columns.len(), String::new());
+                    rows.push(PickerRow {
+                        cells,
                         picture,
                         fault: route.error.clone(),
                         hint: Some(
@@ -1321,7 +1350,8 @@ impl StartScreen {
                 }
                 rows
             }
-        }
+        };
+        (columns, rows)
     }
 
     /// The picture of one route file: its gradients over its distance, one per column of the preview.
@@ -1395,10 +1425,11 @@ const HOME_KEYS: &str = "r real route   v virtual route   1/2/3 surface   +/- di
 /// What a picker answers to.
 const PICKER_KEYS: &str = "up/down choose   enter take it   esc back";
 
-/// How wide a picker's table may get, in points before the rider's scaling: three or four columns do not earn
-/// the whole window, and a table stretched across it puts its numbers a hand's width from the names they
-/// belong to.
-const PICKER_TABLE_W: f32 = 430.0;
+/// How wide a picker's table may get: per column, before the rider's scaling. A table stretched across the
+/// whole window puts its numbers a hand's width from the names they belong to, so it is given one column's
+/// worth each and no more — with a floor, because three columns still need room for a name.
+const PICKER_COLUMN_W: f32 = 118.0;
+const PICKER_TABLE_MIN_W: f32 = 430.0;
 
 /// The small lines in the bottom-left corner of a page: the keys it answers to, what it last did, and
 /// where its files are.
@@ -2830,6 +2861,122 @@ mod tests {
     /// A route the picker already knows is broken cannot be started — the screen says why instead of
     /// handing a broken file to the ride view. And the picker opens on the row that can be ridden: a
     /// fresh screen never lands on a route it cannot ride.
+    /// A route file that carries a clock carries the day it was recorded and the time it took, and the picker
+    /// draws both — "ist bei der realen route eine Fahrzeit enthalten? Diese könnten wir ja auch in der Zeile
+    /// der Strecke anzeigen lassen. Und auch ein Datum, wenn es das gibt".
+    ///
+    /// The other half of the test is the absence: a file drawn by hand has no timestamps, so the column is
+    /// not drawn at all rather than filled with dashes.
+    #[test]
+    fn a_route_with_a_clock_shows_when_it_was_ridden_and_how_long_it_took() {
+        let (config, config_path, library, _) = scratch("route-clock");
+        std::fs::copy(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/course.tcx"),
+            library.join("Recorded.tcx"),
+        )
+        .unwrap();
+        std::fs::write(library.join("Planned.gpx"), gpx("Planned")).unwrap();
+
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let recorded = screen
+            .library
+            .routes
+            .iter()
+            .position(|route| route.name == "Fixture Course")
+            .expect("the recorded route (the file's own name wins over its stem)");
+        assert!(
+            screen.library.routes[recorded].duration_s.is_some(),
+            "a TCX with trackpoint times carries its duration"
+        );
+        assert!(
+            screen.library.routes[recorded].started_at.is_some(),
+            "and the day it started"
+        );
+        let planned = screen
+            .library
+            .routes
+            .iter()
+            .position(|route| route.name.starts_with("Planned"))
+            .expect("the drawn route");
+        assert_eq!(
+            screen.library.routes[planned].duration_s, None,
+            "a drawn route has no time, and no time is invented for it"
+        );
+
+        // The columns of the picker, and what the first row of each kind says.
+        let (columns, rows) = screen.picker_table(Kind::Real);
+        let headings: Vec<&str> = columns.iter().map(|column| column.heading).collect();
+        assert_eq!(
+            headings,
+            ["route", "when", "distance", "time", "up", "climbs"],
+            "the day and the duration sit between the name and the numbers they belong to"
+        );
+        let date_cell = columns
+            .iter()
+            .position(|column| column.heading == "when")
+            .unwrap();
+        let time_cell = columns
+            .iter()
+            .position(|column| column.heading == "time")
+            .unwrap();
+        let duration = screen.library.routes[recorded].duration_s.unwrap();
+        let started = screen.library.routes[recorded].started_at.unwrap();
+        assert_eq!(
+            rows[recorded].cells[date_cell],
+            crate::history::format_started(started, crate::history::local_offset()),
+            "the date is the ride's start, in the same format the ride list uses"
+        );
+        assert_eq!(
+            rows[recorded].cells[time_cell],
+            crate::units::Units::format_duration(duration),
+            "the time is the file's own duration"
+        );
+        assert_eq!(
+            rows[planned].cells[time_cell], "",
+            "a route without a clock leaves the cell empty, it does not guess"
+        );
+
+        // And the heading is on the screen, in the weak colour, above the rows.
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let key = |key: egui::Key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let _ = frame(&mut screen, key(egui::Key::R));
+        let output = frame(&mut screen, vec![]);
+        let weak = egui::Visuals::dark().weak_text_color();
+        for heading in ["when", "time"] {
+            let drawn = output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => {
+                    text.galley.text() == heading
+                        && text.galley.job.sections[0].format.color == weak
+                }
+                _ => false,
+            });
+            assert!(drawn, "the \"{heading}\" heading is drawn as a heading");
+        }
+    }
+
     #[test]
     fn an_unreadable_route_is_refused_with_a_reason() {
         let (config, config_path, library, _) = scratch("broken");
