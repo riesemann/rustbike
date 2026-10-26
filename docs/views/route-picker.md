@@ -28,4 +28,5 @@ keys and the two directories — including where routes are imported from, which
 [settings page](settings-page.md).
 
 Taking a route is not starting one: the home screen names what was picked, and *Start ride* there
-asks before anything begins.
+asks before anything begins. The ride list is the third picker in this sense — `enter` on one of its
+rows hands the route back home the same way — see [history.md](history.md).

@@ -21,7 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opens on the first file that can actually be ridden, and a file that cannot be read refuses with its
   reason in the status line. The **three** ways to a route stand together on the home screen — the two
   pickers and the **ride list** (`h`), because a route already ridden is a route that can be picked up
-  again — while the **foot** carries the ride itself (*Start ride*) beside *Config* and *Quit*.
+  again — while the **foot** carries the ride itself (*Start ride*) beside *Config* and *Quit*. A row
+  picked in the **ride list** is a route like any other: it hands that route over to the home screen, which
+  names it, and the ride begins there on *Start ride* (which asks). Nothing is started from the list any
+  more, so picking a route and starting one are the same two steps on every way to a route.
 - **Importing moved to the settings page** (*Import routes*, or `i` there). It is something done to
   the library once rather than a step of every ride; the answer is still a box, and the line stays as
   the screen's status line, so it is on the home screen's foot when the rider goes back.

@@ -21,14 +21,17 @@ from the built-in profile when the ride was one, otherwise from the ride's own r
 | --- | --- |
 | `up` / `down` | move through the rows |
 | click | pick a row |
-| double click, `enter` | ride it again |
-| the *Ride it again* button | the same, for the picked row |
+| double click, `enter` | take that route |
+| the *Choose* button | the same, for the row the cursor is on |
 | `esc` | back where you came from |
 
-"Ride it again" asks on this page — *start now?* — and then starts the ride on the ride view.
-A row picks the same route, not the same day: the ride starts from the beginning.
+**A picked row is a route, not a ride.** It hands the route over to the home screen, which names it —
+`Start ride` there is what begins it, and it asks first (*start now?*). So the ride list is the third
+way to a route, beside the two pickers, and picking a route and starting one are the same two steps
+wherever the route came from. A row picks the same route, not the same day: the ride starts from the
+beginning.
 
-**Opened from the home screen it can start a ride**, with the same box the home screen asks
-(*start now?*). **Opened during a ride it is read-only**: `enter` cannot mean "ride this one
-instead" while a ride is running, so there the table is simply there to be read — `e` ends the
-current ride first.
+**Opened from the home screen** it can take a route (that is what its *Choose* button is for) and the
+picked route survives `esc`/`h`: leaving the list just means "not yet". **Opened during a ride it is
+read-only**: `enter` cannot mean "ride this one instead" while a ride is running, so there the table
+is simply there to be read — `e` ends the current ride first.

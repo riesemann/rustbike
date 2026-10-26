@@ -172,12 +172,13 @@ that read the keyboard behind the box would act on the same `escape` — which w
 and quit the app.
 
 Where they are used: leaving the app is a question rather than a key ("Quit rustbike?", with *Stay* as the
-way out); an import answers with what it did ("3 routes saved", or that there was nothing new); picking a
-row in the ride list **asks before it starts anything** ("Start now?" with the route named, *OK* / *Cancel*)
-— a ride should not begin because a list was clicked, and the answer is the moment the rider gets up. Starting
-a ride from the **home screen** asks in exactly the same words, whether the route came out of a picker or out
-of that list, so the two are one behaviour: *Start ride* (or `enter`) asks, and only *OK* starts. A route that
-cannot be read is the one case that is not a question: it is a line in the foot with the reason. And a
+way out); an import answers with what it did ("3 routes saved", or that there was nothing new); and starting
+a ride asks ("Start now?" with the route named, *OK* / *Cancel*) — a ride should not begin because a list was
+clicked or a row was highlighted, and the answer is the moment the rider gets up. That question lives in one
+place only: the **home screen**. Every way to a route — the two pickers and the ride list — hands its route
+back there and names it, so *Start ride* (or `enter`) asks in exactly the same words whoever produced the
+route. A route that cannot be read is the one case that is not a question: it is a line in the foot with the
+reason. And a
 ride that is written out says where it went ("Ride saved", with the file), or why it could not be.
 
 A ride that is over asks whether it should be **kept** ("save ride?", with the distance and the time it is
@@ -413,7 +414,7 @@ order a ride is set up in: pick a route, pick the surface, start.
 ```
 REAL ROUTE (r)      your own files         →  the picker, then back here with one picked
 VIRTUAL ROUTE (v)   built-in sessions      →  the picker, then back here with one picked
-HISTORY (h)         rides already done     →  the ride list; a row picked there rides that route again
+HISTORY (h)         rides already done     →  the ride list; a row picked there becomes your route
 1/2/3               street | gravel | mtb  what the ride costs
 +/-                 difficulty, in steps of 0.05
 START RIDE (enter)  begins the ride        — asked first, and only once a route is picked
@@ -443,16 +444,17 @@ rides. Both lists are long, so they scroll; the controls and the small print sta
 strip.
 
 **History** (`h`) opens the same ride list the ride view shows (the table described above)
-in the place of the home screen — and there it is a list you can **use**: a row that is
-picked (`enter`, a double click, or the *Ride it again* button) **rides that route
-again**. That action and the *Back* button sit at the foot of the page, which keeps its
-strip of the window whatever the list does — a hundred rides scroll, the two buttons
-never leave — and `Back`, `h` and `esc` all go back to the home screen, which is where every ride starts. A ride on a built-in session is
-repeated as that session; a ride on a file is repeated from **the ride's own TCX**, which
-is the route that was ridden, exactly, and sits right next to the sidecar — so a route
+in the place of the home screen — and there it is a third way to a route: a row that is
+picked (`enter`, a double click, or the *Choose* button) **hands that route over** to the
+home screen, which names it and leaves the ride to be started there. That action and the
+*Back* button sit at the foot of the page, which keeps its strip of the window whatever the
+list does — a hundred rides scroll, the two buttons never leave — and `Back`, `h` and `esc`
+all go back to the home screen, which is where every ride starts. A ride on a built-in
+session comes back as that session; a ride on a file comes back as **the ride's own TCX**,
+which is the route that was ridden, exactly, and sits right next to the sidecar — so a route
 file the rider has since moved or deleted is no reason for the list to be useless. The
-surface and difficulty it starts with are the ones the screen is showing, as for any
-other ride from here. Inside a ride (`h` in the keys above) the list is read and not
+surface and difficulty it is ridden with are the ones the home screen is showing, as for any
+other route picked there. Inside a ride (`h` in the keys above) the list is read and not
 picked: `enter` there would mean ending the ride in progress.
 
 The picker of the real routes is the **library**: the files themselves, nothing else — no index, no

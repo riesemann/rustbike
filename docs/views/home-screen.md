@@ -11,9 +11,10 @@ surface, start**.
 
 * **The three ways to a route**, side by side under *Route*: **Real route** (`r`) and **Virtual
   route** (`v`), each of which opens a picker of its own ([route-picker.md](route-picker.md)), and
-  **History** (`h`) — the ride list, where a row that is picked rides that route again
-  ([history.md](history.md)). A route already ridden is a route you can pick up again, so the list
-  belongs with the other two. None of them rides anything by itself.
+  **History** (`h`) — the ride list, where a row that is picked **becomes the route** you are about
+  to ride ([history.md](history.md)). A route already ridden is a route you can pick up again, so the
+  list belongs with the other two. None of the three rides anything by itself: each hands its route
+  back here, and *Start ride* is the one place a ride begins.
 * **Route** — what was picked, as one line (name, distance, metres climbed). Until something is
   picked it says so, and *Start ride* is not enabled.
 * **Surface** — which surface the ride is ridden on (`1` street, `2` gravel, `3` mtb). It is a
@@ -45,5 +46,5 @@ routes is read from disk every time the picker opens, so a file dropped into the
 the next look. See [Routes](../routes.md).
 
 **Why picking and starting are two steps**: a ride that begins because a row was highlighted is a
-ride nobody chose. The picker hands the route back here, this screen names it, and only *Start ride*
-begins it — the same question a ride repeated from the history asks.
+ride nobody chose. Every way to a route — both pickers and the ride list — hands its route back here,
+this screen names it, and only *Start ride* begins it (and asks first).

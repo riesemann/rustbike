@@ -30,20 +30,22 @@ pub enum HistoryAction {
     None,
     /// Leave the list.
     Close,
-    /// Ride the route of one of the rides in it again.
-    Again(Again),
+    /// The route of one of the rides in it — picked, not started: the page that owns the ride decides
+    /// what happens with it, and on the start screen that means "this is the route you are about to
+    /// ride", exactly like a row picked on a picker.
+    Pick(Picked),
 }
 
-/// A route a ride was on, as something that can be ridden again.
+/// A route a ride was on, as something that can be picked up again.
 ///
 /// Two cases, and neither can go missing: a ride on a built-in session is that session (recognised in the
-/// sidecar by the route id its shape produces), and a ride on a file is repeated from the **ride's own
+/// sidecar by the route id its shape produces), and a ride on a file is taken from the **ride's own
 /// TCX** — which is the route that was ridden, exactly, and is right there next to the sidecar, rather
 /// than a path to a file the rider may have moved since.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Again {
-    /// The ride's own track, and the name the ride gave the route — carried along so that a page which
-    /// asks about it (the start screen asks before it starts anything) has something to name.
+pub enum Picked {
+    /// The ride's own track, and the name the ride gave the route — carried along so that the page which
+    /// takes it over (the home screen, which then names it) has something to call it.
     File {
         path: PathBuf,
         name: String,
@@ -63,8 +65,8 @@ struct Row {
     /// The route's gradients over its distance, one per column of the picture — empty where there is no
     /// shape to draw: a file that has gone, or one that cannot be read back.
     picture: Vec<f64>,
-    /// What to ride if this row is picked.
-    again: Again,
+    /// What this row hands over if it is picked: the route, not the ride.
+    picked: Picked,
 }
 
 /// The table's columns, in the order they are drawn: the heading, and whether the values in the column are
@@ -269,7 +271,7 @@ impl HistoryScreen {
                 ],
                 gap_colour,
                 picture,
-                again: self.again_of(ride, name),
+                picked: self.picked_from(ride, name),
             });
         }
         self.rows = rows;
@@ -277,17 +279,17 @@ impl HistoryScreen {
     }
 
     /// What a ride in the list can be ridden again as.
-    fn again_of(&self, ride: &RideEntry, name: String) -> Again {
+    fn picked_from(&self, ride: &RideEntry, name: String) -> Picked {
         if let Some((_, profile)) = self
             .profile_ids
             .iter()
             .find(|(id, _)| *id == ride.meta.route_id)
         {
-            return Again::Profile(profile);
+            return Picked::Profile(profile);
         }
         // The ride's own track is the route that was ridden, so it is rideable as long as the file is
         // there at all — and the file is what the list was just read from.
-        Again::File {
+        Picked::File {
             path: ride.tcx.clone(),
             name,
         }
@@ -331,7 +333,7 @@ impl HistoryScreen {
     /// Draw the list and say what the rider asked for.
     ///
     /// `pickable` is whether a row **does** something when it is picked: on the start screen the list is
-    /// where a rider goes back to a route they have ridden, so a picked row rides it again; inside a ride
+    /// where a rider goes back to a route they have ridden, so a picked row hands that route over; inside a ride
     /// a picked row is only marked, because ending the ride in progress is not what `enter` should mean.
     ///
     /// The table takes the whole width of the drawing area the map would have, because a table that stops
@@ -406,8 +408,8 @@ impl HistoryScreen {
         // the bottom of the window, which is how this page was reported ("der gelbe Button ist nicht ganz
         // sichtbar"). The settings page keeps its footnote the same way.
         // The page's controls and its lines live in the bottom strip, through the shared helper: what a
-        // rider can do here (ride it again, leave) sits in the same corner as on every other page.
-        let (ride_again, back) =
+        // rider can do here (take a route, leave) sits in the same corner as on every other page.
+        let (pick, back) =
             crate::ui::style::foot_panel(ui, "history-foot", &mut self.foot_height, |ui| {
                 // A ride that cannot be read is named, not hidden: the file is on disk, so a rider who
                 // sees the count and not the ride would ask.
@@ -424,14 +426,17 @@ impl HistoryScreen {
                     crate::ui::style::status_error(ui, &format!("unreadable: {broken}"), scale);
                 }
                 ui.add_space(6.0);
-                let mut ride_again = false;
+                let mut pick = false;
                 let mut back = false;
                 ui.horizontal(|ui| {
                     if pickable {
-                        ride_again = crate::ui::style::action_button(
+                        // "Choose", like a picker's button and not "Ride it again": picking a row names
+                        // the route the rider is about to ride, and the ride itself is started on the
+                        // home screen (which asks first).
+                        pick = crate::ui::style::action_button(
                             ui,
                             !self.rows.is_empty(),
-                            "Ride it again (Enter)",
+                            "Choose (Enter)",
                             scale,
                         );
                     }
@@ -449,7 +454,7 @@ impl HistoryScreen {
                     ui,
                     &if pickable {
                         format!(
-                            "up/down choose, double click rides it again - the files live in {}",
+                            "up/down read the rows, enter takes the route - the files live in {}",
                             self.dir.display()
                         )
                     } else {
@@ -460,7 +465,7 @@ impl HistoryScreen {
                     },
                     scale,
                 );
-                (ride_again, back)
+                (pick, back)
             });
 
         // The row: as tall as the picture or the text, whichever is taller, with air around it — the same
@@ -496,7 +501,7 @@ impl HistoryScreen {
             cells: COLUMNS.map(|(heading, _)| heading.to_string()),
             gap_colour: None,
             picture: Vec::new(),
-            again: Again::File {
+            picked: Picked::File {
                 path: PathBuf::new(),
                 name: String::new(),
             },
@@ -565,7 +570,7 @@ impl HistoryScreen {
         }
         if let Some(index) = double.filter(|_| pickable) {
             self.selected = index;
-            action = HistoryAction::Again(self.rows[index].again.clone());
+            action = HistoryAction::Pick(self.rows[index].picked.clone());
         }
 
         let entered = pickable
@@ -574,8 +579,8 @@ impl HistoryScreen {
             });
         if back {
             action = HistoryAction::Close;
-        } else if (entered || ride_again) && !self.rows.is_empty() {
-            action = HistoryAction::Again(self.rows[self.selected].again.clone());
+        } else if (entered || pick) && !self.rows.is_empty() {
+            action = HistoryAction::Pick(self.rows[self.selected].picked.clone());
         }
         action
     }
@@ -1136,7 +1141,7 @@ mod tests {
         let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(Key::Enter)]);
         assert_eq!(
             action,
-            HistoryAction::Again(Again::Profile(built_in)),
+            HistoryAction::Pick(Picked::Profile(built_in)),
             "the session the ride was on"
         );
 
@@ -1146,7 +1151,7 @@ mod tests {
         let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(Key::Enter)]);
         assert_eq!(
             action,
-            HistoryAction::Again(Again::File {
+            HistoryAction::Pick(Picked::File {
                 path: config.data_dir().join("rides/ride-file.tcx"),
                 name: "Somewhere else".to_string(),
             })
@@ -1250,7 +1255,7 @@ mod tests {
         let (_, action) = frame(&ctx, &mut screen, &config, true, click(false));
         assert_eq!(
             action,
-            HistoryAction::Again(Again::File {
+            HistoryAction::Pick(Picked::File {
                 path: config.data_dir().join("rides/ride-file.tcx"),
                 name: "Somewhere else".to_string(),
             }),

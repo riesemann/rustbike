@@ -29,7 +29,7 @@ use crate::library::Library;
 use crate::ride::Resistance;
 use crate::training::{self, TrainingProfile};
 use crate::ui::dialog::{Dialog, DialogAction};
-use crate::ui::history::{Again, HistoryAction, HistoryScreen};
+use crate::ui::history::{HistoryAction, HistoryScreen, Picked};
 use crate::ui::profile::{PREVIEW, preview, preview_grades};
 use crate::ui::settings::{SettingsAction, SettingsScreen};
 use crate::ui::style::{BODY_PT, CONTROL_PT, HOME_TITLE_PT, ROW_PT, TITLE_PT};
@@ -82,14 +82,21 @@ impl Kind {
     }
 }
 
-/// What the rider picked on a picker: what the home screen names and what "Start ride" rides.
+/// What the rider picked: what the home screen names and what "Start ride" rides.
+///
+/// Every way to a route ends here — the two pickers and the ride list — and none of them starts
+/// anything: the ride begins on the home screen, on the one amber button, and asks first.
 #[derive(Debug, Clone, PartialEq)]
 enum Choice {
-    /// A built-in session.
+    /// A built-in session: it owns its route, so nothing about it can go missing.
     Profile(&'static TrainingProfile),
-    /// One of the rider's own files, by its place in the library. An index rather than the path, so
-    /// the choice cannot go stale while the picker is open — see [`StartScreen::start`].
-    File(usize),
+    /// One of the rider's own files, by its place in the library. An index rather than the path, so a
+    /// file that was replaced under the choice is caught by [`StartScreen::start`] instead of being
+    /// ridden as something else.
+    Library(usize),
+    /// A route that lives **outside** the library: a ride's own recorded file, picked out of the ride
+    /// list. By path, because there is no library row to point at.
+    RideFile { path: PathBuf, name: String },
 }
 
 /// A route as the list and the question name it: what it is called, how long it is, how much it climbs.
@@ -349,9 +356,10 @@ impl StartScreen {
 
     /// The ride list, while it is open: its keys, and then the table itself.
     ///
-    /// A picked row rides that route again, which is the one thing this list is uniquely good for: it is
-    /// the only place a rider finds a route they have already ridden. A route that then will not load
-    /// comes back to the route list with the reason — see [`StartScreen::fail`].
+    /// A picked row hands **its route** back, exactly as a picker does — the ride list is the third way to
+    /// a route, not a second way to start one. The home screen then names it, and the ride begins there on
+    /// the one amber button (which asks first). A route that will not load comes back to the home screen
+    /// with the reason — see [`StartScreen::fail`].
     fn history_ui(&mut self, ui: &mut Ui) -> StartAction {
         let action = StartAction::None;
         let mut leave = false;
@@ -368,26 +376,23 @@ impl StartScreen {
         let Some(history) = self.history.as_mut() else {
             return action;
         };
+        let mut picked = None;
         match crate::ui::style::padded(ui, |ui| history.show(ui, &self.config, true)) {
             HistoryAction::None => {}
             HistoryAction::Close => leave = true,
-            // A picked row does not start a ride by itself: it asks. A ride that begins because a list was
-            // clicked is a ride that can begin by accident, and the answer the rider gives here is also the
-            // moment they get up — so the box is where the route, and the decision, are named.
-            HistoryAction::Again(Again::File { path, name }) => {
-                self.ask_to_start(
-                    format!("Ride \"{name}\" again."),
-                    StartAction::Ride(path, self.resistance()),
-                );
+            // Picking a row does not start anything: the route is taken over to the home screen, where the
+            // rider sees what is about to be ridden and starts it — the same two steps as a picker, so
+            // every way to a route behaves alike.
+            HistoryAction::Pick(Picked::File { path, name }) => {
+                picked = Some(Choice::RideFile { path, name });
             }
-            HistoryAction::Again(Again::Profile(profile)) => {
-                self.ask_to_start(
-                    format!("Ride \"{}\" again.", profile.name),
-                    StartAction::Profile(profile, self.resistance()),
-                );
+            HistoryAction::Pick(Picked::Profile(profile)) => {
+                picked = Some(Choice::Profile(profile));
             }
         }
-        if leave {
+        if let Some(choice) = picked {
+            self.take_route(choice);
+        } else if leave {
             self.history = None;
         }
         action
@@ -396,9 +401,9 @@ impl StartScreen {
     /// Ask whether now is the time: the ride begins on the answer, and `escape`, the other button or a
     /// click beside the box leaves the screen as it was.
     ///
-    /// Both ways into a ride come through here — a row picked from the list and a ride picked out of the
-    /// archive — so that picking a route and picking a ride behave the same way. A ride that begins because
-    /// a key was pressed is a ride that can begin by accident.
+    /// Every way into a ride comes through here — the home screen's button, `enter` there, and a ride picked
+    /// out of the archive — so that picking a route and starting a ride behave the same way. A ride that
+    /// begins because a key was pressed is a ride that can begin by accident.
     fn ask_to_start(&mut self, route: String, what: StartAction) {
         self.dialog = Some((
             Dialog::question("Start now?", route, "OK", "Cancel"),
@@ -557,14 +562,10 @@ impl StartScreen {
         let row = self.cursor(kind);
         let picked = match kind {
             Kind::Virtual => training::PROFILES.get(row).map(Choice::Profile),
-            Kind::Real => self.file_at(row).map(|_| Choice::File(row)),
+            Kind::Real => self.file_at(row).map(|_| Choice::Library(row)),
         };
         match picked {
-            Some(choice) => {
-                self.choice = Some(choice);
-                self.picker = None;
-                self.say(format!("chosen: {}", self.choice_summary()));
-            }
+            Some(choice) => self.take_route(choice),
             None => self.complain(format!(
                 "nothing to choose: no {} yet",
                 match kind {
@@ -575,6 +576,18 @@ impl StartScreen {
         }
     }
 
+    /// Take a route over from the page that picked it and go back to the home screen with it.
+    ///
+    /// Every way to a route ends here — both pickers and the ride list — so that all three behave the
+    /// same way, and so that the ride is begun in one place only: the home screen's amber button, which
+    /// asks first.
+    fn take_route(&mut self, choice: Choice) {
+        self.choice = Some(choice);
+        self.picker = None;
+        self.history = None;
+        self.say(format!("chosen: {}", self.choice_summary()));
+    }
+
     /// What the rider picked, in the one line both the home screen and the "start now?" box use.
     ///
     /// One function for both, because the box has to be about the route the home screen is showing:
@@ -582,7 +595,10 @@ impl StartScreen {
     fn choice_summary(&self) -> String {
         match &self.choice {
             Some(Choice::Profile(profile)) => profile_line(profile),
-            Some(Choice::File(row)) => self.file_at(*row).map(file_line).unwrap_or_default(),
+            Some(Choice::Library(row)) => self.file_at(*row).map(file_line).unwrap_or_default(),
+            Some(Choice::RideFile { name, .. }) => {
+                format!("{name}  -  the track out of your rides")
+            }
             None => "no route picked yet".to_string(),
         }
     }
@@ -596,10 +612,11 @@ impl StartScreen {
                 Some(profile.distance_m()),
                 Some(profile.gain_m()),
             ),
-            Some(Choice::File(row)) => self
+            Some(Choice::Library(row)) => self
                 .file_at(*row)
                 .map(|route| route_summary(&route.name, route.distance_m, route.ascent_m))
                 .unwrap_or_default(),
+            Some(Choice::RideFile { name, .. }) => name.clone(),
             None => String::new(),
         }
     }
@@ -607,14 +624,18 @@ impl StartScreen {
     /// The resistance the ride is about to start with, and the line that explains it.
     ///
     /// Nothing picked is not a ride: the home screen's button is disabled and `enter` says so in the
-    /// foot. A built-in session cannot fail — it owns its route and needs no file — but one of the
-    /// rider's files is checked first, so a broken one says why instead of closing the screen.
+    /// foot. A built-in session cannot fail — it owns its route and needs no file — and one of the
+    /// rider's own files in the library is checked first, so a broken one says why instead of closing
+    /// the screen. A route out of the ride archive is checked where it is loaded: it lives next to the
+    /// ride that produced it, and the window reports a file that will not load on the home screen.
     fn start(&mut self) -> StartAction {
         let Some(choice) = self.choice.clone() else {
-            self.say("pick a route first (r for real, v for virtual)".to_string());
+            self.say(
+                "pick a route first (r for real, v for virtual, h for your rides)".to_string(),
+            );
             return StartAction::None;
         };
-        if let Choice::File(row) = choice {
+        if let Choice::Library(row) = choice {
             let Some(route) = self.file_at(row) else {
                 // The library changed under the choice (a file was removed while the screen was up).
                 self.choice = None;
@@ -637,10 +658,13 @@ impl StartScreen {
         });
         match choice {
             Choice::Profile(profile) => StartAction::Profile(profile, resistance),
-            Choice::File(row) => match self.file_at(row) {
+            Choice::Library(row) => match self.file_at(row) {
                 Some(route) => StartAction::Ride(route.path.clone(), resistance),
                 None => StartAction::None,
             },
+            // The ride's own track, out of the ride archive: a plain path, and the same ride the history
+            // row stood for.
+            Choice::RideFile { path, .. } => StartAction::Ride(path, resistance),
         }
     }
 
@@ -1626,12 +1650,13 @@ mod tests {
         );
     }
 
-    /// The ride list is reachable from the start screen — "Die History sollte auch aus der Startseite
-    /// heraus per Button anzeigbar sein" — by the button and by `h`; a row picked there comes back as the
-    /// action that starts that ride; and it **asks first** ("jetzt starten? -> OK"): a ride should not begin
-    /// because a list was clicked, and the answer is also the moment the rider gets up.
+    /// The ride list is reachable from the home screen — "Die History sollte auch aus der Startseite
+    /// heraus per Button anzeigbar sein" — by the button and by `h`, and a row picked there **is a route**:
+    /// it comes back to the home screen, is named there, and the ride begins on the amber button, which
+    /// asks ("jetzt starten? -> OK"). Picking a route and starting one are the same two steps on every way
+    /// to a route, so a list that was clicked never begins a ride by itself.
     #[test]
-    fn the_start_screen_opens_the_history_and_asks_before_it_rides_from_it() {
+    fn the_start_screen_opens_the_history_and_takes_a_route_from_it() {
         let (config, config_path, _library, _shelf) = scratch("history");
         let rides = config.data_dir().join("rides");
         std::fs::create_dir_all(&rides).unwrap();
@@ -1704,13 +1729,29 @@ mod tests {
             "and the home screen is not: the list is in its place"
         );
 
-        // Enter on a row asks instead of starting: the box names the route, and nothing has begun yet.
+        // Enter on a row does not start anything: the route is taken over to the home screen and named
+        // there — the same two steps as a picker, so every way to a route behaves alike.
         let (action, _) = frame(&mut screen, key(egui::Key::Enter));
         assert_eq!(
             action,
             StartAction::None,
             "a picked row does not start a ride by itself"
         );
+        assert!(
+            screen.dialog.is_none(),
+            "and nothing is asked here: the ride is started on the home screen"
+        );
+        assert!(screen.history.is_none(), "the list is gone: we are home");
+        let (_, output) = frame(&mut screen, vec![]);
+        assert!(
+            says(&output, "Somewhere"),
+            "and the home screen names the route the row stood for"
+        );
+        assert!(says(&output, "Start ride"), "with the way to begin it");
+
+        // Starting it there asks, and the ride is on the ride's own file — the route that was ridden.
+        let (action, _) = frame(&mut screen, key(egui::Key::Enter));
+        assert_eq!(action, StartAction::None, "the home screen asks first");
         assert!(screen.dialog.is_some(), "it asks");
         // The box is filled in the frame after it appears (an egui `Area` is sized from the frame before).
         let (_, _) = frame(&mut screen, vec![]);
@@ -1719,7 +1760,6 @@ mod tests {
         assert!(says(&output, "Somewhere"), "and it names the route");
         assert!(says(&output, "OK"), "with the answer that starts it");
 
-        // OK starts the ride on the ride's own file, since that is the route that was ridden.
         let (action, _) = frame(&mut screen, key(egui::Key::Enter));
         assert_eq!(
             action,
@@ -1727,7 +1767,8 @@ mod tests {
         );
         assert!(screen.dialog.is_none(), "and the box is gone");
 
-        // Cancel leaves the list as it was — the same escape that used to close it.
+        // Cancel rides nothing, and the route stays picked: the answer is a question about *now*, not
+        // about what the rider chose.
         let (_, _) = frame(&mut screen, key(egui::Key::Enter));
         let (action, _) = frame(&mut screen, key(egui::Key::Escape));
         assert_eq!(
@@ -1736,15 +1777,24 @@ mod tests {
             "the way out does not ride anything"
         );
         assert!(screen.dialog.is_none(), "and the box is gone again");
-        assert!(screen.history.is_some(), "the list is still up");
+        assert_eq!(
+            screen.choice,
+            Some(Choice::RideFile {
+                path: rides.join("ride-1.tcx"),
+                name: "Somewhere".to_string(),
+            }),
+            "the route that was picked is still the route"
+        );
 
-        // The way back: `h` returns to the home screen, and that screen is drawn from the frame after.
+        // Opening the list again and leaving it with `h` keeps it, and leaves the ride to be had.
         let (_, _) = frame(&mut screen, key(egui::Key::H));
-        assert!(screen.history.is_none(), "`h` gets back to the home screen");
+        assert!(screen.history.is_some(), "`h` opens the list again");
+        let (_, _) = frame(&mut screen, key(egui::Key::H));
+        assert!(screen.history.is_none(), "and `h` gets back home");
         let (_, output) = frame(&mut screen, vec![]);
         assert!(
             says(&output, "Start ride"),
-            "and the home screen is drawn again"
+            "where the ride is still waiting to be started"
         );
     }
 
@@ -2125,7 +2175,7 @@ mod tests {
         screen.choose(Kind::Real);
         assert_eq!(
             screen.choice,
-            Some(Choice::File(0)),
+            Some(Choice::Library(0)),
             "a real pick is a file"
         );
         assert!(
@@ -2315,7 +2365,11 @@ mod tests {
             "r opens the rider's routes"
         );
         let _ = frame(&mut screen, key(egui::Key::Enter));
-        assert_eq!(screen.choice, Some(Choice::File(0)), "the file is picked");
+        assert_eq!(
+            screen.choice,
+            Some(Choice::Library(0)),
+            "the file is picked"
+        );
 
         let (action, _) = frame(&mut screen, key(egui::Key::Enter));
         assert_eq!(action, StartAction::None, "the file is asked about as well");
@@ -2519,7 +2573,11 @@ mod tests {
         // there.
         screen.open_picker(Kind::Real);
         screen.choose(Kind::Real);
-        assert_eq!(screen.choice, Some(Choice::File(0)), "the file is picked");
+        assert_eq!(
+            screen.choice,
+            Some(Choice::Library(0)),
+            "the file is picked"
+        );
 
         // Nothing touched: the screen must not write the config at all.
         let action = screen.start();
