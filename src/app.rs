@@ -679,6 +679,10 @@ pub struct RustbikeApp {
 
     /// Whether the history is in the place of the map / end screen right now.
     history_open: bool,
+    /// Where the arcade view's horizon stands: eased towards the gradient as the ride climbs and descends.
+    /// The view is stateless by design (it draws one frame from what it is told), so the memory lives with
+    /// the ride.
+    arcade_horizon: crate::ui::arcade::Horizon,
     /// Which of the views the ride is shown in: the map, the distance bar, or the arcade floor. Chosen on the
     /// home screen before the ride and switchable here with `v`. A view, not a mode: the ride, the trainer
     /// and the recording are the same in all of them.
@@ -860,6 +864,7 @@ impl RustbikeApp {
         // `[mqtt]` section first. `None` when MQTT is switched off.
         let mqtt = crate::mqtt::Publisher::start(&config.mqtt);
         let mut app = Self {
+            arcade_horizon: crate::ui::arcade::Horizon::default(),
             mqtt,
             config,
             route,
@@ -1137,6 +1142,14 @@ impl RustbikeApp {
             .map(|last| now.saturating_duration_since(last).as_secs_f64().min(0.25))
             .unwrap_or(0.0);
         self.last_frame = Some(now);
+        // The arcade view's horizon follows the gradient the ride is on, eased over a few seconds — a
+        // camera that snapped whenever the route's gradient wobbled would make a rider seasick. Kept here
+        // because this is the one place a frame's length is known.
+        let gradient = self
+            .reading_at_position()
+            .map(|reading| reading.gradient_pct)
+            .unwrap_or(0.0);
+        self.arcade_horizon.follow(gradient, dt as f32);
 
         if self.engine.state() == RideState::Running {
             // Live: whatever the trainer reports — 0 while nobody pedals, so the
@@ -2873,6 +2886,7 @@ impl RustbikeApp {
                             gradient_pct: shown.map(|reading| reading.gradient_pct).unwrap_or(0.0),
                             units: Units::from_name(&self.config.ui.units),
                             paused: self.engine.state() != RideState::Running,
+                            horizon_shift: self.arcade_horizon.shift(),
                         },
                     );
                     return;

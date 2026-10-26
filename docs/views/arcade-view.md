@@ -27,6 +27,12 @@ far the ride has come. That one decision is the whole effect and the reason it i
   is a lie a rider notices within a second;
 * pausing leaves the picture where it is, with `PAUSED` across the sky.
 
+**The horizon walks with the gradient**: a climb lifts it (more road, less sky), a descent drops it, at most
+a tenth of the picture either way. It is eased over a few seconds rather than following the gradient
+instantly — a route's gradient wobbles, and a camera that snapped with it would make a rider seasick. Since
+the whole picture is built from the horizon's own place, the floor, the road and the signs all move with it
+and stay in agreement.
+
 The perspective is one projection used for everything — the road's edges, the lines, the signs: a point
 `z` metres ahead stands `near / z` of the way from the horizon down to the near edge of the ground, where
 `near` (3 m) is the distance that bottom edge stands for. Because there is one projection, the road, the
@@ -43,7 +49,8 @@ away. A three-metre plaque was a sub-pixel dot at that distance, and a rider nev
 was a bigger sign, not a bigger cheat. Nine hundred metres out it is about nine pixels of amber plate at the
 horizon; it grows as it comes, is readable in the last hundred metres, and passes out of the frame under the
 rider's feet. For the first two hundred metres after a mark its number is also **announced across the sky**,
-because by the time the eye finds the plate it is already under the wheels.
+because by the time the eye finds the plate it is already under the wheels. The first mark is the **fifth**
+kilometre: a ride starts *on* zero, and "0 km" announced at the start would be a mark nobody met.
 
 The number on the sign is the **mark being reached** — `5`, `10`, `15` — not the distance ridden, and the
 next sign is the next whole multiple of five kilometres ahead: the moment one is reached, it is the next
@@ -58,6 +65,10 @@ surprise when it arrives.
 | bottom middle | how far to the next sign, in km with one decimal |
 | bottom right | the speed |
 | whole picture | fine dark bars (scanlines), so a screenshot of it reads as a screen |
+
+The three readouts share one line, and that line sits a good way **above the bottom edge**: on the road's
+own tarmac the numbers read as part of the picture, and a rider cannot tell them from the lines running
+under them.
 
 The telemetry bar and the profile strip are untouched: the arcade view replaces the *map* and nothing else,
 so the ride's own numbers are where they always are.

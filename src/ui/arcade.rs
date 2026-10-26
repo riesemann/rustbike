@@ -83,6 +83,43 @@ const SIGN_LEAST_W: f32 = 5.0;
 const PASSED_BANNER_M: f64 = 220.0;
 /// Every fifth kilometre is marked.
 const MARK_EVERY_M: f64 = 5_000.0;
+/// How far the horizon wanders, as a share of the drawing area's height, at the gradient that lifts it all
+/// the way: a climb lifts it (more road, less sky), a descent drops it. Small on purpose — a horizon that
+/// moves a fifth of the screen reads as a broken perspective, not as a hill.
+const HORIZON_SHIFT: f32 = 0.10;
+/// The gradient at which that limit is reached.
+const HORIZON_FULL_PCT: f64 = 12.0;
+/// The horizon does not jump. It eases towards the gradient with this time constant, because a route's
+/// gradient wobbles and a camera that snaps with it makes a rider seasick.
+const HORIZON_TAU_S: f32 = 3.0;
+/// The readouts sit this many text-heights above the bottom edge: on the road's own tarmac they read as part
+/// of the picture, and the rider cannot tell them from the lines running under them.
+const READOUT_LIFT: f32 = 2.6;
+
+/// The view's own memory between frames: where its horizon stands.
+///
+/// It lives beside the ride screen and is eased in [`Ride`]'s frame loop, because a camera follows the
+/// gradient over *seconds* and the drawing has no frame length of its own.
+#[derive(Debug, Default)]
+pub struct Horizon {
+    shift: f32,
+}
+
+impl Horizon {
+    /// Ease towards the gradient the ride is on. Negative lifts the horizon, which is what a climb does:
+    /// more road, less sky.
+    pub fn follow(&mut self, gradient_pct: f64, dt_s: f32) {
+        let steepness = (gradient_pct / HORIZON_FULL_PCT).clamp(-1.0, 1.0) as f32;
+        let target = -steepness * HORIZON_SHIFT;
+        let easing = 1.0 - (-dt_s.max(0.0) / HORIZON_TAU_S).exp();
+        self.shift += (target - self.shift) * easing;
+    }
+
+    /// How far the horizon stands from its level place, as a share of the drawing area's height.
+    pub fn shift(&self) -> f32 {
+        self.shift
+    }
+}
 
 /// What the arcade view is told about the ride, once a frame.
 pub struct Arcade {
@@ -93,6 +130,8 @@ pub struct Arcade {
     pub gradient_pct: f64,
     pub units: Units,
     pub paused: bool,
+    /// Where the horizon stands, from [`Horizon::shift`]: a climb lifts it, a descent drops it.
+    pub horizon_shift: f32,
 }
 
 /// The next mark the rider is going to meet: the next whole multiple of [`MARK_EVERY_M`] ahead.
@@ -137,7 +176,12 @@ pub fn show(ui: &mut egui::Ui, arcade: &Arcade) {
         return; // no room for a horizon, let alone a road
     }
     let painter = ui.painter_at(area);
-    let horizon = area.min.y + area.height() * HORIZON_OF_AREA;
+    // The horizon walks with the gradient: up the screen on a climb (more road, less sky), down on a
+    // descent. Its share is clamped so a wall of a hill cannot fold the picture inside out.
+    let tilt = arcade
+        .horizon_shift
+        .clamp(-HORIZON_SHIFT * 1.2, HORIZON_SHIFT * 1.2);
+    let horizon = area.min.y + area.height() * (HORIZON_OF_AREA + tilt);
     let ground_h = area.max.y - horizon;
     let cx = area.center().x;
 
@@ -381,7 +425,7 @@ fn draw_readout(painter: &egui::Painter, area: Rect, arcade: &Arcade) {
     let size = (area.height() * 0.045).clamp(14.0, 44.0);
     let font = FontId::monospace(size);
     let left = area.min.x + size * 0.8;
-    let bottom = area.max.y - size * 0.9;
+    let bottom = area.max.y - size * READOUT_LIFT;
     painter.text(
         egui::pos2(left, bottom),
         Align2::LEFT_BOTTOM,
@@ -413,7 +457,9 @@ fn draw_readout(painter: &egui::Painter, area: Rect, arcade: &Arcade) {
     // The mark just passed, said out loud for the length of a breath: the sign itself is under the wheels by
     // the time the eye finds it.
     let since = arcade.travelled_m % MARK_EVERY_M;
-    if arcade.travelled_m > 0.5 && since < PASSED_BANNER_M {
+    // Only a mark that has actually been ridden to: the ride starts *on* zero, and "0 km" announced at the
+    // start is a mark nobody met.
+    if arcade.travelled_m >= MARK_EVERY_M && since < PASSED_BANNER_M {
         let passed = arcade.travelled_m - since;
         let fade = 1.0 - (since / PASSED_BANNER_M) as f32;
         painter.text(
@@ -442,6 +488,149 @@ mod tests {
         Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(1400.0, 900.0))
     }
 
+    /// The horizon walks with the gradient: a climb lifts it (more road, less sky), a descent drops it — and it
+    /// is *eased* there, because a route's gradient wobbles and the camera must not.
+    #[test]
+    fn the_horizon_follows_the_gradient_and_does_not_snap() {
+        let mut level = Horizon::default();
+        level.follow(0.0, 4.0);
+        assert_eq!(
+            level.shift(),
+            0.0,
+            "level ground keeps the horizon where it is"
+        );
+
+        // A climb: up the screen, so a negative share of the height.
+        let mut climb = Horizon::default();
+        climb.follow(10.0, 0.1);
+        let early = climb.shift();
+        assert!(early < 0.0, "climbing lifts the horizon: {early}");
+        assert!(
+            early > -HORIZON_SHIFT,
+            "and it does not jump the whole way in one frame: {early}"
+        );
+        for _ in 0..200 {
+            climb.follow(HORIZON_FULL_PCT, 0.05);
+        }
+        assert!(
+            (climb.shift() + HORIZON_SHIFT).abs() < 0.005,
+            "held at the gradient that lifts it all the way, it settles at its share: {}",
+            climb.shift()
+        );
+        // Half that gradient, half the walk.
+        let mut half = Horizon::default();
+        for _ in 0..200 {
+            half.follow(HORIZON_FULL_PCT / 2.0, 0.05);
+        }
+        assert!(
+            (half.shift() + HORIZON_SHIFT / 2.0).abs() < 0.005,
+            "the walk is proportional to the gradient: {}",
+            half.shift()
+        );
+
+        // A descent: the other way, by the same rule.
+        let mut descent = Horizon::default();
+        for _ in 0..200 {
+            descent.follow(-HORIZON_FULL_PCT, 0.05);
+        }
+        assert!(
+            (descent.shift() - HORIZON_SHIFT).abs() < 0.005,
+            "descending drops it: {}",
+            descent.shift()
+        );
+
+        // A wall of a hill is clamped rather than folded inside out.
+        let mut wall = Horizon::default();
+        for _ in 0..200 {
+            wall.follow(60.0, 0.05);
+        }
+        assert!(wall.shift() >= -HORIZON_SHIFT - 0.0001);
+    }
+
+    /// The horizon that is drawn moves with it — the floor starts higher up the screen on a climb.
+    #[test]
+    fn a_climb_puts_more_road_on_the_screen() {
+        let ctx = egui::Context::default();
+        let floor_top = |shift: f32| -> f32 {
+            let arcade = Arcade {
+                travelled_m: 1_000.0,
+                speed_kmh: 25.0,
+                gradient_pct: 6.0,
+                units: Units::Metric,
+                paused: false,
+                horizon_shift: shift,
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(area()),
+                    ..Default::default()
+                },
+                |ui| show(ui, &arcade),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect) if rect.fill == GROUND => Some(rect.rect.top()),
+                    _ => None,
+                })
+                .fold(f32::INFINITY, f32::min)
+        };
+        let level = floor_top(0.0);
+        let climbing = floor_top(-HORIZON_SHIFT);
+        assert!(
+            climbing < level - 20.0,
+            "the floor begins higher up the screen on a climb: {climbing} against {level}"
+        );
+        let descending = floor_top(HORIZON_SHIFT);
+        assert!(
+            descending > level + 20.0,
+            "and lower on a descent: {descending} against {level}"
+        );
+    }
+
+    /// The readouts keep their distance from the road: on the tarmac they read as part of the picture, and a
+    /// rider cannot tell the numbers from the lines running under them.
+    #[test]
+    fn the_readouts_stand_clear_of_the_road() {
+        let ctx = egui::Context::default();
+        let arcade = Arcade {
+            travelled_m: 1_000.0,
+            speed_kmh: 31.0,
+            gradient_pct: 0.0,
+            units: Units::Metric,
+            paused: false,
+            horizon_shift: 0.0,
+        };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(area()),
+                ..Default::default()
+            },
+            |ui| show(ui, &arcade),
+        );
+        output.textures_delta.clear();
+        let bottom_edge = area().max.y;
+        let mut seen = 0;
+        for clipped in &output.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                let drawn = text.galley.text();
+                if !drawn.contains("km/h") && !drawn.contains(" %") && !drawn.starts_with("0.0") {
+                    continue;
+                }
+                let bottom = text.pos.y + text.galley.size().y;
+                assert!(
+                    bottom < bottom_edge - 30.0,
+                    "\"{drawn}\" ends {:.0} px from the bottom edge, which is on the road",
+                    bottom_edge - bottom
+                );
+                seen += 1;
+            }
+        }
+        assert!(seen >= 2, "the speed and the distance are drawn: {seen}");
+    }
+
     /// A sign is drawn from far enough out to be seen coming. Perspective alone takes it below a dot at a few
     /// hundred metres — which is exactly how a rider misses it ("die 5Km schilder habe ich nicht gesehen") —
     /// so the plate has a floor size, and it fades in where the floor takes over.
@@ -455,6 +644,7 @@ mod tests {
                 gradient_pct: 0.0,
                 units: Units::Metric,
                 paused: false,
+                horizon_shift: 0.0,
             };
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -507,6 +697,7 @@ mod tests {
                 gradient_pct: 0.0,
                 units: Units::Metric,
                 paused: false,
+                horizon_shift: 0.0,
             };
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -544,10 +735,12 @@ mod tests {
             texts.iter().any(|text| text == "4.9 km"),
             "and the countdown has moved to the next one: {texts:?}"
         );
-        assert!(
-            !read(0.0).iter().any(|text| text == "0 km"),
-            "the start of a ride is not the meeting of a mark"
-        );
+        for travelled in [0.0, 60.0, 200.0] {
+            assert!(
+                !read(travelled).iter().any(|text| text == "0 km"),
+                "the start of a ride is not the meeting of a mark: {travelled} m"
+            );
+        }
     }
 
     /// The floor is bolted to the ground, not animated in its own time: riding ten metres brings exactly the
@@ -664,6 +857,7 @@ mod tests {
             gradient_pct: 2.5,
             units: Units::Metric,
             paused: false,
+            horizon_shift: 0.0,
         };
         let mut output = ctx.run_ui(
             egui::RawInput {
