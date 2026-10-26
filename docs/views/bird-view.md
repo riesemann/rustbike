@@ -57,10 +57,16 @@ ride, and a rider in the middle of an interval must not be thrown out of it by a
 
 | Where | What |
 | --- | --- |
+| header band, middle | gates met in a row, and the best streak of this ride |
+| header band, right | *MISSED*, for two seconds |
 | bottom left | watts ridden against watts needed (green inside ±8 %) — and, under it, what those watts are |
 | bottom right | distance and speed |
-| top middle | gates met in a row, and the best streak of this ride |
 | whole picture | sky, two ranks of hills, the ground strip, and the gates coming |
+
+The **header band** is taken *out* of the play area rather than drawn over it: the numbers have room to be read,
+and no gate can reach the top edge or the numbers — and the openings keep a share of sky above themselves, so
+the highest one is a gate and not a sliver against the edge. The bird is one shape — a triangle, its nose tipped
+by how hard it is climbing — because the wing line it had read as a second, smaller bird at riding distance.
 
 `PAUSED` goes across the sky when the ride is paused, and the flight stops with it.
 

@@ -35,9 +35,17 @@ const GATE_EVERY_M: f64 = 250.0;
 /// need steering, wide enough that a rider holding the target fits through without thinking about it.
 const GATE_HALF: f32 = 0.13;
 /// How far the openings wander from the middle, as a share of the height.
-const GATE_WANDER: f32 = 0.26;
+const GATE_WANDER: f32 = 0.24;
+/// The sky kept above the highest opening, as a share of the height: a gate pulled all the way up leaves a
+/// sliver of a block against the top edge, which reads as the picture being cut off rather than as a gate.
+const GATE_TOP_AIR: f32 = 0.16;
 /// The play area is the drawing area less this much air, so a gate at the top or bottom is still a gate.
 const PLAY_PAD: f32 = 26.0;
+/// A band above the play area for what the cabinet says about the ride — the streak, and the notice that a gate
+/// was missed. It is *taken out* of the play area rather than drawn over it, so neither the numbers nor the
+/// gates end up half outside the picture ("die Statusinfo oben rutscht aus dem Bild"). In shares of the height.
+const HEADER_OF_AREA: f32 = 0.085;
+const HEADER_LEAST: f32 = 34.0;
 /// Pixels per metre along the road: how far ahead a gate is drawn. A gate enters the screen when it is this
 /// many metres away.
 const PX_PER_M: f32 = 1.0;
@@ -218,8 +226,9 @@ pub fn gate_centre(index: u64) -> f32 {
     let tag = index.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     let unit = ((tag >> 11) & 0xFFFF) as f32 / 65_535.0; // 0..1
     let wander = (unit - 0.5) * 2.0 * GATE_WANDER;
-    // Kept clear of the edges by the half-opening plus a little, so the way through is never against the sky.
-    (0.5 + wander).clamp(GATE_HALF + 0.06, 1.0 - GATE_HALF - 0.06)
+    // Kept clear of the edges: room below for the lower block, and GATE_TOP_AIR of sky above the highest
+    // opening so the gate is a gate and not a sliver against the top edge.
+    (0.5 + wander).clamp(GATE_HALF + 0.06, 1.0 - GATE_HALF - GATE_TOP_AIR)
 }
 
 /// What the bird view is told about the ride, once a frame.
@@ -240,7 +249,13 @@ pub fn show(ui: &mut egui::Ui, bird: &Bird, flight: &Flight) {
         return;
     }
     let painter = ui.painter_at(area);
-    let play = area.shrink(PLAY_PAD);
+    // The header band comes off the top first: the play area starts under it, so nothing the game draws can
+    // wander under the numbers or off the top edge.
+    let header = (area.height() * HEADER_OF_AREA).max(HEADER_LEAST);
+    let play = Rect::from_min_max(
+        egui::pos2(area.min.x + PLAY_PAD, area.min.y + PLAY_PAD + header),
+        egui::pos2(area.max.x - PLAY_PAD, area.max.y - PLAY_PAD),
+    );
 
     draw_background(&painter, area, play);
     draw_gates(&painter, play, bird.travelled_m);
@@ -248,7 +263,7 @@ pub fn show(ui: &mut egui::Ui, bird: &Bird, flight: &Flight) {
     draw_readout(&painter, area, play, bird, flight);
     if bird.paused {
         painter.text(
-            egui::pos2(area.center().x, play.center().y - play.height() * 0.28),
+            egui::pos2(area.center().x, play.center().y - play.height() * 0.20),
             Align2::CENTER_CENTER,
             "PAUSED",
             FontId::monospace((area.height() * 0.05).max(14.0)),
@@ -344,8 +359,8 @@ fn draw_gates(painter: &egui::Painter, play: Rect, travelled_m: f64) {
     }
 }
 
-/// The bird: a triangle with a wing, and a steeper or flatter nose depending on how hard it is climbing — the
-/// one piece of feedback a rider reads without looking at the numbers.
+/// The bird: a triangle, its nose tipped by how hard it is climbing. One shape and nothing else — the wing line
+/// it had read as a second, smaller bird at riding distance.
 fn draw_bird(painter: &egui::Painter, play: Rect, flight: &Flight) {
     let size = play.height() * BIRD_SIZE;
     let x = play.left() + play.width() * BIRD_X;
@@ -353,23 +368,14 @@ fn draw_bird(painter: &egui::Painter, play: Rect, flight: &Flight) {
     let nose = (flight.vy * 0.5).clamp(-0.5, 0.5) * size;
     let points = vec![
         egui::pos2(x + size * 1.3, y + nose),
-        egui::pos2(x - size, y - size * 0.6),
-        egui::pos2(x - size * 0.4, y),
-        egui::pos2(x - size, y + size * 0.6),
+        egui::pos2(x - size, y - size * 0.75),
+        egui::pos2(x - size, y + size * 0.75),
     ];
     painter.add(egui::Shape::convex_polygon(
         points,
         BIRD,
         Stroke::new(1.5, BIRD_WING),
     ));
-    // The wing: a short line along the body, so the shape reads as a bird and not as a paper plane.
-    painter.line_segment(
-        [
-            egui::pos2(x - size * 0.2, y - size * 0.9),
-            egui::pos2(x + size * 0.2, y + size * 0.2),
-        ],
-        Stroke::new(1.5, BIRD_WING),
-    );
 }
 
 /// What the cabinet says: the streak, the watts the rider is holding against the watts needed, the speed and
@@ -416,20 +422,21 @@ fn draw_readout(painter: &egui::Painter, area: Rect, play: Rect, bird: &Bird, fl
         font,
         READOUT,
     );
-    // The streak, and the gate just missed: the one thing a rider should not have to hunt for.
+    // The streak and the gate just missed sit in the header band, where they have the room to be read and are
+    // never over the road the bird is flying through.
     painter.text(
-        egui::pos2(area.center().x, play.top() - size * 0.4),
-        Align2::CENTER_BOTTOM,
+        egui::pos2(area.center().x, play.top() - size * 0.9),
+        Align2::CENTER_CENTER,
         format!("{} gates  ·  best {}", flight.streak(), flight.best()),
-        FontId::monospace(size * 0.8),
+        FontId::monospace(size * 0.85),
         READOUT,
     );
     if flight.stall_s > 0.0 {
         painter.text(
-            egui::pos2(area.center().x, play.top() + size * 1.2),
-            Align2::CENTER_TOP,
+            egui::pos2(area.max.x - size * 0.8, play.top() - size * 0.9),
+            Align2::RIGHT_CENTER,
             "MISSED",
-            FontId::monospace(size),
+            FontId::monospace(size * 0.85),
             FAULT,
         );
     }
@@ -523,6 +530,10 @@ mod tests {
             assert!(
                 *place > GATE_HALF && *place < 1.0 - GATE_HALF,
                 "an opening is never against the sky or the ground: {place}"
+            );
+            assert!(
+                *place <= 1.0 - GATE_HALF - GATE_TOP_AIR + 0.0001,
+                "and never pulled so far up that its gate is a sliver: {place}"
             );
         }
         assert!(
@@ -654,5 +665,33 @@ mod tests {
             texts.iter().any(|text| text.contains("gates")),
             "and the streak: {texts:?}"
         );
+        // The status has a band of its own above the play area, and nothing is drawn under it or over it.
+        let header_bottom = 900.0 * 0.0 + PLAY_PAD + (900.0 * HEADER_OF_AREA).max(HEADER_LEAST);
+        let streaks = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().contains("gates") => {
+                    Some(text.pos.y + text.galley.size().y / 2.0)
+                }
+                _ => None,
+            });
+        for centre in streaks {
+            assert!(
+                centre > 0.0 && centre < header_bottom,
+                "the streak stands in the header band, not above the picture: {centre} of {header_bottom}"
+            );
+        }
+        for clipped in &output.shapes {
+            if let egui::Shape::Rect(rect) = &clipped.shape
+                && rect.fill == GATE_BODY
+            {
+                assert!(
+                    rect.rect.top() >= header_bottom - 0.5,
+                    "a gate reaches into the header: {:?}",
+                    rect.rect
+                );
+            }
+        }
     }
 }

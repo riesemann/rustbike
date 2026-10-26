@@ -16,7 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   60 W, so a climb asks for more exactly as the trainer does; without a power meter the cadence flies it
   (~2.2 W per turn) and the corner says that it had to guess. A gate every 250 m, its opening placed by a hash
   of the gate's own number, so the same ride meets the same gates. A missed gate costs the **streak**, never
-  the ride: the ground is a stall, not a death, and nothing in a view may end, pause or change a ride.
+  the ride: the ground is a stall, not a death, and nothing in a view may end, pause or change a ride. The
+  status has a **header band of its own**, taken out of the play area, so neither the numbers nor the gates can
+  run off the top edge; the openings keep a share of sky above them, so the highest one is a gate rather than a
+  sliver; and the bird is a plain triangle, its nose tipped by the climb rate.
 - **The view is chosen before the ride.** The home screen has a *View* row beside the route and the
   surface — **Map**, **Distance** (the ride as one line with its kilometres), **Arcade** and **Bird** — and the choice
   is kept in `[ui] view`, so the next ride opens in the view this one was watched in. `v` in the ride cycles
