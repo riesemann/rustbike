@@ -141,8 +141,10 @@ e        end the ride here: it asks whether to keep it ("save ride?" — the fil
          would be at the finish line), and the end screen comes up with what was ridden
 t        the compact HUD and back — a small, borderless, transparent window with the few
          numbers, for laying over something else (see "A HUD over a video")
-a        the arcade view and back — an 80s cabinet's floor of lines in the map's place, and a
-         sign with the kilometre on it every five kilometres (see "The arcade view")
+v        the next view: map → distance → arcade → map (a session with no place behind it
+         skips the map)
+a        straight to the arcade view — an 80s cabinet's floor of lines, and a sign with the
+         kilometre on it every five kilometres (see "The arcade view")
 ```
 
 Shifting from the keyboard needs a session (any BLE connection): the gears live
@@ -419,6 +421,7 @@ VIRTUAL ROUTE (v)   built-in sessions      →  the picker, then back here with 
 HISTORY (h)         rides already done     →  the ride list; a row picked there becomes your route
 1/2/3               street | gravel | mtb  what the ride costs
 +/-                 difficulty, in steps of 0.05
+MAP/LINE/ARCADE     what the ride looks like — mouse; the map needs a route from a file
 START RIDE (enter)  begins the ride        — asked first, and only once a route is picked
 CONFIG (c)  QUIT (esc)                     the one page this screen edits its constants on, and the way out
 ```
@@ -640,9 +643,14 @@ freezes when the pedals stop. That is the whole difference between a picture of 
 - **The corners** carry what a cabinet would: the distance and the gradient bottom left, the speed bottom
   right, the countdown to the next sign in the middle. Scanlines over the whole picture, and `PAUSED`
   across the sky when the ride is paused.
-- It fits **both** kinds of ride — a training profile and a file — because a distance is all it needs.
-  `a` again gives the map back, and nothing about the ride changes either way: same route, same grade on
-  the trainer, same recording.
+- **The sign is a gantry** — twelve metres wide — because a three-metre plaque is a dot nine hundred
+  metres out, and a mark nobody sees coming is not a mark anybody meets. For the first two hundred metres
+  after a mark its number is also announced across the sky.
+- It fits **both** kinds of ride — a training profile and a file — because a distance is all it needs, and
+  nothing about the ride changes in it: same route, same grade on the trainer, same recording.
+- **Where it is chosen**: on the home screen (*View*: Map, Distance, Arcade) before the ride, `v` in the
+  ride to cycle, `a` for this one directly. The choice is kept in `[ui] view`; the map is only offered
+  where the route is a place, so a built-in session rides on *Distance*.
 
 ## Headless check (no hardware, no window)
 

@@ -4,8 +4,8 @@ The first screen, and the only one that is not a ride: `cargo run`.
 
 <!-- screenshot: docs/views/screenshots/home-screen.png -->
 
-It is the front end of a session, in the order a ride is set up in: **pick a route, pick the
-surface, start**.
+It is the front end of a session, in the order a ride is set up in: **pick a route, pick the surface
+and the view, start**.
 
 **What is on it**
 
@@ -21,6 +21,14 @@ surface, start**.
   and *Start ride* is not enabled.
 * **Surface** — which surface the ride is ridden on (`1` street, `2` gravel, `3` mtb). It is a
   setting, not a filter: it decides how much resistance the surface costs.
+* **View** — what the ride will *look* like: **Map** (the route's own place), **Distance** (the ride as
+  one line with its kilometres) or **Arcade** (a cabinet's neon floor, [arcade-view.md](arcade-view.md)).
+  The map needs a place behind the route, so it is the one choice a built-in session cannot offer — the
+  chip is there, disabled, with the reason under it, and a session rides on *Distance* until a route from
+  a file is picked. The choice is written to the config when it changes, so the next ride starts with the
+  view this one was watched in, and `v` in the ride changes it there (see
+  [ride-view.md](ride-view.md)). The line under the chips says which view the ride will actually use and
+  what it shows.
 * **Difficulty** — `+` and `-` scale the route's gradient before it is sent to the trainer.
 * **The foot**: **Start ride** (the amber button, `enter`) on the left — it begins the ride once a
   route is picked — and what is about the *app* rather than about this ride at the right end:

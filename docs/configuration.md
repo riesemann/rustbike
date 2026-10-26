@@ -23,7 +23,7 @@ Two rules the file follows:
 | `[trainer.sim]` | what the trainer's own simulation gets: wind and its own Crr |
 | `[heartrate]` | the name the app looks for when it scans for the strap |
 | `[record]` | `record_gps` — whether the ride file carries positions (off if you would rather not have where you were on disk) |
-| `[ui]` | units, text size (`text_scale`), the side column's width, `keep_awake`, and the compact HUD's size, transparency and click-through |
+| `[ui]` | units, text size (`text_scale`), the view a ride is shown in (`view`), the side column's width, `keep_awake`, and the compact HUD's size, transparency and click-through |
 | `[paths]` | see below |
 | `[strava]` | the client id for the upload that is **not built yet** (M5); nothing reads it beyond storing it |
 | `[profile]` | how a route's elevation becomes a gradient: smoothing, the gradient window, the climb thresholds, the 100 m raster |

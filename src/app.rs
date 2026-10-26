@@ -15,7 +15,7 @@ use std::time::Instant;
 use crate::ble::Role;
 use crate::ble::session::{Session, SessionEvent};
 use crate::compare::RouteReference;
-use crate::config::{Config, Setting};
+use crate::config::{Config, Setting, View};
 use crate::record::{Recorder, RideMeta, RideSummary};
 use crate::ride::{Inputs, Resistance, RideEngine, RideState};
 use crate::route::Route;
@@ -679,10 +679,10 @@ pub struct RustbikeApp {
 
     /// Whether the history is in the place of the map / end screen right now.
     history_open: bool,
-    /// Whether the **arcade view** stands in the place of the map: an 80s cabinet's floor of lines that the
-    /// distance ridden slides under the rider. A view, not a mode: the ride, the trainer and the recording
-    /// are the same, and `a` takes the map back.
-    arcade: bool,
+    /// Which of the views the ride is shown in: the map, the distance bar, or the arcade floor. Chosen on the
+    /// home screen before the ride and switchable here with `v`. A view, not a mode: the ride, the trainer
+    /// and the recording are the same in all of them.
+    view: View,
     /// The best complete ride on **this** route, if there is one: what the ride
     /// view compares against. Reloaded when a ride is written, so a new best is
     /// the reference straight away.
@@ -790,6 +790,9 @@ impl RustbikeApp {
             overlay_passthrough,
             profile_ride,
         } = launch;
+        // A ride with no place behind it cannot be shown on a map — the home screen already said so, and this
+        // is the same rule, applied once where the view is built.
+        let view = config.ui.view.for_ride(!profile_ride);
         let min_zoom = config.tiles.min_zoom;
         let max_zoom = config.tiles.max_zoom;
         let cache_dir = config
@@ -910,7 +913,7 @@ impl RustbikeApp {
             save_failed: false,
             exported: None,
             history_open: false,
-            arcade: false,
+            view,
             // No box at the start of a ride: whether now is the time is asked on the page the route was
             // picked on (the start screen asks before it starts anything), and a ride that is already
             // running is not news.
@@ -2248,7 +2251,8 @@ impl RustbikeApp {
         let mut rescan = false;
         let mut scale_by: Option<f32> = None;
         let mut toggle_history = false;
-        let mut toggle_arcade = false;
+        let mut cycle_view = false;
+        let mut to_arcade = false;
         let mut toggle_overlay = false;
         let mut end_ride = false;
         ctx.input(|input| {
@@ -2322,10 +2326,14 @@ impl RustbikeApp {
             if input.key_pressed(egui::Key::D) {
                 tune = Some(if input.modifiers.shift { 0.1 } else { -0.1 });
             }
-            // `a`: the arcade view and back. It takes the map's place rather than changing
-            // anything about the ride, so it is safe to try mid-climb.
+            // `v`: the next view. One key for the whole set, because there will be more than three and a
+            // key per view is a keyboard nobody can remember. `a` still goes straight to the arcade view,
+            // which is the one a rider reaches for mid-climb.
+            if input.key_pressed(egui::Key::V) {
+                cycle_view = true;
+            }
             if input.key_pressed(egui::Key::A) {
-                toggle_arcade = true;
+                to_arcade = true;
             }
             // `t`: the compact HUD and back. The key exists as well as the HUD's own
             // button, because with `overlay_passthrough` the button is past the mouse.
@@ -2343,12 +2351,12 @@ impl RustbikeApp {
             self.engine.finish();
             self.note("ride ended by hand - the end screen says what was ridden".into());
         }
-        if toggle_arcade {
-            self.arcade = !self.arcade;
-            self.note(format!(
-                "arcade view {}",
-                if self.arcade { "on" } else { "off" }
-            ));
+        if cycle_view {
+            let next = self.view.next(!self.profile_ride);
+            self.set_view(next);
+        }
+        if to_arcade {
+            self.set_view(View::Arcade);
         }
         if toggle_overlay {
             self.set_overlay(ctx, !self.overlay);
@@ -2621,6 +2629,30 @@ impl RustbikeApp {
         }
     }
 
+    /// Show the ride in another view, and keep the choice: `v` and `a` are the rider saying what he wants to
+    /// look at, and a choice made mid-climb should still be there on the next ride.
+    ///
+    /// Written straight away, like the HUD's size, and only the one key: a hand-edited file keeps its
+    /// comments and its order.
+    fn set_view(&mut self, view: View) {
+        if self.view == view {
+            return;
+        }
+        self.view = view;
+        self.config.ui.view = view;
+        self.note(format!("view: {}", view.label()));
+        let path = self.config_path.clone();
+        let values = [("ui", "view", Setting::Text(view.as_str().to_string()))];
+        match Config::set_values(&path, &values) {
+            Ok(()) => self.note(format!(
+                "saved: view {} in {}",
+                view.as_str(),
+                path.display()
+            )),
+            Err(err) => self.note(format!("could not save the view: {err:#}")),
+        }
+    }
+
     /// Put the HUD's size where the rider left it into the config — the same rule as the tuned
     /// resistance: only when something actually changed, and only in place, so the template's
     /// comments survive.
@@ -2827,41 +2859,43 @@ impl RustbikeApp {
                 self.end_screen(ui);
                 return;
             }
-            // The arcade view, where the rider asked for it: a cabinet's floor instead of a map. It fits
-            // both kinds of ride, because a distance is all it needs — a route's map is more useful, but
-            // the choice is his, mid-ride, with one key.
-            if self.arcade {
-                let inputs = self.ride_inputs();
-                let shown = self.reading_at_position();
-                crate::ui::arcade::show(
-                    ui,
-                    &crate::ui::arcade::Arcade {
-                        travelled_m: self.engine.position_m(),
-                        speed_kmh: inputs.speed_kmh,
-                        gradient_pct: shown.map(|reading| reading.gradient_pct).unwrap_or(0.0),
+            // Which of the views the rider chose — on the home screen before the ride, or here with `v`.
+            // The map falls back to the line on a ride with no place behind it (`View::for_ride`), so this
+            // match never has to ask what kind of ride it is showing.
+            match self.view.for_ride(!self.profile_ride) {
+                View::Arcade => {
+                    let inputs = self.ride_inputs();
+                    crate::ui::arcade::show(
+                        ui,
+                        &crate::ui::arcade::Arcade {
+                            travelled_m: self.engine.position_m(),
+                            speed_kmh: inputs.speed_kmh,
+                            gradient_pct: shown.map(|reading| reading.gradient_pct).unwrap_or(0.0),
+                            units: Units::from_name(&self.config.ui.units),
+                            paused: self.engine.state() != RideState::Running,
+                        },
+                    );
+                    return;
+                }
+                // The ride as one line: where this ride is, where the kilometres fall, where the finish is,
+                // and where the reference ride was at this moment. It works for both kinds of ride — a
+                // profile's line is generated, a route's is measured — which is why it is the fallback.
+                View::Line => {
+                    let bar = crate::ui::distance::Bar {
+                        total_m: self.profile.total_distance_m,
+                        position_m: self.engine.position_m(),
+                        ghost_m: ghost_distance(
+                            self.reference.as_ref(),
+                            self.engine.state(),
+                            self.engine.elapsed_s(),
+                        ),
                         units: Units::from_name(&self.config.ui.units),
-                        paused: self.engine.state() != RideState::Running,
-                    },
-                );
-                return;
-            }
-            // A training profile has no place, so a map of it would be a picture of nothing: what is
-            // drawn instead is the session as a line — where this ride is, where the kilometres fall,
-            // where the finish is, and where the reference ride was at this moment.
-            if self.profile_ride {
-                let bar = crate::ui::distance::Bar {
-                    total_m: self.profile.total_distance_m,
-                    position_m: self.engine.position_m(),
-                    ghost_m: ghost_distance(
-                        self.reference.as_ref(),
-                        self.engine.state(),
-                        self.engine.elapsed_s(),
-                    ),
-                    units: Units::from_name(&self.config.ui.units),
-                    route_color: map::route_color(&self.config.map),
-                };
-                crate::ui::distance::show(ui, &bar);
-                return;
+                        route_color: map::route_color(&self.config.map),
+                    };
+                    crate::ui::distance::show(ui, &bar);
+                    return;
+                }
+                View::Map => {}
             }
             if self.fit_pending {
                 if let Some(bounds) = self.route.bounds() {
@@ -4374,10 +4408,18 @@ mod tests {
             (edges, plates)
         };
 
-        assert!(!app.arcade, "the map is what a ride opens on");
+        assert_eq!(
+            app.view,
+            View::Line,
+            "a built-in session has no place behind it, so the ride opens on the line"
+        );
         let _ = frame(&mut app, vec![]);
         let _ = frame(&mut app, key_of(egui::Key::A));
-        assert!(app.arcade, "`a` asks for the arcade view");
+        assert_eq!(
+            app.view,
+            View::Arcade,
+            "`a` goes straight to the arcade view"
+        );
         let shown = frame(&mut app, vec![]);
         let (edges, _) = arcade_marks(&shown);
         assert_eq!(edges, 2, "the road has its two bright edges: {edges}");
@@ -4389,8 +4431,12 @@ mod tests {
             "a view does not pause the ride"
         );
 
-        let _ = frame(&mut app, key_of(egui::Key::A));
-        assert!(!app.arcade, "`a` gives the map back");
+        let _ = frame(&mut app, key_of(egui::Key::V));
+        assert_eq!(
+            app.view,
+            View::Line,
+            "`v` takes the next view — and on a session without a place the map is not in the ring"
+        );
         let back = frame(&mut app, vec![]);
         assert_eq!(
             arcade_marks(&back),

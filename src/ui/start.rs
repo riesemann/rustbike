@@ -24,7 +24,7 @@ use std::path::PathBuf;
 
 use egui::{Color32, RichText, Ui};
 
-use crate::config::{Config, Profile as ProfileConfig, Surface, SurfaceKind, SurfaceMode};
+use crate::config::{Config, Profile as ProfileConfig, Surface, SurfaceKind, SurfaceMode, View};
 use crate::library::Library;
 use crate::ride::Resistance;
 use crate::training::{self, TrainingProfile};
@@ -205,6 +205,9 @@ pub struct StartScreen {
     /// The surface chosen for this ride; starts at the config's.
     kind: SurfaceKind,
     difficulty: f64,
+    /// The **view** the ride will be shown in: chosen here, before the ride, because "what do I want to look
+    /// at for the next hour" is a decision about the ride and not about the app's settings.
+    view: View,
     /// What the last import (or a refused start) said — in the foot of the screen, and in the
     /// terminal, where it survives the screen.
     status: Option<String>,
@@ -216,6 +219,9 @@ pub struct StartScreen {
     /// compared against before it is written back.
     configured_difficulty: f64,
     configured_kind: SurfaceKind,
+    /// The view the config starts with — what a choice made here is compared against before it is written
+    /// back, so a screen that was not touched rewrites nothing.
+    configured_view: View,
     /// The config file a choice made by feel is written back to.
     config_path: PathBuf,
     scale: f32,
@@ -262,12 +268,14 @@ impl StartScreen {
             // and the screen is free to change it.
             kind: surface_override.unwrap_or(config.surface.kind),
             difficulty,
+            view: config.ui.view,
             status: None,
             status_is_error: false,
             import_dir: crate::config::expand_tilde(&config.paths.import_dir),
             profile_cfg: config.profile.clone(),
             configured_difficulty: difficulty,
             configured_kind: surface_override.unwrap_or(config.surface.kind),
+            configured_view: config.ui.view,
             config_path: config_path.to_path_buf(),
             scale: config.ui.text_scale.clamp(0.6, 4.0),
             picker_widths: crate::ui::table::Widths::default(),
@@ -293,7 +301,21 @@ impl StartScreen {
     /// feel), so its copy is the newer one. Without this the next ride in the same run would start from
     /// the values the app booted with.
     pub fn adopt_config(&mut self, config: Config) {
+        self.view = config.ui.view;
         self.config = config;
+    }
+
+    /// The view this ride will be shown in, and the one that actually works on the route picked.
+    pub fn view(&self) -> View {
+        self.view.for_ride(self.has_place())
+    }
+
+    /// Whether the route picked is a place that exists — only then is there a map to draw.
+    pub fn has_place(&self) -> bool {
+        matches!(
+            self.choice,
+            Some(Choice::Library(_)) | Some(Choice::RideFile { .. })
+        )
     }
 
     pub fn kind(&self) -> SurfaceKind {
@@ -631,6 +653,34 @@ impl StartScreen {
         }
     }
 
+    /// What the view row says under its chips: which one the ride will use, and why it is not the chosen one
+    /// when it is not.
+    fn view_line(&self) -> String {
+        let view = self.view();
+        if view != self.view {
+            // The fallback, said plainly: it is either a route not picked yet or a route with no place.
+            return match self.choice {
+                None => format!(
+                    "{} until a route is picked - the map needs one from a file",
+                    view.label()
+                ),
+                Some(_) => format!(
+                    "{} - a built-in session has no place behind it, so the map cannot be drawn",
+                    view.label()
+                ),
+            };
+        }
+        match view {
+            View::Map => "the route's own place, with the profile strip under it".to_string(),
+            View::Line => {
+                "the ride as one line: where the kilometres fall, where the finish is".to_string()
+            }
+            View::Arcade => {
+                "a cabinet's floor of neon lines, a sign every five kilometres".to_string()
+            }
+        }
+    }
+
     /// The route the rider picked, as the "start now?" box names it: the short summary, since a note
     /// about the session is not what the box is asking.
     fn picked_message(&self) -> String {
@@ -717,6 +767,16 @@ impl StartScreen {
                 crate::config::Setting::Text(self.kind.as_str().to_string()),
             ));
         }
+        // The view is a choice about the ride, but it is written for the same reason the surface is: a rider
+        // who wants the floor and not the map wants it next time too.
+        let view_changed = self.view != self.configured_view;
+        if view_changed {
+            values.push((
+                "ui",
+                "view",
+                crate::config::Setting::Text(self.view.as_str().to_string()),
+            ));
+        }
         if values.is_empty() {
             return None;
         }
@@ -724,16 +784,15 @@ impl StartScreen {
             Ok(()) => {
                 self.configured_difficulty = self.difficulty;
                 self.configured_kind = self.kind;
-                let what = if kind_changed {
-                    format!(
-                        "difficulty {:.2}, surface {}",
-                        self.difficulty,
-                        self.kind.as_str()
-                    )
-                } else {
-                    format!("difficulty {:.2}", self.difficulty)
-                };
-                let note = format!("saved {what} to the config");
+                self.configured_view = self.view;
+                let mut what: Vec<String> = vec![format!("difficulty {:.2}", self.difficulty)];
+                if kind_changed {
+                    what.push(format!("surface {}", self.kind.as_str()));
+                }
+                if view_changed {
+                    what.push(format!("view {}", self.view.as_str()));
+                }
+                let note = format!("saved {} to the config", what.join(", "));
                 println!("{note}");
                 Some(note)
             }
@@ -1042,7 +1101,7 @@ impl StartScreen {
                     );
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("pick a route, pick the surface, start the ride")
+                        RichText::new("pick a route, the surface and the view, start the ride")
                             .size(BODY_PT * scale)
                             .weak(),
                     );
@@ -1133,6 +1192,47 @@ impl StartScreen {
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new(self.choice_line())
+                        .size(BODY_PT * scale)
+                        .weak(),
+                );
+
+                ui.add_space(10.0 * scale);
+                ui.separator();
+
+                // --- the view --------------------------------------------------------
+                // What the ride will look like, chosen here because it is a decision about *this* ride: a
+                // climb wants the profile and the map, a long flat wants the floor rushing under it. The map
+                // needs a place behind the route, so it is the one choice a built-in session cannot offer —
+                // shown and disabled with the reason, rather than hidden (a choice that comes and goes with
+                // another one is a choice the rider has to go looking for).
+                crate::ui::style::section_label(ui, "VIEW", scale);
+                let has_place = self.has_place();
+                let mut picked_view: Option<View> = None;
+                ui.horizontal(|ui| {
+                    for view in View::ALL {
+                        let available = has_place || !view.needs_place();
+                        let chosen = view == self.view();
+                        let label = RichText::new(view.label()).size(CONTROL_PT * scale);
+                        let response = ui.add_enabled_ui(available, |ui| {
+                            ui.selectable_label(chosen, label)
+                        });
+                        if !available {
+                            response.inner.clone().on_hover_text(
+                                "a route from a file only - a built-in session has no place to draw",
+                            );
+                        } else if response.inner.clicked() {
+                            picked_view = Some(view);
+                        }
+                    }
+                });
+                if let Some(view) = picked_view {
+                    self.view = view;
+                    // The screen owns the config, and the ride is built from it: one place, no second copy.
+                    self.config.ui.view = view;
+                }
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(self.view_line())
                         .size(BODY_PT * scale)
                         .weak(),
                 );
@@ -2875,6 +2975,43 @@ mod tests {
     /// A route the picker already knows is broken cannot be started — the screen says why instead of
     /// handing a broken file to the ride view. And the picker opens on the row that can be ridden: a
     /// fresh screen never lands on a route it cannot ride.
+    /// The **view** is chosen here, before the ride, and the map is only offered where the route is a place.
+    /// This is the screen's third decision beside the route and the surface: what the next hour looks like.
+    #[test]
+    fn the_view_is_chosen_on_the_home_screen_and_the_map_needs_a_place() {
+        let (config, config_path, library, _) = scratch("view-choice");
+        std::fs::write(library.join("a.gpx"), gpx("A")).unwrap();
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        assert_eq!(
+            screen.view(),
+            View::Line,
+            "with nothing picked there is no place, so no map"
+        );
+        assert!(!screen.has_place());
+
+        // A built-in session: a generated line, no coordinates — the map cannot be drawn.
+        screen.open_picker(Kind::Virtual);
+        screen.set_cursor(Kind::Virtual, 0);
+        screen.choose(Kind::Virtual);
+        assert!(screen.choice.is_some(), "the session is picked");
+        assert!(!screen.has_place(), "but it is not a place");
+        assert_eq!(screen.view(), View::Line);
+
+        // A file of the rider's: a place, so the config's own view — the map — is what the ride gets.
+        screen.open_picker(Kind::Real);
+        screen.choose(Kind::Real);
+        assert!(screen.has_place());
+        assert_eq!(screen.config().ui.view, View::Map);
+        assert_eq!(screen.view(), View::Map);
+
+        // Choosing the arcade view on the home screen puts it where the ride is built from: the screen owns
+        // the config, and there is no second copy of the choice.
+        screen.view = View::Arcade;
+        screen.config.ui.view = View::Arcade;
+        assert_eq!(screen.view(), View::Arcade);
+        assert_eq!(screen.config().ui.view, View::Arcade);
+    }
+
     /// A route file that carries a clock carries the day it was recorded and the time it took, and the picker
     /// draws both — "ist bei der realen route eine Fahrzeit enthalten? Diese könnten wir ja auch in der Zeile
     /// der Strecke anzeigen lassen. Und auch ein Datum, wenn es das gibt".

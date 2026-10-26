@@ -202,6 +202,7 @@ impl Config {
              follow_map = {}\n\
              emojis = {}\n\
              text_scale = {}   # multiplier for the telemetry/status text\n\
+             view = \"{}\"   # map | line | arcade - chosen on the home screen, `v` in the ride\n\
              side_panel_width = {}  # width of the right-hand \"what is ahead\" column\n\
              keep_awake = {}   # hold the screen awake while riding\n\
              overlay_width = {}   # compact HUD (`T` in the ride, or --overlay)\n\
@@ -298,6 +299,7 @@ impl Config {
             d.ui.follow_map,
             d.ui.emojis,
             d.ui.text_scale,
+            d.ui.view.as_str(),
             d.ui.side_panel_width,
             d.ui.keep_awake,
             d.ui.overlay_width,
@@ -458,6 +460,85 @@ impl SurfaceKind {
             "mtb" | "mountain" | "offroad" => Some(Self::Mtb),
             _ => None,
         }
+    }
+}
+
+/// Which view a ride is shown in.
+///
+/// Chosen on the home screen before the ride and switchable in it (`v`), because the answer to "what do I
+/// want to look at for the next hour" is not the same on a climb as on a long flat, and it is not the same
+/// for a rider who has a real place to look at and one who has a generated line.
+///
+/// A view that needs a *place* is not offered on a ride that has none: a built-in profile's track is a
+/// straight line with no coordinates behind it, so a map of it would be a picture of nothing. That is the
+/// whole reason this is a choice with a rule rather than a list of toggles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    /// The map: the route's own place, the profile strip's playhead walking it.
+    #[default]
+    Map,
+    /// The distance bar: the ride as one line with its kilometres, which is what a profile has instead of a
+    /// place — and a perfectly good way to watch a route, too.
+    Line,
+    /// The arcade floor: a cabinet's neon lines running under the rider, a sign every five kilometres.
+    Arcade,
+}
+
+impl View {
+    /// Every view, in the order the home screen offers them.
+    pub const ALL: [View; 3] = [View::Map, View::Line, View::Arcade];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Map => "map",
+            Self::Line => "line",
+            Self::Arcade => "arcade",
+        }
+    }
+
+    /// What the home screen and the ride call it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Map => "Map",
+            Self::Line => "Distance",
+            Self::Arcade => "Arcade",
+        }
+    }
+
+    /// Whether this view needs the route to be a place.
+    pub fn needs_place(self) -> bool {
+        matches!(self, Self::Map)
+    }
+
+    /// The view a ride of this kind is actually shown in: the chosen one, or the nearest thing that works on
+    /// a route with no place behind it.
+    pub fn for_ride(self, has_place: bool) -> Self {
+        if self.needs_place() && !has_place {
+            Self::Line
+        } else {
+            self
+        }
+    }
+
+    /// The next view the rider can actually reach from this one — what `v` in the ride does.
+    pub fn next(self, has_place: bool) -> Self {
+        let all: Vec<View> = Self::ALL
+            .into_iter()
+            .filter(|view| has_place || !view.needs_place())
+            .collect();
+        let at = all.iter().position(|view| *view == self).unwrap_or(0);
+        all[(at + 1) % all.len()]
+    }
+}
+
+impl std::str::FromStr for View {
+    type Err = ();
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|view| view.as_str().eq_ignore_ascii_case(text.trim()))
+            .ok_or(())
     }
 }
 
@@ -745,6 +826,9 @@ pub struct Ui {
     /// Multiplier for the telemetry and status text (the numbers have to be
     /// readable from the bike, not from a desk).
     pub text_scale: f32,
+    /// Which view a ride is shown in; the home screen sets it, and `v` in the ride changes it. `map` falls
+    /// back to `line` on a ride with no place behind it (a built-in profile), see [`View::for_ride`].
+    pub view: View,
     /// Width of the right-hand column (the "what is ahead" panel).
     pub side_panel_width: f32,
     /// Hold the desktop's idle timer off while a ride is running, so the screen
@@ -773,6 +857,7 @@ impl Default for Ui {
             follow_map: true,
             emojis: false,
             text_scale: 1.6,
+            view: View::default(),
             side_panel_width: 340.0,
             overlay_width: 660.0,
             overlay_height: 130.0,
@@ -1198,6 +1283,46 @@ mod tests {
         assert_eq!(back.ui.overlay_height, 150.0);
         // In place: the template's own comment stays with the value it describes.
         assert!(text.contains("overlay_width = 700"), "{text}");
+    }
+
+    /// The view is a stored choice like the surface: written by name, read back by name, and a file that
+    /// predates it keeps the default (`map`) instead of refusing to load.
+    #[test]
+    fn the_view_round_trips_and_defaults_to_the_map() {
+        let config: Config = toml::from_str("[ui]\nview = \"arcade\"\n").expect("the view parses");
+        assert_eq!(config.ui.view, View::Arcade);
+        assert_eq!(config.ui.view.as_str(), "arcade");
+        let old: Config =
+            toml::from_str("[ui]\ntext_scale = 1.4\n").expect("a file without a view");
+        assert_eq!(
+            old.ui.view,
+            View::Map,
+            "a config written before the view existed opens on the map"
+        );
+        assert_eq!("line".parse::<View>(), Ok(View::Line));
+        assert!("outrun".parse::<View>().is_err(), "no invented views");
+    }
+
+    /// The map needs a place behind the route, so a session that has none falls back to the line — and `v`
+    /// only ever cycles through what can actually be drawn.
+    #[test]
+    fn the_map_is_only_offered_where_there_is_a_place() {
+        assert_eq!(View::Map.for_ride(true), View::Map);
+        assert_eq!(View::Map.for_ride(false), View::Line);
+        assert_eq!(View::Arcade.for_ride(false), View::Arcade);
+        assert_eq!(
+            View::Map.next(true),
+            View::Line,
+            "with a place, `v` goes map → line"
+        );
+        assert_eq!(View::Line.next(true), View::Arcade);
+        assert_eq!(View::Arcade.next(true), View::Map, "and round again");
+        assert_eq!(
+            View::Line.next(false),
+            View::Arcade,
+            "without a place, the map is skipped"
+        );
+        assert_eq!(View::Arcade.next(false), View::Line);
     }
 
     #[test]

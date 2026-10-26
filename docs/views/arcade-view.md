@@ -36,8 +36,14 @@ floor and the signs can never disagree about where the ground is.
 
 Every five kilometres a **sign with that kilometre on it** stands on the road, in the shape the request drew
 — `_ / 5 \ _`: a dark plate with the number on it, a stroke leaning away on each side, and a tick under
-each stroke. It appears as a speck at the horizon (it is first drawn 600 m out), grows as it comes, and
-passes out of the frame under the rider's feet.
+each stroke.
+
+It is a **gantry**: twelve metres wide and seven high, which is what makes it visible while it is still far
+away. A three-metre plaque was a sub-pixel dot at that distance, and a rider never saw it — the honest fix
+was a bigger sign, not a bigger cheat. Nine hundred metres out it is about nine pixels of amber plate at the
+horizon; it grows as it comes, is readable in the last hundred metres, and passes out of the frame under the
+rider's feet. For the first two hundred metres after a mark its number is also **announced across the sky**,
+because by the time the eye finds the plate it is already under the wheels.
 
 The number on the sign is the **mark being reached** — `5`, `10`, `15` — not the distance ridden, and the
 next sign is the next whole multiple of five kilometres ahead: the moment one is reached, it is the next
@@ -49,12 +55,22 @@ surprise when it arrives.
 | Where | What |
 | --- | --- |
 | bottom left | the distance ridden, and the gradient being ridden |
-| bottom middle | how far to the next sign |
+| bottom middle | how far to the next sign, in km with one decimal |
 | bottom right | the speed |
 | whole picture | fine dark bars (scanlines), so a screenshot of it reads as a screen |
 
 The telemetry bar and the profile strip are untouched: the arcade view replaces the *map* and nothing else,
 so the ride's own numbers are where they always are.
+
+## Choosing it
+
+`a` in a ride, `v` to cycle the views, or on the home screen before the ride — the *View* row there is where
+it is normally decided ([home-screen.md](home-screen.md)). The choice is kept in `[ui] view`, so the next
+ride opens in the view this one was watched in.
+
+**The map needs a place behind the route**, so a ride on a built-in session cannot use it: the chip is shown
+and disabled, and the ride falls back to *Distance*. That rule lives in one place
+(`View::for_ride`), so the home screen and the ride cannot disagree about it.
 
 ## It works on both kinds of ride
 

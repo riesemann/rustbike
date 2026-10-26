@@ -52,8 +52,11 @@ const NEAR_M: f32 = 3.0;
 const CAMERA_H_M: f32 = 2.2;
 /// The road's width, and the sign's.
 const ROAD_W_M: f32 = 7.0;
-const SIGN_W_M: f32 = 3.2;
-const SIGN_H_M: f32 = 2.6;
+/// The sign is a **gantry**, not a plaque: twelve metres wide and seven high, so that honest perspective
+/// still leaves it eight pixels of plate nine hundred metres out — visible coming, and readable by the time
+/// it matters. A three-metre sign was a sub-pixel dot at that distance, which is how a rider misses it.
+const SIGN_W_M: f32 = 12.0;
+const SIGN_H_M: f32 = 7.0;
 /// A floor line every two and a half metres. The spacing has to be *smaller* than [`NEAR_M`] or the near
 /// edge of the ground falls into a single empty cell: with lines further apart than the cut, the nearest
 /// visible one can be a whole spacing away, which leaves a dead band at the bottom of the screen. At riding
@@ -70,8 +73,14 @@ const FIRST_M: f32 = 1.0;
 /// The gaps between the cells across the floor: how many lanes either side of the road are drawn.
 const SPOKES: i32 = 7;
 /// The distance at which a sign first appears, and the distance at which it has passed under the rider.
-const SIGN_VISIBLE_M: f32 = 600.0;
+const SIGN_VISIBLE_M: f32 = 900.0;
 const SIGN_PASS_M: f32 = 6.0;
+/// Below this the plate is a speck of light rather than a sign, and it is not drawn: at nine hundred metres
+/// the gantry is about nine pixels wide, and further out there is nothing to read anyway.
+const SIGN_LEAST_W: f32 = 5.0;
+/// For the first metres after a mark the number is announced across the sky, so meeting it is an event even
+/// with the eyes on the road: `travelled % every` under this draws the banner.
+const PASSED_BANNER_M: f64 = 220.0;
 /// Every fifth kilometre is marked.
 const MARK_EVERY_M: f64 = 5_000.0;
 
@@ -299,17 +308,19 @@ fn draw_sign(
     }
     let scale = scale_at(ground_h, z);
     let width = scale * SIGN_W_M;
+    if width < SIGN_LEAST_W {
+        return; // a speck of light, not a sign
+    }
     let height = scale * SIGN_H_M;
+    let ink = SIGN;
+    let frame_ink = SIGN.gamma_multiply(0.8);
     let centre = egui::pos2(cx, base_y - height / 2.0);
     let plate = Rect::from_center_size(centre, egui::vec2(width, height * 0.62));
-    if plate.width() < 3.0 {
-        return; // too far away to be a sign rather than a speck of light
-    }
     painter.rect_filled(plate, width * 0.08, SIGN_PLATE);
     painter.rect_stroke(
         plate,
         width * 0.08,
-        Stroke::new((width * 0.02).clamp(1.0, 4.0), SIGN.gamma_multiply(0.8)),
+        Stroke::new((width * 0.02).clamp(1.0, 4.0), frame_ink),
         egui::StrokeKind::Inside,
     );
     // `_ / 5 \ _`: two strokes standing off the plate's sides like a gantry, and a tick under each.
@@ -346,7 +357,7 @@ fn draw_sign(
         Align2::CENTER_CENTER,
         format!("{text} km"),
         FontId::monospace((height * 0.34).max(4.0)),
-        SIGN,
+        ink,
     );
 }
 
@@ -391,13 +402,28 @@ fn draw_readout(painter: &egui::Painter, area: Rect, arcade: &Arcade) {
     );
     // Where the next sign is, so the number that is coming is not a surprise when it arrives.
     let to_go = next_marker_m(arcade.travelled_m) - arcade.travelled_m;
+    // One decimal and no more: this is a progress readout, not the inside of a float.
     painter.text(
         egui::pos2(area.center().x, area.max.y - size * 0.9),
         Align2::CENTER_BOTTOM,
-        format!("{} km", (to_go / 1000.0).max(0.0)),
+        format!("{:.1} km", (to_go / 1000.0).max(0.0)),
         FontId::monospace(size * 0.62),
         SIGN.gamma_multiply(0.8),
     );
+    // The mark just passed, said out loud for the length of a breath: the sign itself is under the wheels by
+    // the time the eye finds it.
+    let since = arcade.travelled_m % MARK_EVERY_M;
+    if arcade.travelled_m > 0.5 && since < PASSED_BANNER_M {
+        let passed = arcade.travelled_m - since;
+        let fade = 1.0 - (since / PASSED_BANNER_M) as f32;
+        painter.text(
+            egui::pos2(area.center().x, area.min.y + area.height() * 0.18),
+            Align2::CENTER_CENTER,
+            format!("{:.0} km", passed / 1000.0),
+            FontId::monospace(size * 1.6),
+            SIGN.gamma_multiply(fade.max(0.15)),
+        );
+    }
 }
 
 /// `a` mixed towards `b` by `t`, in plain sRGB — enough for a glow, and no colour space to get wrong.
@@ -414,6 +440,114 @@ mod tests {
 
     fn area() -> Rect {
         Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(1400.0, 900.0))
+    }
+
+    /// A sign is drawn from far enough out to be seen coming. Perspective alone takes it below a dot at a few
+    /// hundred metres — which is exactly how a rider misses it ("die 5Km schilder habe ich nicht gesehen") —
+    /// so the plate has a floor size, and it fades in where the floor takes over.
+    #[test]
+    fn a_sign_is_drawn_early_enough_to_be_seen_coming() {
+        let ctx = egui::Context::default();
+        let plate_at = |travelled: f64| -> Option<egui::Rect> {
+            let arcade = Arcade {
+                travelled_m: travelled,
+                speed_kmh: 31.0,
+                gradient_pct: 0.0,
+                units: Units::Metric,
+                paused: false,
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(area()),
+                    ..Default::default()
+                },
+                |ui| show(ui, &arcade),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect) if rect.fill == SIGN_PLATE => Some(rect.rect),
+                    _ => None,
+                })
+        };
+        // 800 m to go — where a three-metre plaque was a sub-pixel dot and got missed.
+        let far = plate_at(4_200.0).expect("a sign 800 m out is on the screen");
+        assert!(
+            far.width() >= SIGN_LEAST_W,
+            "the far sign is {:.1} px wide, and a gantry is read from that far",
+            far.width()
+        );
+        // …and it grows from there.
+        let near = plate_at(4_700.0).expect("a sign 300 m out is on the screen");
+        assert!(near.width() > far.width(), "the sign grows as it comes");
+        // It is gone once it is under the wheels, and the next mark is four and a half kilometres out — the
+        // marks are every five, so it only comes back into view near the tenth.
+        assert!(plate_at(5_100.0).is_none(), "the met sign has passed");
+        assert!(
+            plate_at(5_300.0).is_none(),
+            "and the next one is not drawn four kilometres out"
+        );
+        assert!(
+            plate_at(9_200.0).is_some(),
+            "800 m before the tenth it is on the screen again"
+        );
+    }
+
+    /// What the cabinet says is a readout, not a float: the countdown to the next sign has one decimal, and
+    /// the mark just passed is announced rather than left to be missed under the wheels.
+    #[test]
+    fn the_readout_is_one_decimal_and_the_mark_just_passed_is_announced() {
+        let ctx = egui::Context::default();
+        let read = |travelled: f64| {
+            let arcade = Arcade {
+                travelled_m: travelled,
+                speed_kmh: 31.0,
+                gradient_pct: 0.0,
+                units: Units::Metric,
+                paused: false,
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(area()),
+                    ..Default::default()
+                },
+                |ui| show(ui, &arcade),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let texts = read(4_800.0);
+        let countdown = texts
+            .iter()
+            .find(|text| text.ends_with(" km") && text.contains('.'))
+            .unwrap_or_else(|| panic!("no countdown in {texts:?}"));
+        assert_eq!(
+            countdown, "0.2 km",
+            "the countdown is a readout with one decimal, not a raw f64"
+        );
+        // Just past the fifth kilometre: the number is said out loud, and the next countdown is the tenth.
+        let texts = read(5_100.0);
+        assert!(
+            texts.iter().any(|text| text == "5 km"),
+            "the mark just passed is announced: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text == "4.9 km"),
+            "and the countdown has moved to the next one: {texts:?}"
+        );
+        assert!(
+            !read(0.0).iter().any(|text| text == "0 km"),
+            "the start of a ride is not the meeting of a mark"
+        );
     }
 
     /// The floor is bolted to the ground, not animated in its own time: riding ten metres brings exactly the

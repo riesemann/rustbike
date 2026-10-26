@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The view is chosen before the ride.** The home screen has a *View* row beside the route and the
+  surface — **Map**, **Distance** (the ride as one line with its kilometres) and **Arcade** — and the choice
+  is kept in `[ui] view`, so the next ride opens in the view this one was watched in. `v` in the ride cycles
+  the views and `a` goes straight to the arcade one. **The map needs a place behind the route**, so a ride on
+  a built-in session cannot use it: the chip is shown and disabled with the reason under it, and that ride
+  falls back to *Distance* — one rule (`View::for_ride`), applied on the home screen and in the ride alike.
 - **The arcade view (`a` in a ride).** A floor of neon lines running out of a sunset on the horizon, in the
   map's place: an 80s cabinet's way of showing speed, painted rather than textured. The lines are bolted to
   the ground every 2.5 m and **the distance ridden is what moves them**, so the floor rushes when the rider
