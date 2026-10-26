@@ -9,14 +9,19 @@ surface, start**.
 
 **What is on it**
 
-* **Real route** and **Virtual route** — the two ways into a route, side by side. Each opens a
-  picker of its own ([route-picker.md](route-picker.md)); neither rides anything by itself.
+* **The three ways to a route**, side by side under *Route*: **Real route** (`r`) and **Virtual
+  route** (`v`), each of which opens a picker of its own ([route-picker.md](route-picker.md)), and
+  **History** (`h`) — the ride list, where a row that is picked rides that route again
+  ([history.md](history.md)). A route already ridden is a route you can pick up again, so the list
+  belongs with the other two. None of them rides anything by itself.
 * **Route** — what was picked, as one line (name, distance, metres climbed). Until something is
   picked it says so, and *Start ride* is not enabled.
 * **Surface** — which surface the ride is ridden on (`1` street, `2` gravel, `3` mtb). It is a
   setting, not a filter: it decides how much resistance the surface costs.
 * **Difficulty** — `+` and `-` scale the route's gradient before it is sent to the trainer.
-* **Start ride** (the amber button, `enter`) — begins the ride once a route is picked.
+* **The foot**: **Start ride** (the amber button, `enter`) — it begins the ride once a route is
+  picked — beside **Config (c)** and **Quit (esc)**. The page's own controls live down here, as on
+  every other page of the app.
 * The status line at the bottom left (the keys, what the screen last said, and where the two
   route directories are).
 
@@ -29,8 +34,8 @@ surface, start**.
 | `1` `2` `3` | the surface |
 | `+` / `-` | the difficulty |
 | `enter` | start the ride — it asks first (*start now?*) |
+| `h` | the history ([history.md](history.md)) — the third way to a route |
 | `c` | the settings page ([settings-page.md](settings-page.md)) — the only place routes are imported |
-| `h` | the history ([history.md](history.md)) |
 | `esc` / `q` | quit — it asks first |
 
 **Where its data comes from**

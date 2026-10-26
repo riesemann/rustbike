@@ -19,7 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the picker, the surface and the difficulty are set on the home screen, and starting asks (*start
   now?*) — the same question repeating a ride from the history asks. The picker of the real routes
   opens on the first file that can actually be ridden, and a file that cannot be read refuses with its
-  reason in the status line.
+  reason in the status line. The **three** ways to a route stand together on the home screen — the two
+  pickers and the **ride list** (`h`), because a route already ridden is a route that can be picked up
+  again — while the **foot** carries the ride itself (*Start ride*) beside *Config* and *Quit*.
 - **Importing moved to the settings page** (*Import routes*, or `i` there). It is something done to
   the library once rather than a step of every ride; the answer is still a box, and the line stays as
   the screen's status line, so it is on the home screen's foot when the rider goes back.

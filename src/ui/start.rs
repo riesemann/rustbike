@@ -899,10 +899,12 @@ impl StartScreen {
 
     /// The home screen: what this app is, what was picked, and every way on from here.
     ///
-    /// It is the screen the window opens on, and it is shaped like the front end of a session: the two
-    /// ways into the library, what was picked under them, the surface, and one amber button that begins
-    /// the ride. Nothing here rides anything by being highlighted — a ride is a route **picked** on a
-    /// picker and then started on purpose, which is why "Start ride" waits until something is picked.
+    /// It is the screen the window opens on, and it is shaped like the front end of a session: the three
+    /// ways to a route (the two pickers, and the ride list — a route already ridden is a route the rider
+    /// can pick up again), what was picked under them, the surface — and, in the foot, the one amber button
+    /// that begins the ride beside the page this screen edits its constants on and the way out of the app.
+    /// Nothing here rides anything by being highlighted: a ride is a route **picked** on a picker and then
+    /// started on purpose, which is why "Start ride" waits until something is picked.
     fn home_ui(&mut self, ui: &mut Ui) -> StartAction {
         // A box over the screen takes the keys first — see `ui` — and the rest of them (`r`, `v`, `c`,
         // `h`, the surface, the difficulty) would act behind it, so the screen does not read any while
@@ -928,16 +930,26 @@ impl StartScreen {
             self.library.dir.display(),
             self.import_dir.display()
         );
-        let (start_clicked, quit_clicked) =
+        let (start_clicked, config_clicked, quit_clicked) =
             crate::ui::style::foot_panel(ui, FOOT_ID, &mut self.foot_height, |ui| {
                 ui.add_space(6.0);
                 let mut start = false;
+                let mut config = false;
                 let mut quit = false;
                 ui.horizontal(|ui| {
                     // The one amber button of the screen, and it waits until a route is picked: a ride that
                     // begins because a highlight was on a row is a ride nobody chose.
                     start =
                         crate::ui::style::action_button(ui, can_start, "Start ride (Enter)", scale);
+                    // Then the page this screen edits its own constants on, and the way out of the app:
+                    // the foot is the page's controls, here as on the picker, the settings page and the
+                    // ride list.
+                    config = crate::ui::style::button(
+                        ui,
+                        crate::ui::style::Variant::Outline,
+                        RichText::new("Config (c)").size(CONTROL_PT * scale),
+                    )
+                    .clicked();
                     quit = crate::ui::style::button(
                         ui,
                         crate::ui::style::Variant::Outline,
@@ -947,12 +959,15 @@ impl StartScreen {
                 });
                 ui.add_space(4.0);
                 foot_lines(ui, HOME_KEYS, status, Some(&paths), scale);
-                (start, quit)
+                (start, config, quit)
             });
         // The button takes the same path as the key, so a route that cannot be read says why instead of
         // closing the screen.
         if start_clicked && can_start {
             action = self.start_asked();
+        }
+        if config_clicked {
+            self.settings = Some(SettingsScreen::new(&self.config, &self.config_path));
         }
         if quit_clicked {
             action = StartAction::Quit;
@@ -982,8 +997,9 @@ impl StartScreen {
                 ui.add_space(10.0 * scale);
 
                 // --- the route -------------------------------------------------------
-                // One button per kind of route, and what was picked from them. The two buttons are the
-                // screen's own front doors; the picker they open hands the choice back here.
+                // One button per way to a route, and what was picked from them. The two pickers are the
+                // screen's own front doors and hand the choice back here; the ride list is the third way,
+                // because a route that has been ridden is a route the rider can pick up again.
                 crate::ui::style::section_label(ui, "ROUTE", scale);
                 ui.add_space(4.0);
                 let picked = self.choice.is_some();
@@ -991,6 +1007,7 @@ impl StartScreen {
                 ui.label(if picked { summary } else { summary.weak() });
                 ui.add_space(8.0);
                 let mut open: Option<Kind> = None;
+                let mut open_history = false;
                 ui.horizontal(|ui| {
                     for kind in [Kind::Real, Kind::Virtual] {
                         if crate::ui::style::button(
@@ -1003,7 +1020,16 @@ impl StartScreen {
                             open = Some(kind);
                         }
                     }
+                    open_history = crate::ui::style::button(
+                        ui,
+                        crate::ui::style::Variant::Secondary,
+                        RichText::new("History (h)").size(CONTROL_PT * scale),
+                    )
+                    .clicked();
                 });
+                if open_history {
+                    self.open_history();
+                }
                 if let Some(kind) = open {
                     self.open_picker(kind);
                 }
@@ -1041,35 +1067,6 @@ impl StartScreen {
                         .size(BODY_PT * scale)
                         .weak(),
                 );
-
-                // --- the settings page and the ride list -----------------------------
-                // The two pages that are not about *this* ride. They sit at the end of the content
-                // rather than in the foot, because the foot belongs to the ride this screen is about.
-                ui.add_space(14.0 * scale);
-                ui.separator();
-                ui.add_space(8.0 * scale);
-                let mut config_clicked = false;
-                let mut history_clicked = false;
-                ui.horizontal(|ui| {
-                    config_clicked = crate::ui::style::button(
-                        ui,
-                        crate::ui::style::Variant::Outline,
-                        RichText::new("Config (c)").size(CONTROL_PT * scale),
-                    )
-                    .clicked();
-                    history_clicked = crate::ui::style::button(
-                        ui,
-                        crate::ui::style::Variant::Outline,
-                        RichText::new("History (h)").size(CONTROL_PT * scale),
-                    )
-                    .clicked();
-                });
-                if config_clicked {
-                    self.settings = Some(SettingsScreen::new(&self.config, &self.config_path));
-                }
-                if history_clicked {
-                    self.open_history();
-                }
             });
 
         action
@@ -1374,9 +1371,9 @@ mod tests {
 
     /// The home screen's buttons are Bootstrap buttons too ("jetzt gerne die buttons in der restlichen App
     /// anpassen"): the amber plate for the one that acts (and only once a route is picked — an amber
-    /// button that is not allowed to be pressed is the disabled look on purpose), the filled navy pair for
-    /// the two ways into the library, the outlined ones for everything that only goes somewhere else.
-    /// Read off the shapes the screen draws, not off the call.
+    /// button that is not allowed to be pressed is the disabled look on purpose), the filled navy trio for
+    /// the three ways to a route, the outlined pair for the settings page and the way out. Read off the
+    /// shapes the screen draws, not off the call.
     #[test]
     fn the_lists_buttons_carry_the_bootstrap_shape() {
         use crate::ui::style::AMBER;
@@ -1421,8 +1418,8 @@ mod tests {
                 .iter()
                 .filter(|plate| plate.fill == crate::ui::style::INK)
                 .count()
-                >= 2,
-            "the two ways into the library are the filled neutral ones: {plates:?}"
+                >= 3,
+            "the three ways to a route are the filled neutral ones: {plates:?}"
         );
         assert!(
             plates
@@ -1431,10 +1428,36 @@ mod tests {
                     |plate| plate.fill == egui::Color32::TRANSPARENT && plate.stroke.width >= 1.0
                 )
                 .count()
-                >= 3,
-            "Config, History and Quit are outlined ones: {plates:?}"
+                >= 2,
+            "Config and Quit are outlined ones: {plates:?}"
         );
         assert!(plates.len() >= 6, "all six are shaped: {plates:?}");
+
+        // And the three ways to a route sit **together in the content**, while the foot carries the ride
+        // and the way out of the app — his words: "der config button auf der startseite muss auch in den
+        // footer" / "history muss nach oben zu den beiden anderen strecken-buttons".
+        let at = |needle: &str| -> f32 {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == needle => Some(text.pos.y),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{needle} was not drawn"))
+        };
+        assert!(
+            (at("Real route (r)") - at("History (h)")).abs() < 2.0,
+            "the ride list is one of the three ways to a route, in the same row"
+        );
+        assert!(
+            (at("Virtual route (v)") - at("History (h)")).abs() < 2.0,
+            "and so is the second picker"
+        );
+        assert!(
+            at("Config (c)") > at("History (h)") && at("Start ride (Enter)") > at("History (h)"),
+            "Config and the ride itself are in the foot, below the content"
+        );
     }
 
     /// Every built-in session carries a small picture of itself, in front of its name — "zeichne für

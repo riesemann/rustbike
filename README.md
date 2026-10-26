@@ -413,12 +413,16 @@ order a ride is set up in: pick a route, pick the surface, start.
 ```
 REAL ROUTE (r)      your own files         →  the picker, then back here with one picked
 VIRTUAL ROUTE (v)   built-in sessions      →  the picker, then back here with one picked
+HISTORY (h)         rides already done     →  the ride list; a row picked there rides that route again
 1/2/3               street | gravel | mtb  what the ride costs
 +/-                 difficulty, in steps of 0.05
 START RIDE (enter)  begins the ride        — asked first, and only once a route is picked
-c                   settings (weight, surfaces, display, gearing)
-h                   the ride list         esc  quit (asked first)
+CONFIG (c)  QUIT (esc)                     the one page this screen edits its constants on, and the way out
 ```
+
+The three ways to a route stand **together in the content** — the ride list is one of them, because a
+route you have already ridden is a route you can pick up again — and the **foot** carries the ride
+itself beside the page's own controls (Config, Quit), as it does on every other page of the app.
 
 Two decisions belong before a ride rather than inside it — **which route**, and **what you are riding it
 on** — and this is where both are made. Nothing is ridden off this screen by being *highlighted*: a route
