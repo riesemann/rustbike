@@ -98,13 +98,18 @@ pub struct Outcome {
     pub double_clicked: Option<usize>,
 }
 
-/// The air above and below a row's content, and the strip the floating scroll bar is given instead of taking
-/// it off the last column.
+/// The air above and below a row's content, inside its left and right edges, and between two columns.
+///
+/// The horizontal padding is twice what the ride list started with ("mehr horizontales padding in die felder
+/// (doppelt)"): a value that touches the plate's edge reads as clipped, and two numbers in neighbouring
+/// columns need air between them before they can be told apart.
 const ROW_PAD_Y: f32 = 3.0;
+pub const ROW_PAD_X: f32 = 10.0;
 pub const SCROLLBAR_ROOM: f32 = 12.0;
-/// The air between two columns, between the picture and the name, and between two rows.
-const COLUMN_GAP: f32 = 10.0;
-const PICTURE_GAP: f32 = 9.0;
+const COLUMN_GAP: f32 = 20.0;
+/// The air between the picture and the name — narrower than a column gap, because the picture belongs to the
+/// name it stands in front of.
+const PICTURE_GAP: f32 = 14.0;
 const ROW_SPACE: f32 = 5.0;
 /// How much of the flexible column has to be left before the picture is worth keeping — in characters of the
 /// row's own text, because that is what is being traded away.
@@ -160,6 +165,8 @@ pub fn show(
         widths.0 = column_widths(ui, columns, rows, font);
     }
     let table = (ui.available_width() - SCROLLBAR_ROOM).min(max_width);
+    // The strip the cells may use: the plate's width minus the air it keeps inside its own edges.
+    let cells_width = table - 2.0 * ROW_PAD_X;
     let fixed: f32 = widths.0.iter().sum();
     let character = ui
         .painter()
@@ -168,11 +175,11 @@ pub fn show(
         .x
         / 10.0;
     let picture_width = PREVIEW.x + PICTURE_GAP;
-    let draw_picture = table - fixed - picture_width >= MIN_NAME_CHARS * character;
+    let draw_picture = cells_width - fixed - picture_width >= MIN_NAME_CHARS * character;
     let mut column_widths = widths.0.clone();
     if let Some(index) = columns.iter().position(|column| column.flexible) {
         column_widths[index] =
-            (table - fixed - if draw_picture { picture_width } else { 0.0 }).max(0.0);
+            (cells_width - fixed - if draw_picture { picture_width } else { 0.0 }).max(0.0);
     }
 
     // The heading row, once per frame and **outside** the scroll area: inside it, it scrolls away.
@@ -287,7 +294,7 @@ fn draw_line(
     head_colour: Color32,
     steep_max_pct: f64,
 ) {
-    let mut x = rect.left();
+    let mut x = rect.left() + ROW_PAD_X;
     if draw_picture {
         // The column is reserved whether or not this row has a picture, so that the heading row and the rows
         // are laid out to the same widths — a table whose heading sits 73 px to the left of its values is

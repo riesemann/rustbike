@@ -718,10 +718,10 @@ mod tests {
             names[0].pos.x,
             plates[0].right()
         );
-        // And the table runs to the right edge of its drawing area, give or take the strip kept free for
-        // the floating scroll bar.
+        // And the table runs to the right edge of its drawing area, give or take the strip kept free for the
+        // floating scroll bar and the air the row keeps inside its own right edge.
         let widest = drawn.iter().map(right).fold(0.0f32, f32::max);
-        let area = 1400.0 - crate::ui::table::SCROLLBAR_ROOM;
+        let area = 1400.0 - crate::ui::table::SCROLLBAR_ROOM - crate::ui::table::ROW_PAD_X;
         assert!(
             widest > area - 8.0,
             "the table stops at {widest:.1} in {area:.1} of area"

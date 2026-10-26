@@ -1876,8 +1876,8 @@ mod tests {
         plates.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
         assert_eq!(plates.len(), crate::training::PROFILES.len());
         assert!(
-            (plates[0].left() - margin).abs() < 1.0,
-            "the picture column starts at the page margin {margin}, not at {:.1}",
+            (plates[0].left() - margin - crate::ui::table::ROW_PAD_X).abs() < 1.0,
+            "the picture column starts at the page margin {margin} plus the row's own inset, not at {:.1}",
             plates[0].left()
         );
         let first_name = all
