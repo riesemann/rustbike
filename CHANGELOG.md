@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The two route pickers are tables like the ride list.** A picture in the first column, the name in
+  the one column that gives way (cut with an ellipsis when the window is narrow), the distances, climbs
+  and ascents right-aligned beside it, and a heading row that stays put while the list scrolls — the same
+  drawing as the ride list, not a second one. `ui::table` now owns that drawing for all three lists
+  (columns, measured widths, the picked plate, the hit test), so the ride list and the pickers cannot
+  drift apart. A file that cannot be read is a row in the fault colour with the reason on hover; a
+  session's own note is the row's tooltip, because a table has no column for a sentence. The pickers'
+  table stops at a comfortable width instead of the window's edge: with three columns, numbers pushed to
+  the far right would sit a hand's width away from the names they belong to.
 - **The start screen is a home screen with a picker per kind of route.** It opens on one page that
   offers the two ways into a route — **Real route** (`r`, the rider's own GPX/TCX files) and
   **Virtual route** (`v`, the built-in sessions) — and each opens a **picker** of its own: one list,

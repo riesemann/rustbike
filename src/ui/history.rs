@@ -14,14 +14,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use egui::{Color32, FontId, Rect, Ui};
+use egui::{Color32, FontId, Ui};
 
 use crate::compare::{self, RouteReference};
 use crate::config::Config;
 use crate::history::{History, RideEntry};
 use crate::training::TrainingProfile;
-use crate::ui::profile::PREVIEW;
 use crate::ui::style::{BODY_PT, ROW_PT, TITLE_PT};
+use crate::ui::table::{self, Column};
 use crate::units::Units;
 
 /// What the rider asked the list for.
@@ -69,24 +69,21 @@ struct Row {
     picked: Picked,
 }
 
-/// The table's columns, in the order they are drawn: the heading, and whether the values in the column are
-/// read **right-aligned**. The numbers are, so that a column can be compared down its length; when and
-/// where are read as words.
-const COLUMNS: [(&str, bool); 9] = [
-    ("when", false),
-    ("route", false),
-    ("distance", true),
-    ("time", true),
-    ("avg W", true),
-    ("max W", true),
-    ("bpm", true),
-    ("up", true),
-    ("gap", true),
+/// The table's columns, in the order they are drawn — declared in the shared table's own vocabulary: when and
+/// where are read as words, the numbers are right-aligned so a column can be compared down its length, and
+/// the route is the one column that gives way (a name can be cut short, a number cannot).
+const COLUMNS: [Column; 9] = [
+    table::text("when"),
+    table::name("route"),
+    table::number("distance"),
+    table::number("time"),
+    table::number("avg W"),
+    table::number("max W"),
+    table::number("bpm"),
+    table::number("up"),
+    table::number("gap"),
 ];
 
-/// The column that takes what the other columns leave. A row is looked up by name, but a name can be cut
-/// short and a number cannot, so the name is the one column that gives way.
-const NAME_COLUMN: usize = 1;
 /// The column the standing is written in — the one cell that carries a colour of its own.
 const GAP_COLUMN: usize = 8;
 /// The colours the standing is written in: gold for the best ride on that route, green for one that beat
@@ -94,18 +91,6 @@ const GAP_COLUMN: usize = 8;
 const BEST_COLOUR: Color32 = Color32::from_rgb(240, 205, 70);
 const AHEAD_COLOUR: Color32 = Color32::from_rgb(120, 230, 140);
 const BEHIND_COLOUR: Color32 = Color32::from_rgb(235, 140, 70);
-/// The air above and below a row's content, and the strip the floating scroll bar is given instead of
-/// taking it off the last column.
-const ROW_PAD_Y: f32 = 3.0;
-pub const SCROLLBAR_ROOM: f32 = 12.0;
-/// The air between two columns, between the picture and the name, and between two rows.
-const COLUMN_GAP: f32 = 10.0;
-const PICTURE_GAP: f32 = 9.0;
-const ROW_SPACE: f32 = 5.0;
-/// How much of the name column has to be left before the picture is worth keeping — in characters of the
-/// row's own text, because that is what is being traded away.
-const MIN_NAME_CHARS: f32 = 10.0;
-
 /// The ride list's own state: what it read, what it drew with last time, and which row is picked.
 pub struct HistoryScreen {
     /// The archive as it was read: newest first, and what could not be read.
@@ -117,9 +102,9 @@ pub struct HistoryScreen {
     dir: PathBuf,
     /// The rows, formatted when the list was loaded.
     rows: Vec<Row>,
-    /// How wide every column but the name has to be, measured from the rows when the list is first laid
-    /// out. Empty until then.
-    fixed: Vec<f32>,
+    /// The measured widths of the table's fixed columns — the shared table keeps them across frames and the
+    /// list only has to forget them when it re-reads the archive.
+    widths: table::Widths,
     /// The built-in sessions, by the route id their shape produces: how a ride is recognised as having
     /// been on one of them.
     profile_ids: Vec<(String, &'static TrainingProfile)>,
@@ -155,7 +140,7 @@ impl HistoryScreen {
             failed: None,
             dir: PathBuf::new(),
             rows: Vec::new(),
-            fixed: Vec::new(),
+            widths: table::Widths::default(),
             profile_ids: Vec::new(),
             pictures: HashMap::new(),
             bests: HashMap::new(),
@@ -187,7 +172,7 @@ impl HistoryScreen {
     pub fn load(&mut self, config: &Config, dir: &Path) {
         self.dir = dir.to_path_buf();
         self.selected = 0;
-        self.fixed.clear();
+        self.widths.clear();
         self.foot_height = 0.0;
         self.failed = None;
         self.unreadable.clear();
@@ -468,107 +453,25 @@ impl HistoryScreen {
                 (pick, back)
             });
 
-        // The row: as tall as the picture or the text, whichever is taller, with air around it — the same
-        // row the start screen's route list draws, because it is the same kind of line.
-        let text_height = ui
-            .painter()
-            .layout_no_wrap("0".to_owned(), font.clone(), Color32::PLACEHOLDER)
-            .size()
-            .y;
-        let row_height = PREVIEW.y.max(text_height) + 2.0 * ROW_PAD_Y;
-
-        // The columns: what the numbers need, measured once for this opening, and what is left for the
-        // name. The scroll bar floats over the content in egui, so the room it needs is held back here
-        // rather than taken off the rows — the heading row and the rides have to add up to the same thing.
-        if self.fixed.len() != COLUMNS.len() {
-            self.fixed = column_widths(ui, &self.rows, &font);
-        }
-        let table = ui.available_width() - SCROLLBAR_ROOM;
-        let numbers: f32 = self.fixed.iter().sum();
-        let character = ui
-            .painter()
-            .layout_no_wrap("0123456789".to_owned(), font.clone(), Color32::PLACEHOLDER)
-            .size()
-            .x
-            / 10.0;
-        let picture_width = PREVIEW.x + PICTURE_GAP;
-        let picture = table - numbers - picture_width >= MIN_NAME_CHARS * character;
-        let mut widths = self.fixed.clone();
-        widths[NAME_COLUMN] =
-            (table - numbers - if picture { picture_width } else { 0.0 }).max(0.0);
-
-        let heading = Row {
-            cells: COLUMNS.map(|(heading, _)| heading.to_string()),
-            gap_colour: None,
-            picture: Vec::new(),
-            picked: Picked::File {
-                path: PathBuf::new(),
-                name: String::new(),
-            },
-        };
-        let (head_rect, _) =
-            ui.allocate_exact_size(egui::vec2(table, row_height), egui::Sense::hover());
-        draw_row(
-            ui.painter(),
-            head_rect,
-            &heading,
-            &widths,
-            picture,
+        // The table itself: the heading row, the rows, and what the pointer did to them — one drawing for
+        // every list in the app, so the ride list and the route pickers cannot drift apart.
+        let outcome = table::show(
+            ui,
+            &COLUMNS,
+            &self.rows,
+            pickable.then_some(self.selected),
             &font,
+            row_colour,
             head_colour,
             config.profile.steep_max_pct,
+            // The whole drawing area: nine columns earn every pixel of it.
+            f32::INFINITY,
+            &mut self.widths,
         );
-
-        // What the mouse did to a row this frame, applied after the loop so that the list is not being
-        // changed while it is being drawn.
-        let mut clicked: Option<usize> = None;
-        let mut double: Option<usize> = None;
-        // The width fills the drawing area (a table has to), the height shrinks to the rides there are —
-        // so a full list runs off the bottom as it should, and a short one leaves the foot of the screen
-        // to what is left to say.
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, true])
-            .show_rows(ui, row_height, self.rows.len(), |ui, range| {
-                ui.spacing_mut().item_spacing.y = ROW_SPACE;
-                for index in range {
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(table, row_height), egui::Sense::click());
-                    // The plate every other list in the app draws: the row the pointer is over, and the
-                    // row that is picked.
-                    let picked = pickable && index == self.selected;
-                    let visuals = ui.style().interact_selectable(&response, picked);
-                    let painter = ui.painter();
-                    if response.hovered() || picked {
-                        painter.rect(
-                            rect,
-                            visuals.corner_radius,
-                            visuals.weak_bg_fill,
-                            visuals.bg_stroke,
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                    draw_row(
-                        painter,
-                        rect,
-                        &self.rows[index],
-                        &widths,
-                        picture,
-                        &font,
-                        row_colour,
-                        config.profile.steep_max_pct,
-                    );
-                    if response.clicked() {
-                        clicked = Some(index);
-                    }
-                    if response.double_clicked() {
-                        double = Some(index);
-                    }
-                }
-            });
-        if let Some(index) = clicked {
+        if let Some(index) = outcome.clicked {
             self.selected = index;
         }
-        if let Some(index) = double.filter(|_| pickable) {
+        if let Some(index) = outcome.double_clicked.filter(|_| pickable) {
             self.selected = index;
             action = HistoryAction::Pick(self.rows[index].picked.clone());
         }
@@ -586,92 +489,19 @@ impl HistoryScreen {
     }
 }
 
-/// How wide each column of the table has to be: the widest thing in it — its heading or any ride's value —
-/// plus the air that separates it from the next one.
-///
-/// Measured rather than guessed from a number of characters, because "2026-10-25 14:03" is sixteen narrow
-/// characters and "1:23:45" is seven wide ones, and a table whose columns line up is the whole point of
-/// it. egui keeps the laid-out text of a string around, so measuring the same ride twice is a lookup.
-fn column_widths(ui: &Ui, rows: &[Row], font: &FontId) -> Vec<f32> {
-    let width_of = |text: &str| {
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER)
-            .size()
-            .x
-    };
-    COLUMNS
-        .iter()
-        .enumerate()
-        .map(|(index, (heading, _))| {
-            if index == NAME_COLUMN {
-                return 0.0;
-            }
-            let widest = rows
-                .iter()
-                .map(|row| width_of(&row.cells[index]))
-                .fold(width_of(heading), f32::max);
-            widest + COLUMN_GAP
-        })
-        .collect()
-}
-
-/// One row of the table: the picture in its column, then the cells, each in its own column and each
-/// aligned the way its column says.
-#[allow(clippy::too_many_arguments)]
-fn draw_row(
-    painter: &egui::Painter,
-    rect: Rect,
-    row: &Row,
-    widths: &[f32],
-    picture: bool,
-    font: &FontId,
-    colour: Color32,
-    steep_max_pct: f64,
-) {
-    let mut x = rect.left();
-    if picture {
-        // The column is reserved whether or not this ride has a picture, so that the heading row and the
-        // rides are laid out to the same widths — a table whose heading sits 73 px to the left of its
-        // values is worse than no heading at all.
-        if !row.picture.is_empty() {
-            let plate =
-                Rect::from_min_size(egui::pos2(x, rect.center().y - PREVIEW.y / 2.0), PREVIEW);
-            crate::ui::profile::preview(painter, plate, &row.picture, steep_max_pct);
-        }
-        x += PREVIEW.x + PICTURE_GAP;
+/// The ride list's rows, as the shared table draws them.
+impl table::Rows for Vec<Row> {
+    fn len(&self) -> usize {
+        self.as_slice().len()
     }
-    for (index, (_, right_aligned)) in COLUMNS.iter().enumerate() {
-        let width = widths[index];
-        let colour = match index {
-            GAP_COLUMN => row.gap_colour.unwrap_or(colour),
-            _ => colour,
-        };
-        let galley = if index == NAME_COLUMN {
-            // The one cell that is cut: a name longer than its column ends in an ellipsis instead of
-            // pushing the numbers out of the window. `truncate_at_width` and not `LayoutJob::simple(…,
-            // width)`: the simple form *wraps* onto a second line (measured: a 46-character name at
-            // 120 px width came back as four rows), which would make that one row taller than its
-            // neighbours instead of cutting the name.
-            painter.layout_job(egui::text::LayoutJob {
-                wrap: egui::text::TextWrapping::truncate_at_width(width),
-                ..egui::text::LayoutJob::simple(
-                    row.cells[index].clone(),
-                    font.clone(),
-                    colour,
-                    width,
-                )
-            })
-        } else {
-            painter.layout_no_wrap(row.cells[index].clone(), font.clone(), colour)
-        };
-        let y = rect.center().y - galley.size().y / 2.0;
-        let pos = if *right_aligned {
-            egui::pos2(x + width - galley.size().x, y)
-        } else {
-            egui::pos2(x, y)
-        };
-        painter.galley(pos, galley, colour);
-        x += width;
+    fn cells(&self, row: usize) -> &[String] {
+        &self[row].cells
+    }
+    fn picture(&self, row: usize) -> &[f64] {
+        &self[row].picture
+    }
+    fn coloured_cell(&self, row: usize) -> Option<(usize, Color32)> {
+        self[row].gap_colour.map(|colour| (GAP_COLUMN, colour))
     }
 }
 
@@ -679,7 +509,8 @@ fn draw_row(
 mod tests {
     use super::*;
     use crate::record::{RideMeta, RideSummary};
-    use egui::{Event, Key, pos2, vec2};
+    use crate::ui::profile::PREVIEW;
+    use egui::{Event, Key, Rect, pos2, vec2};
 
     /// A config with a data directory of its own, emptied first, and that directory's `rides/`.
     fn scratch(name: &str) -> (Config, PathBuf) {
@@ -890,7 +721,7 @@ mod tests {
         // And the table runs to the right edge of its drawing area, give or take the strip kept free for
         // the floating scroll bar.
         let widest = drawn.iter().map(right).fold(0.0f32, f32::max);
-        let area = 1400.0 - SCROLLBAR_ROOM;
+        let area = 1400.0 - crate::ui::table::SCROLLBAR_ROOM;
         assert!(
             widest > area - 8.0,
             "the table stops at {widest:.1} in {area:.1} of area"

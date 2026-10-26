@@ -30,9 +30,9 @@ use crate::ride::Resistance;
 use crate::training::{self, TrainingProfile};
 use crate::ui::dialog::{Dialog, DialogAction};
 use crate::ui::history::{HistoryAction, HistoryScreen, Picked};
-use crate::ui::profile::{PREVIEW, preview, preview_grades};
 use crate::ui::settings::{SettingsAction, SettingsScreen};
 use crate::ui::style::{BODY_PT, CONTROL_PT, HOME_TITLE_PT, ROW_PT, TITLE_PT};
+use crate::units::Units;
 
 /// What the start screen wants the window to do next.
 #[derive(Debug, Clone, PartialEq)]
@@ -80,7 +80,32 @@ impl Kind {
             Kind::Virtual => "a built-in session - a generated line with no place behind it",
         }
     }
+
+    /// The table's columns: the same shape the ride list draws, with the cells this kind of route has.
+    fn columns(self) -> &'static [crate::ui::table::Column] {
+        match self {
+            Kind::Real => &REAL_COLUMNS,
+            Kind::Virtual => &VIRTUAL_COLUMNS,
+        }
+    }
 }
+
+/// The rider's own routes: the name gives way, then what tells two files apart — a climb count is the one
+/// number a picture of the shape cannot answer.
+const REAL_COLUMNS: [crate::ui::table::Column; 4] = [
+    crate::ui::table::name("route"),
+    crate::ui::table::number("distance"),
+    crate::ui::table::number("up"),
+    crate::ui::table::number("climbs"),
+];
+
+/// The built-in sessions: no climb count (the picture *is* the shape), and the session's own sentence is the
+/// row's tooltip, because a table has no column for a sentence.
+const VIRTUAL_COLUMNS: [crate::ui::table::Column; 3] = [
+    crate::ui::table::name("session"),
+    crate::ui::table::number("distance"),
+    crate::ui::table::number("up"),
+];
 
 /// What the rider picked: what the home screen names and what "Start ride" rides.
 ///
@@ -198,6 +223,11 @@ pub struct StartScreen {
     /// The config file a choice made by feel is written back to.
     config_path: PathBuf,
     scale: f32,
+    /// The measured widths of the picker's table — the shared table keeps them across frames.
+    picker_widths: crate::ui::table::Widths,
+    /// The picture of a route file, keyed by its path: a route's shape is not in its library row, so the
+    /// file is parsed again — once per file, ever.
+    pictures: std::collections::HashMap<PathBuf, Vec<f64>>,
     /// How tall the foot of the screen was last time it was drawn.
     ///
     /// egui lays a panel out from the height it had **last frame**, so the frame in which the foot grows
@@ -244,6 +274,8 @@ impl StartScreen {
             configured_kind: surface_override.unwrap_or(config.surface.kind),
             config_path: config_path.to_path_buf(),
             scale: config.ui.text_scale.clamp(0.6, 4.0),
+            picker_widths: crate::ui::table::Widths::default(),
+            pictures: std::collections::HashMap::new(),
             foot_height: 0.0,
         }
     }
@@ -1172,69 +1204,189 @@ impl StartScreen {
                 ui.separator();
                 ui.add_space(6.0);
 
-                let mut clicked: Option<usize> = None;
-                let mut double: Option<usize> = None;
-                match kind {
-                    Kind::Virtual => {
-                        for (index, profile) in training::PROFILES.iter().enumerate() {
-                            let line = profile_line(profile);
-                            let response = profile_row(
-                                ui,
-                                profile,
-                                &line,
-                                index == self.profile_cursor,
-                                scale,
-                                self.config.profile.steep_max_pct,
-                            );
-                            if response.clicked() {
-                                clicked = Some(index);
-                            }
-                            // A double click does what `enter` does — the same in this list as in the
-                            // ride list, because a mouse that works in one list and not in the other is
-                            // a mouse that cannot be trusted in either.
-                            if response.double_clicked() {
-                                double = Some(index);
-                            }
-                        }
+                if kind == Kind::Real && self.library.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "no routes yet - put GPX/TCX files into {}, or import them on the config page (from {})",
+                            self.library.dir.display(),
+                            self.import_dir.display()
+                        ))
+                        .size(BODY_PT * scale)
+                        .weak(),
+                    );
+                } else {
+                    // The same table the ride list draws: a picture, the name that gives way, the numbers
+                    // right-aligned beside it, a heading row outside the scroll area, and the plate under
+                    // the pointer and under the row the cursor is on ("diese [die History] ist die gute
+                    // Referenz").
+                    let rows = self.picker_rows(kind);
+                    let outcome = crate::ui::table::show(
+                        ui,
+                        kind.columns(),
+                        &rows,
+                        Some(self.cursor(kind)),
+                        &egui::FontId::proportional(ROW_PT * scale),
+                        ui.visuals().text_color(),
+                        ui.visuals().weak_text_color(),
+                        self.config.profile.steep_max_pct,
+                        PICKER_TABLE_W * scale,
+                        &mut self.picker_widths,
+                    );
+                    if let Some(row) = outcome.clicked {
+                        self.set_cursor(kind, row);
                     }
-                    Kind::Real => {
-                        if self.library.is_empty() {
-                            ui.label(
-                                RichText::new(format!(
-                                    "no routes yet - put GPX/TCX files into {}, or import them on the config page (from {})",
-                                    self.library.dir.display(),
-                                    self.import_dir.display()
-                                ))
-                                .size(BODY_PT * scale)
-                                .weak(),
-                            );
-                        }
-                        for (index, route) in self.library.routes.iter().enumerate() {
-                            let mut text = RichText::new(file_line(route)).size(ROW_PT * scale);
-                            if route.error.is_some() {
-                                text = text.color(Color32::from_rgb(235, 110, 110));
-                            }
-                            let response = ui.selectable_label(index == self.file_cursor, text);
-                            if response.clicked() {
-                                clicked = Some(index);
-                            }
-                            if response.double_clicked() {
-                                double = Some(index);
-                            }
-                        }
+                    if let Some(row) = outcome.double_clicked {
+                        // The row that was clicked is the one that is taken, so the click has to land
+                        // before the choice is made about it — the same in this list as in the ride list.
+                        self.set_cursor(kind, row);
+                        self.choose(kind);
                     }
-                }
-                if let Some(row) = clicked {
-                    self.set_cursor(kind, row);
-                }
-                if let Some(row) = double {
-                    // The row that was clicked is the one that is taken, so the click has to land
-                    // before the choice is made about it.
-                    self.set_cursor(kind, row);
-                    self.choose(kind);
                 }
             });
         StartAction::None
+    }
+
+    /// The rows of a picker, as the shared table draws them: the cells in the order [`Kind::columns`]
+    /// declares, the picture of the route, and — for a file that cannot be read — the fault colour and the
+    /// reason as the row's tooltip.
+    ///
+    /// Built per frame and not cached: the strings are a handful of numbers, unlike the ride list's nine
+    /// formatted cells per ride. The **picture** is the one thing that costs something — a route's shape is
+    /// not in its library row, so the file is parsed again, once per file ever (see
+    /// [`StartScreen::route_picture`]).
+    fn picker_rows(&mut self, kind: Kind) -> Vec<PickerRow> {
+        let units = Units::from_name(&self.config.ui.units);
+        match kind {
+            Kind::Virtual => training::PROFILES
+                .iter()
+                .map(|profile| PickerRow {
+                    cells: vec![
+                        profile.name.to_string(),
+                        units.format_distance(profile.distance_m()),
+                        units.format_elevation(profile.gain_m()),
+                    ],
+                    picture: crate::ui::profile::preview_grades(profile.distance_m(), |distance| {
+                        profile.grade_at(distance)
+                    }),
+                    fault: None,
+                    hint: Some(profile.note.to_string()),
+                })
+                .collect(),
+            Kind::Real => {
+                // A copy of the rows, so that reading a picture (which parses a file and caches it) can take
+                // `&mut self` while the rows are being built. A library row is a path, a name and a handful of
+                // numbers — there is no payload to copy.
+                let routes = self.library.routes.clone();
+                let mut rows = Vec::with_capacity(routes.len());
+                for route in &routes {
+                    let picture = match route.error {
+                        // A file that cannot be read has no shape to draw — and no numbers either.
+                        Some(_) => Vec::new(),
+                        None => self.route_picture(&route.path),
+                    };
+                    rows.push(PickerRow {
+                        cells: match route.error {
+                            Some(_) => vec![
+                                route.name.clone(),
+                                "unreadable".to_string(),
+                                String::new(),
+                                String::new(),
+                            ],
+                            None => vec![
+                                route.name.clone(),
+                                route
+                                    .distance_m
+                                    .map(|distance| units.format_distance(distance))
+                                    .unwrap_or_else(|| "no elevation".into()),
+                                route
+                                    .ascent_m
+                                    .map(|ascent| units.format_elevation(ascent))
+                                    .unwrap_or_default(),
+                                match route.climbs {
+                                    0 => String::new(),
+                                    1 => "1 climb".to_string(),
+                                    climbs => format!("{climbs} climbs"),
+                                },
+                            ],
+                        },
+                        picture,
+                        fault: route.error.clone(),
+                        hint: Some(
+                            route
+                                .error
+                                .clone()
+                                .unwrap_or_else(|| route.path.display().to_string()),
+                        ),
+                    });
+                }
+                rows
+            }
+        }
+    }
+
+    /// The picture of one route file: its gradients over its distance, one per column of the preview.
+    ///
+    /// Read **once per file** and kept: the library row carries the route's distance and its climb but not
+    /// the shape of it, so the file is parsed again — the same trade the ride list makes for a ride's own
+    /// TCX, and the reason the second opening of a picker is cheaper than the first.
+    fn route_picture(&mut self, path: &std::path::Path) -> Vec<f64> {
+        if let Some(picture) = self.pictures.get(path) {
+            return picture.clone();
+        }
+        let picture = match crate::route::load::load(path) {
+            Ok(route) => {
+                let profile =
+                    crate::route::profile::ElevationProfile::from_route(&route, &self.profile_cfg);
+                if profile.is_empty() {
+                    Vec::new()
+                } else {
+                    crate::ui::profile::preview_grades(profile.total_distance_m, |distance| {
+                        profile
+                            .at_distance(distance)
+                            .map(|reading| reading.gradient_pct)
+                            .unwrap_or(0.0)
+                    })
+                }
+            }
+            Err(_) => Vec::new(),
+        };
+        self.pictures.insert(path.to_path_buf(), picture.clone());
+        picture
+    }
+}
+
+/// One line of a picker's table: the cells in the order of the kind's columns, the picture of the route, and
+/// what is wrong with it (a file that cannot be read: the row in the fault colour, the reason on hover).
+struct PickerRow {
+    cells: Vec<String>,
+    picture: Vec<f64>,
+    fault: Option<String>,
+    /// The sentence the table has no column for — a session's own note.
+    hint: Option<String>,
+}
+
+impl crate::ui::table::Rows for Vec<PickerRow> {
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn cells(&self, row: usize) -> &[String] {
+        &self[row].cells
+    }
+
+    fn picture(&self, row: usize) -> &[f64] {
+        &self[row].picture
+    }
+
+    fn row_colour(&self, row: usize) -> Option<Color32> {
+        self[row]
+            .fault
+            .as_ref()
+            .map(|_| Color32::from_rgb(235, 110, 110))
+    }
+
+    fn hint(&self, row: usize) -> Option<&str> {
+        self[row].hint.as_deref()
     }
 }
 
@@ -1242,6 +1394,11 @@ impl StartScreen {
 const HOME_KEYS: &str = "r real route   v virtual route   1/2/3 surface   +/- difficulty   enter start   c config   h history   esc quit";
 /// What a picker answers to.
 const PICKER_KEYS: &str = "up/down choose   enter take it   esc back";
+
+/// How wide a picker's table may get, in points before the rider's scaling: three or four columns do not earn
+/// the whole window, and a table stretched across it puts its numbers a hand's width from the names they
+/// belong to.
+const PICKER_TABLE_W: f32 = 430.0;
 
 /// The small lines in the bottom-left corner of a page: the keys it answers to, what it last did, and
 /// where its files are.
@@ -1309,68 +1466,11 @@ const MARKER_ASPECT: f32 = 0.68;
 /// How far below the row's centre the marker sits, as a fraction of the line's height.
 const MARKER_DROP: f32 = 0.14;
 
-/// The air a route row keeps inside itself, and between its picture and the name.
-const ROW_PAD: egui::Vec2 = egui::vec2(6.0, 3.0);
-const PREVIEW_GAP: f32 = 9.0;
-/// One built-in profile as the rider picks it: a small picture of its gradient, then its name and its
-/// numbers — `[graph | name …]`.
-///
-/// Painted by hand rather than handed to `selectable_label`, because the picture has to be part of the
-/// **row**: a highlight that covers only the text makes the row look like two things. The visuals come
-/// from `Style::interact_selectable`, so a row here still looks like a row everywhere else in the app —
-/// hover, press and the selected plate included.
-fn profile_row(
-    ui: &mut Ui,
-    profile: &TrainingProfile,
-    text: &str,
-    selected: bool,
-    scale: f32,
-    steep_max_pct: f64,
-) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(
-        text.to_owned(),
-        egui::FontId::proportional(ROW_PT * scale),
-        Color32::PLACEHOLDER,
-    );
-    let height =
-        (PREVIEW.y.max(galley.size().y) + 2.0 * ROW_PAD.y).max(ui.spacing().interact_size.y);
-    let width = PREVIEW.x + PREVIEW_GAP + galley.size().x + 2.0 * ROW_PAD.x;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-
-    if ui.is_rect_visible(rect) {
-        let visuals = ui.style().interact_selectable(&response, selected);
-        let painter = ui.painter();
-        painter.rect(
-            rect,
-            visuals.corner_radius,
-            visuals.weak_bg_fill,
-            visuals.bg_stroke,
-            egui::StrokeKind::Inside,
-        );
-
-        let picture = egui::Rect::from_center_size(
-            egui::pos2(rect.left() + ROW_PAD.x + PREVIEW.x / 2.0, rect.center().y),
-            PREVIEW,
-        );
-        let grades = preview_grades(profile.distance_m(), |distance| profile.grade_at(distance));
-        preview(painter, picture, &grades, steep_max_pct);
-
-        painter.galley(
-            egui::pos2(
-                picture.right() + PREVIEW_GAP,
-                rect.center().y - galley.size().y / 2.0,
-            ),
-            galley,
-            visuals.fg_stroke.color,
-        );
-    }
-    response
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::{Config, Paths, SurfaceMode};
+    use crate::ui::profile::PREVIEW;
 
     fn gpx(name: &str) -> String {
         format!(
@@ -1666,6 +1766,132 @@ mod tests {
     /// alle virtuellen Routen eine kleine grafische Profilvorschau und zeige es so an
     /// [graph | Streckenname]". Read off the shapes: one preview plate per session, the name's text to
     /// the right of it, and the row's text smaller than the app's buttons.
+    /// The pickers are tables in the same sense the ride list is one — not lists of sentences: a heading row
+    /// above the rows, one column per number, the numbers right-aligned so a column can be read down its
+    /// length, and the shape of each route in front of its name. Read off the shapes: the headings are drawn
+    /// in the weak colour, every distance ends on the same right edge, and the pictures stand in the first
+    /// column, at the page's own margin.
+    #[test]
+    fn the_pickers_are_tables_like_the_ride_list() {
+        let (config, config_path, _library, _shelf) = scratch("picker-table");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let key = |key: egui::Key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let _ = frame(&mut screen, key(egui::Key::V));
+        let output = frame(&mut screen, vec![]);
+
+        // text, left edge, top, colour and the width it was drawn at — the last is what "right-aligned in
+        // one column" is measured from.
+        type DrawnText = (String, f32, f32, egui::Color32, f32);
+        let texts = |output: &egui::FullOutput| -> Vec<DrawnText> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some((
+                        text.galley.text().to_string(),
+                        text.pos.x,
+                        text.pos.y,
+                        text.galley.job.sections[0].format.color,
+                        text.galley.size().x,
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        let all = texts(&output);
+        let weak = egui::Visuals::dark().weak_text_color();
+        for heading in ["session", "distance", "up"] {
+            let found = all
+                .iter()
+                .find(|(text, ..)| text == heading)
+                .unwrap_or_else(|| {
+                    panic!("no \"{heading}\" heading in the picker: {all:?}");
+                });
+            assert_eq!(found.3, weak, "\"{heading}\" is a heading, not a value");
+        }
+        // Every heading sits on one line, above the first row.
+        let heads: Vec<f32> = ["session", "distance", "up"]
+            .iter()
+            .map(|heading| all.iter().find(|(text, ..)| text == heading).unwrap().2)
+            .collect();
+        assert!(
+            heads.iter().all(|y| (*y - heads[0]).abs() < 0.5),
+            "the headings stand on one line: {heads:?}"
+        );
+
+        // The numbers are one column each: every distance ends on the same right edge.
+        let mut edges: Vec<f32> = Vec::new();
+        for profile in crate::training::PROFILES {
+            let units = crate::units::Units::from_name(&config.ui.units);
+            let distance = units.format_distance(profile.distance_m());
+            let (_, x, _, colour, width) = *all
+                .iter()
+                .find(|(text, ..)| *text == distance)
+                .unwrap_or_else(|| panic!("no distance \"{distance}\" in the picker"));
+            assert_ne!(colour, weak, "a value is not a heading");
+            edges.push(x + width);
+        }
+        let first = edges[0];
+        assert!(
+            edges.iter().all(|edge| (edge - first).abs() < 0.5),
+            "the distances are right-aligned in one column: {edges:?}"
+        );
+
+        // The pictures stand in the first column, each row's name to the right of it.
+        let margin = crate::ui::style::PAGE_PAD;
+        let mut plates: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.fill == crate::ui::profile::PREVIEW_BG => {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        plates.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+        assert_eq!(plates.len(), crate::training::PROFILES.len());
+        assert!(
+            (plates[0].left() - margin).abs() < 1.0,
+            "the picture column starts at the page margin {margin}, not at {:.1}",
+            plates[0].left()
+        );
+        let first_name = all
+            .iter()
+            .find(|(text, ..)| text.starts_with(crate::training::PROFILES[0].name))
+            .expect("the first session's name");
+        assert!(
+            first_name.1 >= plates[0].right(),
+            "the name starts at {:.1}, its picture ends at {:.1}",
+            first_name.1,
+            plates[0].right()
+        );
+    }
+
     #[test]
     fn every_profile_row_carries_a_preview_in_front_of_its_name() {
         let (config, config_path, _library, _shelf) = scratch("preview");

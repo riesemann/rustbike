@@ -5,13 +5,21 @@ the home screen, and it hands the route you pick straight back there — it neve
 
 <!-- screenshot: docs/views/screenshots/route-picker.png -->
 
+Both pickers are **tables**, drawn the way the ride list is drawn ([history.md](history.md)): a picture
+of the route in the first column, its name in the one column that gives way — cut with an ellipsis
+when the window is narrow — and the numbers right-aligned beside it under a heading row that stays put
+while the list scrolls. One drawing lives in `ui::table` and serves all three lists, so a column cannot
+line up in one place and not in another.
+
 **The two pickers** differ only in what they list:
 
-* **Real route** (`r`) — your own GPX/TCX files from the routes directory, with a small preview of
-  the route in front of the name. A file that cannot be read is listed *with the reason*, is never
-  the row the picker opens on, and refuses to be picked with that reason in the status line.
-* **Virtual route** (`v`) — the five built-in training sessions, each with the same kind of preview
-  (`[graph | name …]`). No file, no place, just a shape.
+* **Real route** (`r`) — your own GPX/TCX files from the routes directory, one row each: the picture,
+  the name, the distance, the ascent and how many climbs the file has. A file that cannot be read is a
+  row in the fault colour saying *unreadable*, with the reason on hover; it is never the row the picker
+  opens on, and it refuses to be picked with that reason in the status line.
+* **Virtual route** (`v`) — the five built-in training sessions, with the same picture, the distance and
+  the ascent. No file, no place, just a shape — and the session's own sentence on hover, where a table
+  has no column for it.
 
 **What you can do**
 
@@ -23,7 +31,7 @@ the home screen, and it hands the route you pick straight back there — it neve
 | `esc`, the *Back* button | back to the home screen, nothing taken |
 
 The picker opens on a row that can actually be ridden (the first readable file, or the first
-session). The heading carries the kind of route, and the status line at the bottom left carries the
+session), and the cursor's row is the one the plate marks. The heading carries the kind of route, and the status line at the bottom left carries the
 keys and the two directories — including where routes are imported from, which now lives on the
 [settings page](settings-page.md).
 
