@@ -1176,18 +1176,16 @@ impl StartScreen {
                 // are in the foot line, where every other key of the screen is.
                 crate::ui::style::section_label(ui, "SURFACE", scale);
                 let mut picked_surface: Option<SurfaceKind> = None;
-                crate::ui::style::chip_row(ui, CONTROL_PT * scale, |ui| {
+                crate::ui::style::chip_row(ui, scale, |ui| {
                     for kind in SurfaceKind::ALL.iter() {
                         // The name alone: the foot already carries the keys (`1/2/3 surface`), and a digit on
-                        // every chip is a second place to read the same thing.
-                        let label = RichText::new(kind.as_str()).size(CONTROL_PT * scale);
-                        // The pictogram says which surface it is before the word is read, and it wears the ink
-                        // of its own chip.
+                        // every chip is a second place to read the same thing. The pictogram says which
+                        // surface it is before the word is read, and it wears the ink of its own chip.
                         if crate::ui::style::chip(
                             ui,
                             *kind == self.kind,
-                            label,
-                            CONTROL_PT * scale,
+                            kind.as_str(),
+                            scale,
                             |painter, rect, ink| {
                                 crate::ui::icons::surface(painter, rect, ink, *kind);
                             },
@@ -1220,17 +1218,16 @@ impl StartScreen {
                 crate::ui::style::section_label(ui, "VIEW", scale);
                 let has_place = self.has_place();
                 let mut picked_view: Option<View> = None;
-                crate::ui::style::chip_row(ui, CONTROL_PT * scale, |ui| {
+                crate::ui::style::chip_row(ui, scale, |ui| {
                     for view in View::ALL {
                         let available = has_place || !view.needs_place();
                         let chosen = view == self.view();
-                        let label = RichText::new(view.label()).size(CONTROL_PT * scale);
                         let response = ui.add_enabled_ui(available, |ui| {
                             crate::ui::style::chip(
                                 ui,
                                 chosen,
-                                label,
-                                CONTROL_PT * scale,
+                                view.label(),
+                                scale,
                                 |painter, rect, ink| {
                                     crate::ui::icons::view(painter, rect, ink, view);
                                 },
@@ -3402,14 +3399,54 @@ mod tests {
             .iter()
             .filter_map(|clipped| ink_of(&clipped.shape))
             .collect();
-        let texts: Vec<String> = output
+        let drawn: Vec<(String, f32)> = output
             .shapes
             .iter()
             .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                egui::Shape::Text(text) => {
+                    Some((text.galley.text().to_string(), text.galley.size().y))
+                }
                 _ => None,
             })
             .collect();
+        let texts: Vec<String> = drawn.iter().map(|(text, _)| text.clone()).collect();
+        // The box keeps its measure while the writing inside it is smaller: at `text_scale` 1.6 every chip is
+        // 35 pt tall (the height it had while its label was a control's) and no label reaches a control's
+        // line height (33 pt) any more.
+        let boxes: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.fill == Color32::TRANSPARENT
+                        && rect.stroke.color.a() > 0
+                        && rect.rect.height() < 40.0 =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(boxes.len(), 7, "one box per chip: {boxes:?}");
+        for boxed in &boxes {
+            assert!(
+                (boxed.height() - 35.0).abs() < 0.5,
+                "a chip is {} pt tall at text_scale 1.6, and 35 is the measure it had",
+                boxed.height()
+            );
+        }
+        for name in [
+            "street", "gravel", "mtb", "Map", "Distance", "Arcade", "Glider",
+        ] {
+            let (_, height) = drawn
+                .iter()
+                .find(|(text, _)| text == name)
+                .unwrap_or_else(|| panic!("{name} is not drawn: {drawn:?}"));
+            assert!(
+                *height < 30.0,
+                "{name} is written {height} pt tall — smaller than a control's line (33), which is the point"
+            );
+        }
         // The name alone: the keys of the surface row are in the foot (`1/2/3 surface`), and a digit on
         // every chip was a second place to read the same thing.
         assert!(

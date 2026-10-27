@@ -439,7 +439,9 @@ fonts have no glyph for any of them (the same reason the route marker and the gl
 would pull a vector rasterizer into the binary to draw seven lines, and a drawing takes its size and its
 colour from the chip it stands in — so it stays sharp at every `text_scale`, wears the ink of the chip's own
 label, and fades with a chip that cannot be pressed. (The edge is the app's own, because egui's selectable
-button paints no frame at all while it is not selected.)
+button paints no frame at all while it is not selected.) The **label is written smaller than the box it
+sits in** while the box keeps the measure of a control, and the map's **pin is filled** rather than
+outlined — at chip size an outline of that shape is a smudge.
 
 Two decisions belong before a ride rather than inside it — **which route**, and **what you are riding it
 on** — and this is where both are made. Nothing is ridden off this screen by being *highlighted*: a route

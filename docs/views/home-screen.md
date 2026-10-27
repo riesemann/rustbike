@@ -31,10 +31,10 @@ and the view, start**.
   a file is picked. The choice is written to the config when it changes, so the next ride starts with the
   view this one was watched in, and `v` in the ride changes it there (see
   [ride-view.md](ride-view.md)). The line under the chips says which view the ride will actually use and
-  what it shows. Each chip carries its own pictogram, so the two rows are told apart at a glance: a **pin**
-  for the map, a **bar with its kilometres and the finish flag** for the distance, the **floor running out
-  to its vanishing point with the sun on the horizon** for the arcade, and the **glider's own triangle** for
-  the glider.
+  what it shows. Each chip carries its own pictogram, so the two rows are told apart at a glance: a **filled
+  pin** for the map, a **bar with its kilometres and the finish flag** for the distance, the **floor running
+  out to its vanishing point with the sun on the horizon** for the arcade, and the **glider's own triangle**
+  for the glider.
 * **Difficulty** — `+` and `-` scale the route's gradient before it is sent to the trainer.
 * **The foot**: **Start ride** (the amber button, `enter`) on the left — it begins the ride once a
   route is picked — and what is about the *app* rather than about this ride at the right end:
@@ -58,7 +58,9 @@ and the view, start**.
 **The chips** wear a **light edge in the ink of their own label**, and a row keeps more air between two
 chips than egui gives controls that belong together — two chips are two *decisions*, and two that touch read
 as one control. The edge is drawn by the app for a reason worth knowing: egui's selectable button paints no
-frame at all while it is not selected, so an unchosen chip would be bare text on the page.
+frame at all while it is not selected, so an unchosen chip would be bare text on the page. The **label** is
+written a size smaller than the box it sits in, while the box itself keeps the measure of a control: the box
+is what the rider aims at, the writing is what reads.
 
 **The pictograms are drawn, not loaded** (`src/ui/icons.rs`). egui's default fonts have no glyph for a road,
 a stone or a mountain — the same reason the route marker and the glider's triangle are shapes — and an SVG

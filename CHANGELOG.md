@@ -63,7 +63,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   selectable button paints no frame at all while it is not selected, and an unchosen chip was bare text on
   the page — and a row keeps **more air** between two chips than egui gives controls that belong together
   (`style::chip_row`). The surface chips are named **without their key** now: the foot line already carries
-  `1/2/3 surface`, and a digit on every chip was a second place to read the same thing.
+  `1/2/3 surface`, and a digit on every chip was a second place to read the same thing. The **label is drawn a
+  size smaller than the box it sits in** (`CHIP_PT`: a chip is a choice the rider picks out of a row, not a
+  button) while the chip keeps the **measure of a control** — the height of the same label at `CONTROL_PT`,
+  laid out rather than guessed, so smaller writing cannot make a smaller chip. The map's pin is **filled**
+  rather than outlined: at chip size an outline of that shape is a smudge where a solid silhouette is a pin.
 - **A route file that carries a clock shows its day and its duration.** Most GPX exports are drawn, not
   ridden, and carry no timestamps; the ones that do — a TCX course, a recorded ride — hold the day the
   ride started and the time it took, and the real-route picker now draws both as columns (`when`,

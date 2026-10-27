@@ -86,17 +86,20 @@ fn mtb(ink: &Ink) {
     ]);
 }
 
-/// The map: a pin — a ring with the point below it, which is the one glyph that reads as "a place" at any size.
+/// The map: a **filled** pin — a head with the point below it, the one glyph that reads as "a place" at any
+/// size. Filled rather than drawn, because at chip size an outline of this shape is a smudge where a solid
+/// silhouette is a pin; the two shapes meet on the circle's own 45° tangents, so the head and the point are
+/// one form and not a circle with a triangle stuck under it.
 fn pin(ink: &Ink) {
-    const RING: (f32, f32) = (0.5, 0.38);
+    const HEAD: (f32, f32) = (0.5, 0.38);
     const RADIUS: f32 = 0.23;
-    ink.ring(RING, RADIUS);
-    // The two flanks leave the ring where a 45° tangent would: the outline of the pin continues the circle
-    // instead of meeting it at a corner.
+    ink.disc(HEAD, RADIUS);
     let flank = RADIUS * 0.707;
-    ink.line((RING.0 - flank, RING.1 + flank), (0.5, 0.90));
-    ink.line((RING.0 + flank, RING.1 + flank), (0.5, 0.90));
-    ink.disc(RING, 0.075);
+    ink.solid(&[
+        (HEAD.0 - flank, HEAD.1 + flank),
+        (HEAD.0 + flank, HEAD.1 + flank),
+        (0.5, 0.90),
+    ]);
 }
 
 /// The distance bar: the ride as one line with its kilometres on it, and the finish at the end of it.
@@ -173,15 +176,6 @@ impl<'a> Ink<'a> {
     fn disc(&self, at: (f32, f32), radius: f32) {
         self.painter
             .circle_filled(self.at(at.0, at.1), self.side() * radius, self.ink);
-    }
-
-    /// A disc's outline, for the shapes that have to be hollow to stay readable (the map's pin).
-    fn ring(&self, at: (f32, f32), radius: f32) {
-        self.painter.circle_stroke(
-            self.at(at.0, at.1),
-            self.side() * radius,
-            Stroke::new(self.pen, self.ink),
-        );
     }
 
     /// A filled shape — the two drawings that are solid rather than drawn (the flag, the glider).

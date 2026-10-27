@@ -368,10 +368,21 @@ const CHIP_ICON_CELL: &str = "rustbike::chip-icon";
 /// (an unchosen one is otherwise bare text on the page) without becoming a second shape of its own.
 const CHIP_EDGE_OF_INK: f32 = 0.5;
 
-/// The air between two chips, as a multiple of the size of their text — what [`chip_row`] sets. More than
-/// the `item_spacing` egui gives controls that belong together (a label and its button): two chips are two
+/// The size of a **chip's label**. Smaller than a control's ([`CONTROL_PT`]) on purpose: a chip is a choice
+/// the rider picks out of a row, and a row of choices reads better when the writing inside the boxes is the
+/// quiet part and the boxes are not.
+pub const CHIP_PT: f32 = 15.0;
+
+/// The **measure a chip keeps**: its pictogram's box, and — through [`chip`] — the height of the chip itself.
+///
+/// The size of a control ([`CONTROL_PT`]), so that the smaller label above does not make a *smaller* chip:
+/// the box is what the rider aims at, the writing inside it is not.
+pub const CHIP_MEASURE_PT: f32 = CONTROL_PT;
+
+/// The air between two chips, as a multiple of that measure — what [`chip_row`] sets. More than the
+/// `item_spacing` egui gives controls that belong together (a label and its button): two chips are two
 /// *decisions*, and two that touch read as one control.
-const CHIP_GAP_OF_TEXT: f32 = 0.55;
+const CHIP_GAP_OF_MEASURE: f32 = 0.55;
 
 /// A choice as a **chip with a pictogram in front of its label** — the surface and the view row of the home
 /// screen.
@@ -384,20 +395,43 @@ const CHIP_GAP_OF_TEXT: f32 = 0.55;
 /// resting tone otherwise — whatever style the page runs under). Fading a chip that cannot be pressed is
 /// egui's own doing: it fades the painter, and the drawing fades with it.
 ///
-/// `icon_size` is the icon's box in points, and `icon` paints into the rect it is handed (see
-/// [`crate::ui::icons`]).
+/// The chip's **look** is here in full, so that both rows of the home screen are one control and not two:
+/// the label at [`CHIP_PT`], the pictogram at [`CHIP_MEASURE_PT`], the height of a control's line of text
+/// (a smaller label does not make a smaller chip), the light edge below, and the spacing in [`chip_row`].
+///
+/// `scale` is the rider's `text_scale`; `icon` paints into the rect it is handed (see [`crate::ui::icons`]).
 ///
 /// Every chip wears a **light edge** in the ink of its own label: an unchosen chip has no plate of its own
-/// on every page, and bare text is not a chip. The edge is set for every widget state — one that appeared on
-/// hover would be a hover effect — while the plate, the brightness and the pressed look stay egui's.
+/// on every page, and bare text is not a chip. The edge is drawn for every widget state — one that appeared
+/// on hover would be a hover effect — while the plate, the brightness and the pressed look stay egui's.
 pub fn chip(
     ui: &mut Ui,
     selected: bool,
-    label: egui::RichText,
-    icon_size: f32,
+    label: &str,
+    scale: f32,
     icon: impl FnOnce(&Painter, Rect, Color32),
 ) -> Response {
     let cell = Id::new(CHIP_ICON_CELL);
+    let icon_size = CHIP_MEASURE_PT * scale;
+
+    // The box keeps the height **this label would have at a control's size** — the height the chip had
+    // before the writing inside it got smaller, which is what the two sizes are for. The line is laid out
+    // rather than estimated: `FontsView::row_height` under-reports the space a real line takes (31 pt where
+    // egui lays out 33 for this font), and a box built from the label's *own* size would shrink with it. The
+    // label's own text is measured, so a chip whose name has a descender is a hair taller — as before.
+    let line = egui::WidgetText::from(egui::RichText::new(label).size(icon_size)).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        TextStyle::Body,
+    );
+    // `interact_size` is a floor on the chip's *whole* box (egui adds the frame's margin around whatever the
+    // content needs), so the padding a control keeps has to be part of the number: line + 2 × padding is
+    // exactly the box this chip had while its label was a control's.
+    let padding = ui.spacing().button_padding.y;
+    ui.spacing_mut().interact_size.y = line.size().y + 2.0 * padding;
+
+    let label = egui::RichText::new(label).size(CHIP_PT * scale);
     let label_ink = if selected {
         ui.visuals().selection.stroke.color
     } else {
@@ -443,11 +477,11 @@ pub fn chip(
 /// A row of [`chip`]s: the air between two of them, and the row itself.
 ///
 /// One function, so that the two choice rows of the home screen are the same row and the spacing is a
-/// decision made once ([`CHIP_GAP_OF_TEXT`]) rather than a number per call site. `text_pt` is the size of
-/// the chips' text, which is what the gap follows.
-pub fn chip_row<R>(ui: &mut Ui, text_pt: f32, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+/// decision made once ([`CHIP_GAP_OF_MEASURE`]) rather than a number per call site. `scale` is the rider's
+/// `text_scale`, which is what the spacing follows.
+pub fn chip_row<R>(ui: &mut Ui, scale: f32, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = CHIP_GAP_OF_TEXT * text_pt;
+        ui.spacing_mut().item_spacing.x = CHIP_GAP_OF_MEASURE * CHIP_MEASURE_PT * scale;
         add_contents(ui)
     })
     .inner
@@ -763,20 +797,14 @@ mod tests {
         let mut whole = egui::Rect::NOTHING;
         run(|ui| {
             scoped(ui, ROOT_PT, |ui| {
-                whole = chip(
-                    ui,
-                    true,
-                    egui::RichText::new("street").size(CONTROL_PT),
-                    CONTROL_PT,
-                    |_, rect, _| cell = rect,
-                )
-                .rect;
+                whole = chip(ui, true, "street", 1.0, |_, rect, _| cell = rect).rect;
             });
         });
 
         assert!(
-            (cell.width() - CONTROL_PT).abs() < 0.5 && (cell.height() - CONTROL_PT).abs() < 0.5,
-            "the icon was promised a box of {CONTROL_PT} pt and got {cell:?}"
+            (cell.width() - CHIP_MEASURE_PT).abs() < 0.5
+                && (cell.height() - CHIP_MEASURE_PT).abs() < 0.5,
+            "the icon was promised a box of {CHIP_MEASURE_PT} pt and got {cell:?}"
         );
         assert!(
             whole.contains_rect(cell),
@@ -797,13 +825,7 @@ mod tests {
             let mut ink = None;
             run(|ui| {
                 scoped(ui, ROOT_PT, |ui| {
-                    chip(
-                        ui,
-                        selected,
-                        egui::RichText::new("street").size(CONTROL_PT),
-                        CONTROL_PT,
-                        |_, _, drawn| ink = Some(drawn),
-                    );
+                    chip(ui, selected, "street", 1.0, |_, _, drawn| ink = Some(drawn));
                 });
             });
             ink.expect("the chip has to place its icon in the frame it is drawn")
@@ -828,14 +850,8 @@ mod tests {
     fn every_chip_wears_a_light_edge_in_its_own_ink() {
         let edge_of = |selected: bool| {
             paint(move |ui| {
-                chip_row(ui, CONTROL_PT, |ui| {
-                    chip(
-                        ui,
-                        selected,
-                        egui::RichText::new("street").size(CONTROL_PT),
-                        CONTROL_PT,
-                        |_, _, _| {},
-                    );
+                chip_row(ui, 1.0, |ui| {
+                    chip(ui, selected, "street", 1.0, |_, _, _| {});
                 });
             })
             .into_iter()
@@ -866,15 +882,9 @@ mod tests {
     #[test]
     fn a_row_of_chips_keeps_more_air_than_egui_gives_controls() {
         let outlines: Vec<egui::Rect> = paint(|ui| {
-            chip_row(ui, CONTROL_PT, |ui| {
+            chip_row(ui, 1.0, |ui| {
                 for name in ["street", "gravel"] {
-                    chip(
-                        ui,
-                        false,
-                        egui::RichText::new(name).size(CONTROL_PT),
-                        CONTROL_PT,
-                        |_, _, _| {},
-                    );
+                    chip(ui, false, name, 1.0, |_, _, _| {});
                 }
             });
         })
@@ -886,13 +896,75 @@ mod tests {
         assert_eq!(outlines.len(), 2, "one outline per chip: {outlines:?}");
         let gap = outlines[1].left() - outlines[0].right();
         assert!(
-            (gap - CHIP_GAP_OF_TEXT * CONTROL_PT).abs() < 1.0,
-            "the gap between two chips is {gap} pt, and {CHIP_GAP_OF_TEXT} of the text size was asked for"
+            (gap - CHIP_GAP_OF_MEASURE * CHIP_MEASURE_PT).abs() < 1.0,
+            "the gap between two chips is {gap} pt, and {CHIP_GAP_OF_MEASURE} of the chip's measure was asked \
+             for"
         );
         assert!(
             gap > egui::Spacing::default().item_spacing.x,
             "and it is more than egui's own item spacing ({}): two chips are two decisions",
             egui::Spacing::default().item_spacing.x
+        );
+    }
+
+    /// The chip keeps the **measure of a control** while the writing inside it is smaller ([`CHIP_PT`]): the
+    /// box is what the rider aims at, the label is what reads. Both sides are measured against egui's own
+    /// layout — the label is a run of text, so a box built from the label's own line would shrink with it,
+    /// which is the whole trap here.
+    #[test]
+    fn a_smaller_label_does_not_make_a_smaller_chip() {
+        let mut boxed = egui::Rect::NOTHING;
+        let mut expected = 0.0;
+        let mut small = 0.0;
+        let mut output = egui::Context::default().run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(400.0, 200.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                boxed = chip(ui, false, "street", 1.0, |_, _, _| {}).rect;
+                let line = |ui: &Ui, size: f32| {
+                    egui::WidgetText::from(egui::RichText::new("street").size(size))
+                        .into_galley(
+                            ui,
+                            Some(egui::TextWrapMode::Extend),
+                            f32::INFINITY,
+                            TextStyle::Body,
+                        )
+                        .size()
+                        .y
+                };
+                expected = line(ui, CHIP_MEASURE_PT) + 2.0 * ui.spacing().button_padding.y;
+                small = line(ui, CHIP_PT);
+            },
+        );
+        output.textures_delta.clear();
+
+        assert!(
+            (boxed.height() - expected).abs() < 1.0,
+            "the chip is {} pt tall where a control's line plus its padding measures {expected} pt",
+            boxed.height()
+        );
+        assert!(
+            small < expected,
+            "and the label has to be the smaller part of it: {small} against {expected}"
+        );
+
+        // What is drawn is the smaller line, not the box's own height.
+        let drawn = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.size().y),
+                _ => None,
+            })
+            .fold(0.0_f32, f32::max);
+        assert!(
+            drawn > 0.0 && (drawn - small).abs() < 1.0,
+            "the label is drawn {drawn} pt tall, and a line of {CHIP_PT} pt measures {small}"
         );
     }
 
