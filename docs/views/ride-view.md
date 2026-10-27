@@ -30,7 +30,7 @@ was.
 | `+` `-` | one gear harder / easier |
 | `d` `D` | the "this feels wrong" knob: 0.1 % of rolling resistance off / on |
 | `e` | end the ride here (it asks whether to keep it) → [end-screen.md](end-screen.md) |
-| `v` | the next view: map → distance → arcade → bird → map (a session without a place skips the map) |
+| `v` | the next view: map → distance → arcade → glider → map (a session without a place skips the map) |
 | `a` | straight to the arcade view → [arcade-view.md](arcade-view.md) |
 | `t` | the compact HUD → [compact-hud.md](compact-hud.md) |
 | `n` | the navigation view → [navigation-view.md](navigation-view.md) |

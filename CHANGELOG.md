@@ -15,8 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`blueprints/automation/rustbike/dynamo.yaml`), and [the documentation](docs/home-assistant.md) shows the
   same text with three ways to get it into an installation. A test keeps the two copies identical, because an
   example that disagrees with the file is worse than no example.
-- **The bird view** (`v` in a ride, or *Bird* on the home screen): a side-scroller whose wing is the rider's
-  power. Over the target the bird climbs, under it sinks, exactly on it holds (`height' = k * (watts /
+- **The glider view** (`v` in a ride, or *Glider* on the home screen): a side-scroller whose wing is the rider's
+  power. Over the target the glider climbs, under it sinks, exactly on it holds (`height' = k * (watts /
   target(gradient) - 1)`) — the one change that makes a Flappy-Bird idea work on a trainer, which has no taps
   but continuous watts. The target is 130 W on the flat, plus or minus 20 W per percent of gradient, floor
   60 W, so a climb asks for more exactly as the trainer does; without a power meter the cadence flies it
@@ -25,9 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the ride: the ground is a stall, not a death, and nothing in a view may end, pause or change a ride. The
   status has a **header band of its own**, taken out of the play area, so neither the numbers nor the gates can
   run off the top edge; the openings keep a share of sky above them, so the highest one is a gate rather than a
-  sliver; and the bird is a plain triangle, its nose tipped by the climb rate.
+  sliver; and the glider is a plain triangle, its nose tipped by the climb rate.
 - **The view is chosen before the ride.** The home screen has a *View* row beside the route and the
-  surface — **Map**, **Distance** (the ride as one line with its kilometres), **Arcade** and **Bird** — and the choice
+  surface — **Map**, **Distance** (the ride as one line with its kilometres), **Arcade** and **Glider** — and the choice
   is kept in `[ui] view`, so the next ride opens in the view this one was watched in. `v` in the ride cycles
   the views and `a` goes straight to the arcade one. **The map needs a place behind the route**, so a ride on
   a built-in session cannot use it: the chip is shown and disabled with the reason under it, and that ride

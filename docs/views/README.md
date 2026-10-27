@@ -10,7 +10,7 @@ One page per view. The screens the app puts up are:
 | Navigation view | `n` in the ride | [navigation-view.md](navigation-view.md) |
 | Compact HUD | `t` in the ride, or `--overlay` | [compact-hud.md](compact-hud.md) |
 | Arcade view | `a` in the ride, or *Arcade* on the home screen | [arcade-view.md](arcade-view.md) |
-| Bird view | `v` in the ride, or *Bird* on the home screen | [bird-view.md](bird-view.md) |
+| Glider view | `v` in the ride, or *Glider* on the home screen | [glider-view.md](glider-view.md) |
 | History | `h` on the home screen, or `h` in the ride | [history.md](history.md) |
 | End of a ride | the ride reaches the finish line, or `e` | [end-screen.md](end-screen.md) |
 | Settings | `c` on the home screen | [settings-page.md](settings-page.md) |

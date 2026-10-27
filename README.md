@@ -142,7 +142,7 @@ e        end the ride here: it asks whether to keep it ("save ride?" — the fil
          would be at the finish line), and the end screen comes up with what was ridden
 t        the compact HUD and back — a small, borderless, transparent window with the few
          numbers, for laying over something else (see "A HUD over a video")
-v        the next view: map → distance → arcade → bird → map (a session with no place behind
+v        the next view: map → distance → arcade → glider → map (a session with no place behind
          it skips the map)
 a        straight to the arcade view — an 80s cabinet's floor of lines, and a sign with the
          kilometre on it every five kilometres (see "The arcade view")
@@ -422,7 +422,7 @@ VIRTUAL ROUTE (v)   built-in sessions      →  the picker, then back here with 
 HISTORY (h)         rides already done     →  the ride list; a row picked there becomes your route
 1/2/3               street | gravel | mtb  what the ride costs
 +/-                 difficulty, in steps of 0.05
-MAP/LINE/ARCADE/BIRD  what the ride looks like — mouse; the map needs a route from a file
+MAP/LINE/ARCADE/GLIDER  what the ride looks like — mouse; the map needs a route from a file
 START RIDE (enter)  begins the ride        — asked first, and only once a route is picked
 CONFIG (c)  QUIT (esc)                     the one page this screen edits its constants on, and the way out
 ```
@@ -654,24 +654,24 @@ freezes when the pedals stop. That is the whole difference between a picture of 
   after a mark its number is also announced across the sky.
 - It fits **both** kinds of ride — a training profile and a file — because a distance is all it needs, and
   nothing about the ride changes in it: same route, same grade on the trainer, same recording.
-- **Where it is chosen**: on the home screen (*View*: Map, Distance, Arcade) before the ride, `v` in the
+- **Where it is chosen**: on the home screen (*View*: Map, Distance, Arcade, Glider) before the ride, `v` in the
   ride to cycle, `a` for this one directly. The choice is kept in `[ui] view`; the map is only offered
   where the route is a place, so a built-in session rides on *Distance*.
 
-## The bird view
+## The glider view
 
 A Flappy-Bird view, with the one change that makes it work on a bike: **the wing is the rider's power**, not a
 tap on a key. Flappy Bird is played with discrete taps and a trainer has none — it has continuous watts — so the
-bird does not flap. It climbs while the rider is over the target and sinks while he is under it:
+glider does not flap. It climbs while the rider is over the target and sinks while he is under it:
 
 ```
 height'  =  k * (watts / target(gradient) - 1)
 ```
 
-Exactly on the target holds the height, so holding the bird in the middle of the screen *is* holding the
+Exactly on the target holds the height, so holding the glider in the middle of the screen *is* holding the
 effort — a second needle on the same dial the trainer is already turning. The target is 130 W on the flat and
 moves 20 W per percent of gradient, so a climb asks for more, exactly as the trainer does; without a power
-meter the cadence flies the bird (~2.2 W per turn) and the corner says so.
+meter the cadence flies the glider (~2.2 W per turn) and the corner says so.
 
 Every **250 m** a gate leaves an opening that wanders up and down the picture, decided by a hash of the gate's
 own number: the same ride meets the same gates. A gate met cleanly counts ("7 gates - best 9" in the top

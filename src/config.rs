@@ -202,7 +202,7 @@ impl Config {
              follow_map = {}\n\
              emojis = {}\n\
              text_scale = {}   # multiplier for the telemetry/status text\n\
-             view = \"{}\"   # map | line | arcade | bird - chosen on the home screen, `v` in the ride\n\
+             view = \"{}\"   # map | line | arcade | glider - chosen on the home screen, `v` in the ride\n\
              side_panel_width = {}  # width of the right-hand \"what is ahead\" column\n\
              keep_awake = {}   # hold the screen awake while riding\n\
              overlay_width = {}   # compact HUD (`T` in the ride, or --overlay)\n\
@@ -483,21 +483,25 @@ pub enum View {
     Line,
     /// The arcade floor: a cabinet's neon lines running under the rider, a sign every five kilometres.
     Arcade,
-    /// The bird: a side-scroller whose wing is the rider's power — over the target climbs, under it sinks, and
+    /// The glider: a side-scroller whose wing is the rider's power — over the target climbs, under it sinks, and
     /// every 250 m a gate to fly through. A missed gate costs the streak, never the ride.
-    Bird,
+    ///
+    /// The former name, `bird`, is still read: a `[ui] view` written before the view was renamed names it that
+    /// way, and a stored choice that stops parsing is a rider's ride opening in the wrong view.
+    #[serde(alias = "bird")]
+    Glider,
 }
 
 impl View {
     /// Every view, in the order the home screen offers them.
-    pub const ALL: [View; 4] = [View::Map, View::Line, View::Arcade, View::Bird];
+    pub const ALL: [View; 4] = [View::Map, View::Line, View::Arcade, View::Glider];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Map => "map",
             Self::Line => "line",
             Self::Arcade => "arcade",
-            Self::Bird => "bird",
+            Self::Glider => "glider",
         }
     }
 
@@ -507,7 +511,7 @@ impl View {
             Self::Map => "Map",
             Self::Line => "Distance",
             Self::Arcade => "Arcade",
-            Self::Bird => "Bird",
+            Self::Glider => "Glider",
         }
     }
 
@@ -1306,6 +1310,18 @@ mod tests {
         );
         assert_eq!("line".parse::<View>(), Ok(View::Line));
         assert!("outrun".parse::<View>().is_err(), "no invented views");
+        let renamed: Config =
+            toml::from_str("[ui]\nview = \"bird\"\n").expect("the view's former name still parses");
+        assert_eq!(
+            renamed.ui.view,
+            View::Glider,
+            "a config written before the rename keeps the rider in the view he chose"
+        );
+        assert_eq!(
+            renamed.ui.view.as_str(),
+            "glider",
+            "and is written back by its name"
+        );
     }
 
     /// The map needs a place behind the route, so a session that has none falls back to the line — and `v`
@@ -1321,15 +1337,15 @@ mod tests {
             "with a place, `v` goes map → line"
         );
         assert_eq!(View::Line.next(true), View::Arcade);
-        assert_eq!(View::Arcade.next(true), View::Bird);
-        assert_eq!(View::Bird.next(true), View::Map, "and round again");
+        assert_eq!(View::Arcade.next(true), View::Glider);
+        assert_eq!(View::Glider.next(true), View::Map, "and round again");
         assert_eq!(
             View::Line.next(false),
             View::Arcade,
             "without a place, the map is skipped"
         );
-        assert_eq!(View::Arcade.next(false), View::Bird);
-        assert_eq!(View::Bird.next(false), View::Line);
+        assert_eq!(View::Arcade.next(false), View::Glider);
+        assert_eq!(View::Glider.next(false), View::Line);
     }
 
     #[test]

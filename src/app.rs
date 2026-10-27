@@ -683,9 +683,9 @@ pub struct RustbikeApp {
     /// The view is stateless by design (it draws one frame from what it is told), so the memory lives with
     /// the ride.
     arcade_horizon: crate::ui::arcade::Horizon,
-    /// The bird view's own flight: its altitude integrates over time, so it lives here where the frame's
+    /// The glider view's own flight: its altitude integrates over time, so it lives here where the frame's
     /// length is known, and the view paints it.
-    flight: crate::ui::bird::Flight,
+    flight: crate::ui::glider::Flight,
     /// Which of the views the ride is shown in: the map, the distance bar, or the arcade floor. Chosen on the
     /// home screen before the ride and switchable here with `v`. A view, not a mode: the ride, the trainer
     /// and the recording are the same in all of them.
@@ -868,7 +868,7 @@ impl RustbikeApp {
         let mqtt = crate::mqtt::Publisher::start(&config.mqtt);
         let mut app = Self {
             arcade_horizon: crate::ui::arcade::Horizon::default(),
-            flight: crate::ui::bird::Flight::default(),
+            flight: crate::ui::glider::Flight::default(),
             mqtt,
             config,
             route,
@@ -1168,7 +1168,7 @@ impl RustbikeApp {
                 },
             };
             let tick = self.engine.tick(dt, inputs);
-            // The bird view's flight: its wings are the rider's watts, and it only beats while the ride runs.
+            // The glider view's flight: its wing is the rider's watts, and it only beats while the ride runs.
             let gradient = self
                 .reading_at_position()
                 .map(|reading| reading.gradient_pct)
@@ -2925,13 +2925,13 @@ impl RustbikeApp {
                     crate::ui::distance::show(ui, &bar);
                     return;
                 }
-                // The bird: the rider's watts are the wing. The flight itself lives beside this screen (it
+                // The glider: the rider's watts are the wing. The flight itself lives beside this screen (it
                 // integrates over time, which the drawing cannot), and the view only paints it.
-                View::Bird => {
+                View::Glider => {
                     let inputs = self.ride_inputs();
-                    crate::ui::bird::show(
+                    crate::ui::glider::show(
                         ui,
-                        &crate::ui::bird::Bird {
+                        &crate::ui::glider::Glider {
                             travelled_m: self.engine.position_m(),
                             speed_kmh: inputs.speed_kmh,
                             power_w: inputs.power_w.map(|watts| watts as f64),
@@ -4481,7 +4481,7 @@ mod tests {
         );
 
         let _ = frame(&mut app, key_of(egui::Key::V));
-        assert_eq!(app.view, View::Bird, "`v` takes the next view");
+        assert_eq!(app.view, View::Glider, "`v` takes the next view");
         let back = frame(&mut app, vec![]);
         assert_eq!(
             arcade_marks(&back),
