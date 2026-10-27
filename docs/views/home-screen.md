@@ -19,10 +19,10 @@ and the view, start**.
   (name, distance, metres climbed). The triangle wears the same blue as the chosen surface chip, so
   "this is the one" is one colour on the whole screen. Until something is picked it says so in the weak grey of a field label,
   and *Start ride* is not enabled.
-* **Surface** — which surface the ride is ridden on (`1` street, `2` gravel, `3` mtb). It is a
-  setting, not a filter: it decides how much resistance the surface costs. Each chip carries a small
-  **pictogram** in front of its name — a road, a scatter of stones, a mountain profile — drawn rather than
-  loaded (see below).
+* **Surface** — which surface the ride is ridden on: **street**, **gravel** or **mtb** (`1`/`2`/`3`; the
+  foot line names those keys). It is a setting, not a filter: it decides how much resistance the surface
+  costs. Each chip carries a small **pictogram** in front of its name — a road, a scatter of stones, a
+  mountain profile — drawn rather than loaded (see below).
 * **View** — what the ride will *look* like: **Map** (the route's own place), **Distance** (the ride as
   one line with its kilometres), **Arcade** (a cabinet's neon floor, [arcade-view.md](arcade-view.md)) or
   **Glider** (a side-scroller flown by the watts, [glider-view.md](glider-view.md)).
@@ -54,6 +54,11 @@ and the view, start**.
 | `h` | the history ([history.md](history.md)) — the third way to a route |
 | `c` | the settings page ([settings-page.md](settings-page.md)) — the only place routes are imported |
 | `esc` / `q` | quit — it asks first |
+
+**The chips** wear a **light edge in the ink of their own label**, and a row keeps more air between two
+chips than egui gives controls that belong together — two chips are two *decisions*, and two that touch read
+as one control. The edge is drawn by the app for a reason worth knowing: egui's selectable button paints no
+frame at all while it is not selected, so an unchosen chip would be bare text on the page.
 
 **The pictograms are drawn, not loaded** (`src/ui/icons.rs`). egui's default fonts have no glyph for a road,
 a stone or a mountain — the same reason the route marker and the glider's triangle are shapes — and an SVG

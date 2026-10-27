@@ -1172,14 +1172,15 @@ impl StartScreen {
                 ui.separator();
 
                 // --- the surface -----------------------------------------------------
-                // The same three choices as everywhere else, in the same order, with the key that picks
-                // each one printed on its own label.
+                // The same three choices as everywhere else, in the same order, each named plainly: the keys
+                // are in the foot line, where every other key of the screen is.
                 crate::ui::style::section_label(ui, "SURFACE", scale);
                 let mut picked_surface: Option<SurfaceKind> = None;
-                ui.horizontal(|ui| {
-                    for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
-                        let label = RichText::new(format!("{} {}", index + 1, kind.as_str()))
-                            .size(CONTROL_PT * scale);
+                crate::ui::style::chip_row(ui, CONTROL_PT * scale, |ui| {
+                    for kind in SurfaceKind::ALL.iter() {
+                        // The name alone: the foot already carries the keys (`1/2/3 surface`), and a digit on
+                        // every chip is a second place to read the same thing.
+                        let label = RichText::new(kind.as_str()).size(CONTROL_PT * scale);
                         // The pictogram says which surface it is before the word is read, and it wears the ink
                         // of its own chip.
                         if crate::ui::style::chip(
@@ -1219,7 +1220,7 @@ impl StartScreen {
                 crate::ui::style::section_label(ui, "VIEW", scale);
                 let has_place = self.has_place();
                 let mut picked_view: Option<View> = None;
-                ui.horizontal(|ui| {
+                crate::ui::style::chip_row(ui, CONTROL_PT * scale, |ui| {
                     for view in View::ALL {
                         let available = has_place || !view.needs_place();
                         let chosen = view == self.view();
@@ -3401,6 +3402,24 @@ mod tests {
             .iter()
             .filter_map(|clipped| ink_of(&clipped.shape))
             .collect();
+        let texts: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        // The name alone: the keys of the surface row are in the foot (`1/2/3 surface`), and a digit on
+        // every chip was a second place to read the same thing.
+        assert!(
+            texts.iter().any(|text| text == "street"),
+            "the surface chips are named: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|text| text.contains("1 street")),
+            "and carry no key of their own: {texts:?}"
+        );
 
         // The chosen surface and the chosen view (the distance bar, since a session without a place rides on
         // it) are drawn in the selection ink.

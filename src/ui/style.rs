@@ -364,6 +364,15 @@ pub fn button_enabled(
 /// unique within one chip.
 const CHIP_ICON_CELL: &str = "rustbike::chip-icon";
 
+/// How much of the ink's own opacity a chip's edge keeps. A **light** line on purpose: it delimits the chip
+/// (an unchosen one is otherwise bare text on the page) without becoming a second shape of its own.
+const CHIP_EDGE_OF_INK: f32 = 0.5;
+
+/// The air between two chips, as a multiple of the size of their text — what [`chip_row`] sets. More than
+/// the `item_spacing` egui gives controls that belong together (a label and its button): two chips are two
+/// *decisions*, and two that touch read as one control.
+const CHIP_GAP_OF_TEXT: f32 = 0.55;
+
 /// A choice as a **chip with a pictogram in front of its label** — the surface and the view row of the home
 /// screen.
 ///
@@ -377,6 +386,10 @@ const CHIP_ICON_CELL: &str = "rustbike::chip-icon";
 ///
 /// `icon_size` is the icon's box in points, and `icon` paints into the rect it is handed (see
 /// [`crate::ui::icons`]).
+///
+/// Every chip wears a **light edge** in the ink of its own label: an unchosen chip has no plate of its own
+/// on every page, and bare text is not a chip. The edge is set for every widget state — one that appeared on
+/// hover would be a hover effect — while the plate, the brightness and the pressed look stay egui's.
 pub fn chip(
     ui: &mut Ui,
     selected: bool,
@@ -385,18 +398,59 @@ pub fn chip(
     icon: impl FnOnce(&Painter, Rect, Color32),
 ) -> Response {
     let cell = Id::new(CHIP_ICON_CELL);
+    let label_ink = if selected {
+        ui.visuals().selection.stroke.color
+    } else {
+        ui.visuals().widgets.inactive.fg_stroke.color
+    };
+    let edge = Stroke::new(HAIRLINE, faint(label_ink, CHIP_EDGE_OF_INK));
+
     let atoms = (egui::Atom::custom(cell, Vec2::splat(icon_size)), label);
-    let response = egui::Button::selectable(selected, atoms).atom_ui(ui);
-    if let Some(rect) = response.rect(cell)
-        && ui.is_rect_visible(rect)
-    {
-        let ink = ui
-            .style()
-            .interact_selectable(&response, selected)
-            .text_color();
-        icon(ui.painter(), rect, ink);
-    }
-    response.response
+
+    // The style is narrowed to this chip for the length of the call (as [`button`] does with a variant's
+    // tones), and egui's own frame stroke is turned **off**: a selectable button paints no frame at all while
+    // it is not selected, so the edge below is the only one — one edge, from one place, on every page.
+    ui.scope(|ui| {
+        {
+            let widgets = &mut ui.style_mut().visuals.widgets;
+            widgets.inactive.bg_stroke = Stroke::NONE;
+            widgets.hovered.bg_stroke = Stroke::NONE;
+            widgets.active.bg_stroke = Stroke::NONE;
+            widgets.open.bg_stroke = Stroke::NONE;
+        }
+        let response = egui::Button::selectable(selected, atoms).atom_ui(ui);
+
+        // Wearing the chip's own radius and sitting *inside* its rect, so the line is the chip's edge rather
+        // than a box drawn around one.
+        let radius = ui.style().visuals.widgets.inactive.corner_radius;
+        ui.painter()
+            .rect_stroke(response.rect, radius, edge, egui::StrokeKind::Inside);
+
+        if let Some(rect) = response.rect(cell)
+            && ui.is_rect_visible(rect)
+        {
+            let ink = ui
+                .style()
+                .interact_selectable(&response, selected)
+                .text_color();
+            icon(ui.painter(), rect, ink);
+        }
+        response.response
+    })
+    .inner
+}
+
+/// A row of [`chip`]s: the air between two of them, and the row itself.
+///
+/// One function, so that the two choice rows of the home screen are the same row and the spacing is a
+/// decision made once ([`CHIP_GAP_OF_TEXT`]) rather than a number per call site. `text_pt` is the size of
+/// the chips' text, which is what the gap follows.
+pub fn chip_row<R>(ui: &mut Ui, text_pt: f32, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = CHIP_GAP_OF_TEXT * text_pt;
+        add_contents(ui)
+    })
+    .inner
 }
 
 /// The way out of a page, in the same place on every page: the outlined button beside the page's
@@ -483,6 +537,13 @@ fn lighten(color: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let mix = |c: u8| (f32::from(c) + (255.0 - f32::from(c)) * t).round() as u8;
     Color32::from_rgb(mix(color.r()), mix(color.g()), mix(color.b()))
+}
+
+/// The same colour at a share of its own opacity — for a line that sits *on* a surface rather than being a
+/// colour of its own (a chip's edge).
+fn faint(color: Color32, share: f32) -> Color32 {
+    let alpha = (f32::from(color.a()) * share.clamp(0.0, 1.0)).round() as u8;
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
 /// `factor` of the colour's own value — the same multiplicative darkening Bootstrap derives its hover
@@ -705,7 +766,7 @@ mod tests {
                 whole = chip(
                     ui,
                     true,
-                    egui::RichText::new("1 street").size(CONTROL_PT),
+                    egui::RichText::new("street").size(CONTROL_PT),
                     CONTROL_PT,
                     |_, rect, _| cell = rect,
                 )
@@ -739,7 +800,7 @@ mod tests {
                     chip(
                         ui,
                         selected,
-                        egui::RichText::new("1 street").size(CONTROL_PT),
+                        egui::RichText::new("street").size(CONTROL_PT),
                         CONTROL_PT,
                         |_, _, drawn| ink = Some(drawn),
                     );
@@ -757,6 +818,81 @@ mod tests {
             ink_of(false),
             GREY,
             "an unchosen chip is navy, and its ink is the muted grey"
+        );
+    }
+
+    /// Every chip wears a **light edge in the ink of its own label** — and it is drawn by [`chip`] itself,
+    /// because egui's selectable button paints no frame while it is not selected (an unchosen chip would be
+    /// bare text on the page).
+    #[test]
+    fn every_chip_wears_a_light_edge_in_its_own_ink() {
+        let edge_of = |selected: bool| {
+            paint(move |ui| {
+                chip_row(ui, CONTROL_PT, |ui| {
+                    chip(
+                        ui,
+                        selected,
+                        egui::RichText::new("street").size(CONTROL_PT),
+                        CONTROL_PT,
+                        |_, _, _| {},
+                    );
+                });
+            })
+            .into_iter()
+            .find(|rect| rect.fill == Color32::TRANSPARENT && rect.stroke.color.a() > 0)
+            .map(|rect| rect.stroke.color)
+            .expect("a chip has to wear an edge")
+        };
+
+        assert_eq!(
+            edge_of(false),
+            faint(GREY, CHIP_EDGE_OF_INK),
+            "an unchosen chip is edged in its own resting ink"
+        );
+        assert_eq!(
+            edge_of(true),
+            faint(INK, CHIP_EDGE_OF_INK),
+            "a chosen chip is edged in the ink of its own label on the amber"
+        );
+        let edge = edge_of(false);
+        assert!(
+            edge.a() < 255,
+            "the edge is a light line, not a frame in full strength: {edge:?}"
+        );
+    }
+
+    /// A row of chips keeps **more air** between two of them than egui gives controls that belong together —
+    /// and the same air in every row, since both come from [`chip_row`].
+    #[test]
+    fn a_row_of_chips_keeps_more_air_than_egui_gives_controls() {
+        let outlines: Vec<egui::Rect> = paint(|ui| {
+            chip_row(ui, CONTROL_PT, |ui| {
+                for name in ["street", "gravel"] {
+                    chip(
+                        ui,
+                        false,
+                        egui::RichText::new(name).size(CONTROL_PT),
+                        CONTROL_PT,
+                        |_, _, _| {},
+                    );
+                }
+            });
+        })
+        .into_iter()
+        .filter(|rect| rect.fill == Color32::TRANSPARENT && rect.stroke.color.a() > 0)
+        .map(|rect| rect.rect)
+        .collect();
+
+        assert_eq!(outlines.len(), 2, "one outline per chip: {outlines:?}");
+        let gap = outlines[1].left() - outlines[0].right();
+        assert!(
+            (gap - CHIP_GAP_OF_TEXT * CONTROL_PT).abs() < 1.0,
+            "the gap between two chips is {gap} pt, and {CHIP_GAP_OF_TEXT} of the text size was asked for"
+        );
+        assert!(
+            gap > egui::Spacing::default().item_spacing.x,
+            "and it is more than egui's own item spacing ({}): two chips are two decisions",
+            egui::Spacing::default().item_spacing.x
         );
     }
 
