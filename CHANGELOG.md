@@ -49,6 +49,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The surface and view chips carry a pictogram.** One drawing per option: a road, a scatter of stones
+  and a mountain profile for the three surfaces, and a pin, a distance bar with its kilometres and a
+  finish flag, the arcade floor running out to its vanishing point with the sun on the horizon, and the
+  glider's own triangle for the four views. They are **painted** (`src/ui/icons.rs`), not loaded: egui's
+  default fonts have no glyph for any of them, an SVG would put a vector rasterizer (`resvg` and its
+  seven crates) into the binary to draw seven small lines, and a drawing takes its size and its colour
+  from the chip it stands in — sharp at every `text_scale`, drawn in the same ink as the chip's own label
+  (the selection tone when the chip is chosen, the resting tone otherwise), and faded along with a chip
+  that cannot be pressed. The chip itself stays egui's
+  own selectable button: the icon is a **custom cell inside it** (`style::chip`), so the padding, the
+  radius, the hover and the amber remain one implementation rather than two.
 - **A route file that carries a clock shows its day and its duration.** Most GPX exports are drawn, not
   ridden, and carry no timestamps; the ones that do — a TCX course, a recorded ride — hold the day the
   ride started and the time it took, and the real-route picker now draws both as columns (`when`,

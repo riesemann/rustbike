@@ -1178,13 +1178,20 @@ impl StartScreen {
                 let mut picked_surface: Option<SurfaceKind> = None;
                 ui.horizontal(|ui| {
                     for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
-                        let label = format!("{} {}", index + 1, kind.as_str());
-                        if ui
-                            .selectable_label(
-                                *kind == self.kind,
-                                RichText::new(label).size(CONTROL_PT * scale),
-                            )
-                            .clicked()
+                        let label = RichText::new(format!("{} {}", index + 1, kind.as_str()))
+                            .size(CONTROL_PT * scale);
+                        // The pictogram says which surface it is before the word is read, and it wears the ink
+                        // of its own chip.
+                        if crate::ui::style::chip(
+                            ui,
+                            *kind == self.kind,
+                            label,
+                            CONTROL_PT * scale,
+                            |painter, rect, ink| {
+                                crate::ui::icons::surface(painter, rect, ink, *kind);
+                            },
+                        )
+                        .clicked()
                         {
                             picked_surface = Some(*kind);
                         }
@@ -1218,7 +1225,15 @@ impl StartScreen {
                         let chosen = view == self.view();
                         let label = RichText::new(view.label()).size(CONTROL_PT * scale);
                         let response = ui.add_enabled_ui(available, |ui| {
-                            ui.selectable_label(chosen, label)
+                            crate::ui::style::chip(
+                                ui,
+                                chosen,
+                                label,
+                                CONTROL_PT * scale,
+                                |painter, rect, ink| {
+                                    crate::ui::icons::view(painter, rect, ink, view);
+                                },
+                            )
                         });
                         if !available {
                             response.inner.clone().on_hover_text(
@@ -1826,9 +1841,11 @@ mod tests {
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
-        // The tone the screen's own style calls "selected" — the fill of the chosen surface chip.
-        let mut selection = egui::Color32::TRANSPARENT;
-        let mut frame = |screen: &mut StartScreen| {
+        // A frame of the screen, and with it the tone its own style calls "selected" — the fill of the
+        // chosen surface chip. Both are handed back together: the marker filter below needs a tone, and the
+        // tone belongs to the frame that drew it.
+        let frame = |screen: &mut StartScreen| {
+            let mut selection = egui::Color32::TRANSPARENT;
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(rect),
@@ -1840,7 +1857,7 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
-            output
+            (output, selection)
         };
         // The summary line as it is drawn: where it starts, and in which colour.
         let summary = |output: &egui::FullOutput, needle: &str| -> (f32, egui::Color32) {
@@ -1855,13 +1872,17 @@ mod tests {
                 })
                 .unwrap_or_else(|| panic!("no line containing {needle}"))
         };
-        // The marker as it was drawn: where its tip is, how tall it is, and in which colour.
-        let markers = |output: &egui::FullOutput| -> Vec<(egui::Pos2, f32, egui::Color32)> {
+        // The marker as it was drawn: where its tip is, how tall it is, and in which colour. Only the paths
+        // wearing the route row's own tone count: the chips of the surface and view rows are drawn with
+        // filled shapes too (the glider's triangle, the flag of the distance bar), and they are not markers.
+        let markers = |output: &egui::FullOutput,
+                       tone: egui::Color32|
+         -> Vec<(egui::Pos2, f32, egui::Color32)> {
             output
                 .shapes
                 .iter()
                 .filter_map(|clipped| match &clipped.shape {
-                    egui::Shape::Path(path) => {
+                    egui::Shape::Path(path) if path.fill == tone => {
                         let top = path.points.iter().map(|p| p.y).fold(f32::MAX, f32::min);
                         let bottom = path.points.iter().map(|p| p.y).fold(f32::MIN, f32::max);
                         Some((path.points[0], bottom - top, path.fill))
@@ -1873,7 +1894,7 @@ mod tests {
 
         // Nothing picked: the line says so, in the weak colour, and there is no marker.
         let _ = frame(&mut screen);
-        let output = frame(&mut screen);
+        let (output, tone) = frame(&mut screen);
         let (_, colour) = summary(&output, "no route picked yet");
         assert_ne!(
             colour,
@@ -1881,17 +1902,17 @@ mod tests {
             "nothing picked is not the ride"
         );
         assert!(
-            markers(&output).is_empty(),
+            markers(&output, tone).is_empty(),
             "and no marker is drawn in front of it"
         );
 
         // Picked: white, and the triangle sits to the left of the text.
         screen.choice = Some(Choice::Profile(&training::PROFILES[2]));
         let _ = frame(&mut screen);
-        let output = frame(&mut screen);
+        let (output, tone) = frame(&mut screen);
         let (x, colour) = summary(&output, training::PROFILES[2].name);
         assert_eq!(colour, egui::Color32::WHITE, "the picked route is white");
-        let marker = markers(&output);
+        let marker = markers(&output, tone);
         assert_eq!(marker.len(), 1, "one marker: {marker:?}");
         let (tip, height, colour) = marker[0];
         assert!(
@@ -1900,7 +1921,7 @@ mod tests {
             tip.x
         );
         assert_eq!(
-            colour, selection,
+            colour, tone,
             "it wears the same blue as the chosen surface chip — \"die gleiche Farbe … wie das blau der \
              Untergrundwahl\""
         );
@@ -3331,5 +3352,72 @@ mod tests {
         assert!(line.contains("crr 0.020"), "{line}");
         assert!(line.contains("+2.0 %"), "{line}");
         assert!(line.contains("difficulty 1.00"), "{line}");
+    }
+
+    /// The colour a non-text shape was drawn in. The two choice rows of the home screen paint no other
+    /// non-text shape, so counting the drawings by ink counts the pictograms.
+    fn ink_of(shape: &egui::Shape) -> Option<Color32> {
+        match shape {
+            egui::Shape::Circle(circle) if circle.fill != Color32::TRANSPARENT => Some(circle.fill),
+            egui::Shape::Circle(circle) => Some(circle.stroke.color),
+            egui::Shape::LineSegment { stroke, .. } => Some(stroke.color),
+            egui::Shape::Path(path) if path.fill != Color32::TRANSPARENT => Some(path.fill),
+            egui::Shape::Path(path) => match path.stroke.color {
+                egui::epaint::ColorMode::Solid(colour) => Some(colour),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Both choice rows carry their pictograms, each in the ink of **its own chip**: the chosen chip's
+    /// drawing in the selection ink, the others in the resting ink — and the chip that cannot be pressed
+    /// (the map, until a route with a place is picked) faded along with its chip.
+    #[test]
+    fn the_surface_and_view_rows_carry_their_icons() {
+        let (config, path, _library, _shelf) = scratch("chip-icons");
+        let screen_rect =
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let ctx = egui::Context::default();
+        let mut screen = StartScreen::new(&config, &path, None, None);
+        // The inks are read from the `Ui` the page is drawn in — the same place the chips take them from.
+        let mut chosen = Color32::TRANSPARENT;
+        let mut resting = Color32::TRANSPARENT;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen_rect),
+                ..Default::default()
+            },
+            |ui| {
+                chosen = ui.visuals().selection.stroke.color;
+                resting = ui.visuals().widgets.inactive.fg_stroke.color;
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        let marks: Vec<Color32> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| ink_of(&clipped.shape))
+            .collect();
+
+        // The chosen surface and the chosen view (the distance bar, since a session without a place rides on
+        // it) are drawn in the selection ink.
+        assert!(
+            marks.iter().filter(|ink| **ink == chosen).count() >= 2,
+            "the chosen chips carry no pictogram in {chosen:?}: {marks:?}"
+        );
+        // And the five others in the resting ink of a chip.
+        assert!(
+            marks.iter().filter(|ink| **ink == resting).count() >= 4,
+            "the unchosen chips carry no pictogram in {resting:?}: {marks:?}"
+        );
+        // The map cannot be chosen yet, and its pictogram is faded with its chip rather than drawn at full
+        // strength.
+        assert!(
+            marks.iter().any(|ink| ink.a() < 255),
+            "the pictogram of a chip that cannot be pressed is not faded: {marks:?}"
+        );
     }
 }

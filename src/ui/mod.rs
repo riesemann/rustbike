@@ -9,6 +9,7 @@ pub mod dialog;
 pub mod distance;
 pub mod glider;
 pub mod history;
+pub mod icons;
 pub mod map;
 pub mod overlay;
 pub mod profile;

@@ -23,7 +23,10 @@
 //! Colours are the palette from the project note, not Bootstrap's blue.
 
 use egui::style::{WidgetVisuals, Widgets};
-use egui::{Color32, CornerRadius, Response, Stroke, Style, TextStyle, Ui, Vec2, WidgetText};
+use egui::{
+    Color32, CornerRadius, Id, Painter, Rect, Response, Stroke, Style, TextStyle, Ui, Vec2,
+    WidgetText,
+};
 
 /// `#FBCF15` — the primary surface. The same amber the compact HUD gives the speed.
 pub const AMBER: Color32 = Color32::from_rgb(0xFB, 0xCF, 0x15);
@@ -354,6 +357,48 @@ pub fn button_enabled(
     .inner
 }
 
+/// The one custom cell a chip's icon is painted into.
+///
+/// Constant on purpose: a custom atom is matched **inside the layout it was handed to**, not in a global
+/// table (egui's own checkbox reserves its box with a single constant id too), so the name only has to be
+/// unique within one chip.
+const CHIP_ICON_CELL: &str = "rustbike::chip-icon";
+
+/// A choice as a **chip with a pictogram in front of its label** — the surface and the view row of the home
+/// screen.
+///
+/// egui's `selectable_label` cannot carry a drawing, and a chip rebuilt by hand would drift from every other
+/// control of the page (its padding, its radius, the amber of "chosen", its hover, its disabled look). So the
+/// icon is a **custom cell inside egui's own button** ([`egui::Atom::custom`], the way egui's checkbox
+/// reserves the cell for its box) and is painted once the layout has placed it, in the very ink egui draws
+/// the chip's label with ([`Style::interact_selectable`]: the selection tone when the chip is chosen, the
+/// resting tone otherwise — whatever style the page runs under). Fading a chip that cannot be pressed is
+/// egui's own doing: it fades the painter, and the drawing fades with it.
+///
+/// `icon_size` is the icon's box in points, and `icon` paints into the rect it is handed (see
+/// [`crate::ui::icons`]).
+pub fn chip(
+    ui: &mut Ui,
+    selected: bool,
+    label: egui::RichText,
+    icon_size: f32,
+    icon: impl FnOnce(&Painter, Rect, Color32),
+) -> Response {
+    let cell = Id::new(CHIP_ICON_CELL);
+    let atoms = (egui::Atom::custom(cell, Vec2::splat(icon_size)), label);
+    let response = egui::Button::selectable(selected, atoms).atom_ui(ui);
+    if let Some(rect) = response.rect(cell)
+        && ui.is_rect_visible(rect)
+    {
+        let ink = ui
+            .style()
+            .interact_selectable(&response, selected)
+            .text_color();
+        icon(ui.painter(), rect, ink);
+    }
+    response.response
+}
+
 /// The way out of a page, in the same place on every page: the outlined button beside the page's
 /// own action, labelled with the key it mirrors.
 ///
@@ -646,6 +691,72 @@ mod tests {
         assert_ne!(
             FIELD_BG, INK,
             "a field is its own surface, not the plate beside it"
+        );
+    }
+
+    /// A chip hands its pictogram a cell of its own, **inside** the chip: the box it was promised, within the
+    /// button's own rect — so the drawing has somewhere to stand that is not the label.
+    #[test]
+    fn a_chip_hands_its_icon_a_cell_inside_its_own_box() {
+        let mut cell = egui::Rect::NOTHING;
+        let mut whole = egui::Rect::NOTHING;
+        run(|ui| {
+            scoped(ui, ROOT_PT, |ui| {
+                whole = chip(
+                    ui,
+                    true,
+                    egui::RichText::new("1 street").size(CONTROL_PT),
+                    CONTROL_PT,
+                    |_, rect, _| cell = rect,
+                )
+                .rect;
+            });
+        });
+
+        assert!(
+            (cell.width() - CONTROL_PT).abs() < 0.5 && (cell.height() - CONTROL_PT).abs() < 0.5,
+            "the icon was promised a box of {CONTROL_PT} pt and got {cell:?}"
+        );
+        assert!(
+            whole.contains_rect(cell),
+            "the pictogram stands outside its own chip: {cell:?} in {whole:?}"
+        );
+        assert!(
+            whole.width() > cell.width() && whole.height() > cell.height(),
+            "a chip is a chip: the label and its padding have to be there too, {whole:?} around {cell:?}"
+        );
+    }
+
+    /// The pictogram is drawn in the ink of **its own chip**, never in one of its own: the dark ink on the
+    /// amber of a chosen chip, the muted grey on the navy of the others. (A chip that cannot be pressed is
+    /// faded by the `Ui` itself, so the colour does not change with that.)
+    #[test]
+    fn the_icon_is_drawn_in_the_ink_of_its_chip() {
+        let ink_of = |selected: bool| {
+            let mut ink = None;
+            run(|ui| {
+                scoped(ui, ROOT_PT, |ui| {
+                    chip(
+                        ui,
+                        selected,
+                        egui::RichText::new("1 street").size(CONTROL_PT),
+                        CONTROL_PT,
+                        |_, _, drawn| ink = Some(drawn),
+                    );
+                });
+            });
+            ink.expect("the chip has to place its icon in the frame it is drawn")
+        };
+
+        assert_eq!(
+            ink_of(true),
+            INK,
+            "a chosen chip is amber, and the ink on the amber is the dark one"
+        );
+        assert_eq!(
+            ink_of(false),
+            GREY,
+            "an unchosen chip is navy, and its ink is the muted grey"
         );
     }
 

@@ -20,7 +20,9 @@ and the view, start**.
   "this is the one" is one colour on the whole screen. Until something is picked it says so in the weak grey of a field label,
   and *Start ride* is not enabled.
 * **Surface** — which surface the ride is ridden on (`1` street, `2` gravel, `3` mtb). It is a
-  setting, not a filter: it decides how much resistance the surface costs.
+  setting, not a filter: it decides how much resistance the surface costs. Each chip carries a small
+  **pictogram** in front of its name — a road, a scatter of stones, a mountain profile — drawn rather than
+  loaded (see below).
 * **View** — what the ride will *look* like: **Map** (the route's own place), **Distance** (the ride as
   one line with its kilometres), **Arcade** (a cabinet's neon floor, [arcade-view.md](arcade-view.md)) or
   **Glider** (a side-scroller flown by the watts, [glider-view.md](glider-view.md)).
@@ -29,7 +31,10 @@ and the view, start**.
   a file is picked. The choice is written to the config when it changes, so the next ride starts with the
   view this one was watched in, and `v` in the ride changes it there (see
   [ride-view.md](ride-view.md)). The line under the chips says which view the ride will actually use and
-  what it shows.
+  what it shows. Each chip carries its own pictogram, so the two rows are told apart at a glance: a **pin**
+  for the map, a **bar with its kilometres and the finish flag** for the distance, the **floor running out
+  to its vanishing point with the sun on the horizon** for the arcade, and the **glider's own triangle** for
+  the glider.
 * **Difficulty** — `+` and `-` scale the route's gradient before it is sent to the trainer.
 * **The foot**: **Start ride** (the amber button, `enter`) on the left — it begins the ride once a
   route is picked — and what is about the *app* rather than about this ride at the right end:
@@ -49,6 +54,12 @@ and the view, start**.
 | `h` | the history ([history.md](history.md)) — the third way to a route |
 | `c` | the settings page ([settings-page.md](settings-page.md)) — the only place routes are imported |
 | `esc` / `q` | quit — it asks first |
+
+**The pictograms are drawn, not loaded** (`src/ui/icons.rs`). egui's default fonts have no glyph for a road,
+a stone or a mountain — the same reason the route marker and the glider's triangle are shapes — and an SVG
+would drag a vector rasterizer into the binary to draw seven small lines. A drawing also takes its size and
+its colour from the chip it stands in, so it stays sharp at every `text_scale`, is drawn in the same ink as
+the chip's own label, and fades with a chip that cannot be pressed.
 
 **Where its data comes from**
 

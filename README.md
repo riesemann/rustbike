@@ -431,6 +431,14 @@ The three ways to a route stand **together in the content** — the ride list is
 route you have already ridden is a route you can pick up again — and the **foot** carries the ride
 itself beside the page's own controls (Config, Quit), as it does on every other page of the app.
 
+The **surface** and **view** rows carry a **pictogram** in front of each name — a road, a scatter of stones
+and a mountain profile for the three surfaces, a pin, a distance bar, the arcade floor and the glider
+itself for the four views. They are **painted, not images**: egui's default fonts have no glyph for any of
+them (the same reason the route marker and the glider are shapes), an SVG would pull a vector rasterizer
+into the binary to draw seven lines, and a drawing takes its size and its colour from the chip it stands in
+— so it stays sharp at every `text_scale`, wears the ink of the chip's own label, and fades with a chip that
+cannot be pressed.
+
 Two decisions belong before a ride rather than inside it — **which route**, and **what you are riding it
 on** — and this is where both are made. Nothing is ridden off this screen by being *highlighted*: a route
 becomes the ride by being picked on its own page and named here, which is why the amber button waits.
