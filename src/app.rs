@@ -2514,6 +2514,16 @@ impl RustbikeApp {
         if self.overlay == on {
             return;
         }
+        // A box is never answered in the HUD — it is small, borderless, and with `overlay_passthrough` it
+        // does not take the mouse at all, so a question asked there could neither be read nor clicked. The
+        // rule holds in both directions: `screens` gives the window back when a box goes up in the HUD, and
+        // the HUD is not entered while one is up.
+        if on && self.dialog.is_some() {
+            self.note(
+                "overlay: not the HUD - a box is up, and a box is not answered in the HUD".into(),
+            );
+            return;
+        }
         if !on {
             // Leaving: keep the size the rider gave the HUD, then give the window back the size it
             // had before the HUD took it.
@@ -2986,7 +2996,11 @@ impl RustbikeApp {
             .unwrap_or(DialogAction::None);
 
         self.screens(ui);
-        self.answer_dialog(&ctx, answered);
+        // The HUD never answers a box: a box raised while the mode is on has already handed the window back
+        // in `screens`, and waiting one frame keeps the box out of the small window it was raised in.
+        if !self.overlay {
+            self.answer_dialog(&ctx, answered);
+        }
     }
 
     /// The two things a box can be answered with, in the order the frame needs them: what the keys said
@@ -3029,6 +3043,17 @@ impl RustbikeApp {
         self.nudge_window_size(&ctx);
         self.sync_window(&ctx);
         self.track_window_size(&ctx);
+
+        // A box that went up while the HUD was on gets the window back before it is drawn. The case that
+        // happens by itself is the ride ending — the finish asks whether the ride is kept — and it is the
+        // report: "wenn die Fahrt im HUD-View beendet wird, muss in den Fenstermodus zurückgesprungen werden,
+        // damit man den Dialog bedienen kann". So the switch is made here and the frame is left without
+        // drawing the HUD; the box is drawn in the next frame, in the window that is on its way back.
+        if self.overlay && self.dialog.is_some() {
+            self.set_overlay(&ctx, false);
+            self.note("overlay: the HUD gave the window back - a box is up".into());
+            return;
+        }
 
         // The compact HUD is the whole window while it is up: the point of the mode is a few
         // numbers over something else, and the map's tiles have no business being fetched
@@ -4881,6 +4906,97 @@ mod tests {
                 ))),
             "and for the fixed corner, so a drifting window manager cannot walk it out: {:?}",
             back.commands
+        );
+    }
+
+    /// A ride that ends in the HUD **gives the window back**: the finish asks whether the ride is kept, and a
+    /// box is not answered in the HUD — it is small, borderless, and with `overlay_passthrough` it does not take
+    /// the mouse at all. The rider's report: "wenn die Fahrt im HUD-View beendet wird, muss in den Fenstermodus
+    /// zurückgesprungen werden, damit man den Dialog bedienen kann".
+    #[test]
+    fn the_ride_ending_in_the_hud_gives_the_window_back() {
+        let mut root = Root::new(
+            test_config("hud-ride-ends"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                overlay: true,
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+        assert!(app.overlay, "the ride starts in the HUD");
+
+        let ctx = egui::Context::default();
+        let full = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1600.0, 900.0));
+        let hud = egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(app.config.ui.overlay_width, app.config.ui.overlay_height),
+        );
+        // The HUD is up, the window is the HUD's, and nothing is asked of it.
+        let _ = ride_frame(&ctx, hud, &mut app);
+        assert!(app.overlay);
+
+        // The ride ends — by hand (`e`), or because the route ran out. The engine says so at once; the question
+        // whether the ride is kept comes with the next frame.
+        app.engine.finish();
+        let back = ride_frame(&ctx, full, &mut app);
+        assert!(
+            app.dialog.is_some(),
+            "the finish asks whether the ride is kept"
+        );
+        assert!(!app.overlay, "the HUD gives the window back for the box");
+        assert!(
+            back.commands
+                .contains(&egui::ViewportCommand::Decorations(true)),
+            "and the window is decorated again, the way the full view wears it: {:?}",
+            back.commands
+        );
+        assert!(
+            !back
+                .commands
+                .iter()
+                .any(|command| matches!(command, egui::ViewportCommand::MousePassthrough(true))),
+            "with the mouse back: a box in a click-through window cannot be pressed: {:?}",
+            back.commands
+        );
+    }
+
+    /// And the other direction of the same rule: the HUD is **not** entered while a box is up. `t` is the key
+    /// the rider would press, and it must not put a question into a window that cannot answer it.
+    #[test]
+    fn the_hud_is_not_entered_while_a_box_is_up() {
+        let mut root = Root::new(
+            test_config("hud-box-up"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+        assert!(!app.overlay);
+
+        let ctx = egui::Context::default();
+        let full = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1600.0, 900.0));
+
+        // A box is standing: the same one the end of a ride raises.
+        app.dialog = Some((
+            crate::ui::dialog::Dialog::question("Save ride?", "5.05 km in 1:41", "OK", "Discard"),
+            Ask::Save,
+        ));
+        let asked = ride_frame(&ctx, full, &mut app);
+        assert!(
+            app.dialog.is_some(),
+            "the box is up: {:?}",
+            asked.commands.len()
+        );
+
+        // `t`, and the HUD stays away.
+        app.set_overlay(&ctx, true);
+        assert!(
+            !app.overlay,
+            "a box is not answered in the HUD, so the HUD is not entered while one is up"
         );
     }
 
