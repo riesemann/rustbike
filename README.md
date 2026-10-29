@@ -10,13 +10,14 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.5.0** — the ride path (M1–M3) and the M4 surface are in: the recorder with its
+**0.5.1** — the ride path (M1–M3) and the M4 surface are in: the recorder with its
 summary and end screen, the history list, the best-time comparison with the reference
 marker on the map, the home screen (route library, import, the surface **and the view**
 the ride is watched in, **training profiles** — virtual sessions that need no shifting —
 and a settings page for the constants), the four views (**Map**, **Distance**, **Arcade**
 and **Glider**), and the **compact HUD** for laying over a video, which now carries the
-route and your place on it under its numbers.
+route and your place on it under its numbers — and it steps aside whenever a box goes up, so the
+finish's question (whether the ride is kept) is answered in the full window and not in the HUD.
 Verified on one bike: a full ride of 33:46 over the whole route, 1358 accepted slope
 updates, shifting used all the way through. M5 (Strava upload) and M6 (Windows/macOS)
 are still ahead; what this version does *not* deliver is listed under *Known
