@@ -58,7 +58,15 @@ const DRAG_SENT_ID: &str = "rustbike-overlay-drag-sent";
 pub const BIG_CELLS: usize = 6;
 /// The smallest the HUD may be dragged to: below this the five cannot be read anyway.
 pub const MIN_W: f32 = 260.0;
-pub const MIN_H: f32 = 96.0;
+/// The smallest HUD the rider can drag the window to — the numbers, the small line, and a strip of profile
+/// under them that is still a strip. A window that could not hold the strip would leave the rider with the
+/// progress line missing and no reason why.
+pub const MIN_H: f32 = 150.0;
+/// The progress strip under the numbers: the air above it, and the room it takes — whatever is left, within
+/// these two ends. Taller than this and it stops being a glance and starts being the ride view.
+const STRIP_GAP: f32 = 6.0;
+const STRIP_LEAST_H: f32 = 14.0;
+const STRIP_MOST_H: f32 = 90.0;
 /// The narrowest a cell may get before the row breaks instead of squeezing: below this the
 /// numbers start to collide, and a second row is the better answer.
 const MIN_CELL_W: f32 = 90.0;
@@ -89,6 +97,17 @@ pub struct Cell {
     pub emphasise: bool,
     /// A smaller line under the value — the gear's metres per crank turn.
     pub note: Option<String>,
+}
+
+/// What the HUD's strip under the numbers is drawn from: the ride's own profile, how steep its colours may get,
+/// and where the rider is on it.
+pub struct ProfileStrip<'a> {
+    pub profile: &'a crate::route::profile::ElevationProfile,
+    pub steep_max_pct: f64,
+    pub playhead_m: f64,
+    /// The same choice the ride view's panel makes: a route from a file is a place, so the strip draws its
+    /// elevation; a built-in session is defined by its stretches, so it draws the gradient on the fixed axis.
+    pub view: crate::ui::profile::View,
 }
 
 /// What the HUD shows, gathered from the ride.
@@ -301,7 +320,9 @@ fn handle_rects(area: Rect, hole: Rect) -> Vec<Rect> {
 /// Draw the HUD into the whole window. Returns `true` when the rider asked for the full view
 /// back — the small button in the corner is the escape hatch that has to exist, because a
 /// click-through window cannot be left by clicking on it.
-pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
+///
+/// `strip` is the progress line under the numbers; `None` draws a HUD of numbers only.
+pub fn show(ui: &mut egui::Ui, hud: &Hud, strip: Option<&ProfileStrip>) -> bool {
     let mut leave = false;
     // The plate **is** the window: painted here instead of by a `Frame`, because a frame takes its
     // size from its content — and then the plate ends above the window's bottom edge (leaving a
@@ -374,6 +395,24 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud) -> bool {
                         .collect::<Vec<_>>()
                         .join("   ·   ");
                     ui.label(egui::RichText::new(line).weak().size(REST_SIZE));
+                }
+
+                // The progress line, under the numbers: the ride's own profile with a marker where the rider is.
+                // It takes whatever room the window has left, so a HUD the rider has dragged small shows a thin
+                // strip rather than none — and the mode's own minimum is what keeps it worth looking at.
+                if let Some(strip) = strip {
+                    let room = ui.available_height() - STRIP_GAP;
+                    if room >= STRIP_LEAST_H {
+                        ui.add_space(STRIP_GAP);
+                        crate::ui::profile::strip(
+                            ui,
+                            strip.profile,
+                            strip.steep_max_pct,
+                            Some(strip.playhead_m),
+                            strip.view,
+                            room.min(STRIP_MOST_H),
+                        );
+                    }
                 }
             });
         },
@@ -452,7 +491,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                assert!(!show(ui, hud), "the way back was not clicked");
+                assert!(!show(ui, hud, None), "the way back was not clicked");
             },
         );
         output.textures_delta.clear();
@@ -657,6 +696,85 @@ mod tests {
     /// One drag is one `StartDrag`, not one per frame — and a press on a label drags too. Both
     /// were bugs: a repeated `StartDrag` re-grabs the pointer and the window cannot be put down
     /// again, and a handle registered *before* the content is not hit where the text is.
+    /// The progress strip goes **under the numbers** and takes the room the window has left: with it a HUD
+    /// shows the ride's own profile and where the rider is on it, without it nothing about the HUD changes.
+    #[test]
+    fn the_progress_strip_sits_under_the_numbers() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(660.0, 180.0));
+        let profile = crate::route::profile::ElevationProfile::from_route(
+            &crate::training::route(
+                crate::training::PROFILES
+                    .iter()
+                    .find(|profile| profile.name.starts_with("Climb"))
+                    .expect("the climb is built in"),
+            ),
+            &crate::config::Profile::default(),
+        );
+        let strip = ProfileStrip {
+            profile: &profile,
+            steep_max_pct: 8.0,
+            playhead_m: 5_000.0,
+            view: crate::ui::profile::View::Gradient,
+        };
+        let frame = |with_strip: bool| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(
+                        !show(ui, &hud(), if with_strip { Some(&strip) } else { None }),
+                        "the way back was not clicked"
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let plates = |output: &egui::FullOutput| -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect) if rect.fill == crate::ui::profile::PLATE => {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        assert!(
+            plates(&frame(false)).is_empty(),
+            "a HUD without a strip draws no strip"
+        );
+        let with = frame(true);
+        let strip_rect = plates(&with).first().copied().expect("the strip is drawn");
+        assert!(
+            strip_rect.width() > 600.0 && strip_rect.height() >= STRIP_LEAST_H,
+            "the strip spans the HUD and is worth looking at: {strip_rect:?}"
+        );
+        // Under the numbers: every word the HUD sets stands above the strip, and the marker is on it.
+        for clipped in &with.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                assert!(
+                    text.visual_bounding_rect().max.y <= strip_rect.min.y + 1.0,
+                    "a line of the HUD is written over the strip: {:?} against {:?}",
+                    text.visual_bounding_rect(),
+                    strip_rect
+                );
+            }
+        }
+        assert!(
+            with.shapes.iter().any(|clipped| matches!(&clipped.shape,
+                egui::Shape::LineSegment { stroke, .. }
+                    if stroke.color == crate::ui::profile::PLAYHEAD_COLOR)),
+            "and the rider is marked on it"
+        );
+    }
+
     #[test]
     fn dragging_asks_the_compositor_once_per_press_and_from_anywhere_on_the_plate() {
         let ctx = egui::Context::default();
@@ -676,7 +794,7 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                assert!(!show(ui, &hud), "the way back was not clicked");
+                assert!(!show(ui, &hud, None), "the way back was not clicked");
             });
             let asked = output
                 .viewport_output

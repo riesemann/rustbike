@@ -2784,7 +2784,20 @@ impl RustbikeApp {
             distance_m: self.engine.position_m(),
             units: Units::from_name(&self.config.ui.units),
         };
-        if crate::ui::overlay::show(ui, &hud) {
+        // The progress line under the numbers: the same profile strip the ride view's own panel draws, in the
+        // same view (a file is a place, a session is its stretches) — so "how much is left of this climb" is
+        // answered in the HUD exactly as it is in the full view, only smaller.
+        let strip = crate::ui::overlay::ProfileStrip {
+            profile: &self.profile,
+            steep_max_pct: self.config.profile.steep_max_pct,
+            playhead_m: self.engine.position_m(),
+            view: if self.profile_ride {
+                profile_view::View::Gradient
+            } else {
+                profile_view::View::Elevation
+            },
+        };
+        if crate::ui::overlay::show(ui, &hud, Some(&strip)) {
             self.set_overlay(&ctx, false);
         }
     }
@@ -4131,6 +4144,8 @@ mod tests {
     /// handed back to the test.
     struct Frame {
         rects: Vec<egui::epaint::RectShape>,
+        /// Every line the frame drew — a playhead, a road's edge, a table's rule.
+        segments: Vec<(egui::Pos2, egui::Pos2, egui::Stroke)>,
         commands: Vec<egui::ViewportCommand>,
     }
 
@@ -4151,6 +4166,16 @@ mod tests {
                 .iter()
                 .filter_map(|clipped| match &clipped.shape {
                     egui::Shape::Rect(shape) => Some(shape.clone()),
+                    _ => None,
+                })
+                .collect(),
+            segments: output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::LineSegment { points, stroke } => {
+                        Some((points[0], points[1], *stroke))
+                    }
                     _ => None,
                 })
                 .collect(),
@@ -4625,6 +4650,55 @@ mod tests {
         assert!(
             straight_ride.minimap.is_none(),
             "and a generated line has no shape, so no corner map either"
+        );
+    }
+
+    /// The compact HUD carries the ride's progress: the profile strip under the numbers, with a marker where
+    /// the rider is — the one thing a HUD of numbers alone could not say.
+    #[test]
+    fn the_compact_hud_shows_the_ride_along_its_route() {
+        let mut root = Root::new(
+            test_config("hud-strip"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+
+        let ctx = egui::Context::default();
+        let hud = egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(
+                app.config.ui.overlay_width.max(crate::ui::overlay::MIN_W),
+                app.config.ui.overlay_height.max(crate::ui::overlay::MIN_H),
+            ),
+        );
+        let _ = ride_frame(&ctx, hud, &mut app);
+        app.set_overlay(&ctx, true);
+        let shown = ride_frame(&ctx, hud, &mut app);
+
+        let plate = shown
+            .rects
+            .iter()
+            .find(|rect| rect.fill == profile_view::PLATE)
+            .map(|rect| rect.rect)
+            .expect("the HUD draws the ride's profile");
+        assert!(
+            plate.min.y > hud.height() * 0.5,
+            "under the numbers, not over them: {plate:?} in {hud:?}"
+        );
+        assert!(
+            plate.width() >= hud.width() * 0.8,
+            "and across the HUD: {plate:?} in {hud:?}"
+        );
+        assert!(
+            shown
+                .segments
+                .iter()
+                .any(|(_, _, stroke)| stroke.color == profile_view::PLAYHEAD_COLOR),
+            "with the rider's marker on it"
         );
     }
 

@@ -27,6 +27,9 @@ use crate::route::profile::{ElevationProfile, ProfileReading, steepness};
 /// at a glance from the saddle. White also matches the line the shifting hint's
 /// excerpt draws at the wheels, so "where I am" is one signal in both views.
 pub const PLAYHEAD_COLOR: Color32 = Color32::WHITE;
+/// What a profile is drawn on: the panel's strip and the compact HUD's strip alike, so the two read as the same
+/// instrument.
+pub const PLATE: Color32 = Color32::from_gray(28);
 
 /// What `show` reports back: the widget response plus the reading under the
 /// pointer, so the caller can drive a map marker from the same position.
@@ -134,6 +137,173 @@ pub fn gradient_color(steepness: f32) -> Color32 {
 ///
 /// `playhead_m` marks the position the ride currently shows, so the strip moves
 /// with the bike instead of only reacting to the pointer.
+/// Where a profile's picture is drawn, and how its two axes map into it.
+///
+/// One owner for the mappings every part of the picture shares — the columns, the outline, the playhead and the
+/// hover readout — because the ride's panel and the compact HUD's strip draw the same picture into rectangles
+/// of very different sizes, and a second copy of `distance → x` is how the two would come to disagree.
+#[derive(Clone, Copy)]
+struct Geometry {
+    plot: Rect,
+    total_m: f64,
+    min_ele_m: f64,
+    max_ele_m: f64,
+    span_m: f64,
+    /// The line that means "level" in the gradient view.
+    flat_y: f32,
+    view: View,
+}
+
+impl Geometry {
+    fn of(plot: Rect, profile: &ElevationProfile, view: View) -> Self {
+        let min_ele_m = profile.min_elevation_m.unwrap_or(0.0);
+        let max_ele_m = profile.max_elevation_m.unwrap_or(0.0);
+        Self {
+            plot,
+            // Never divide by zero on a perfectly flat track.
+            total_m: profile.total_distance_m.max(1.0),
+            min_ele_m,
+            max_ele_m,
+            span_m: (max_ele_m - min_ele_m).max(1.0),
+            flat_y: plot.max.y - gradient_position(0.0) * plot.height(),
+            view,
+        }
+    }
+
+    fn x_of(&self, distance_m: f64) -> f32 {
+        self.plot.min.x + (distance_m / self.total_m) as f32 * self.plot.width()
+    }
+
+    fn y_of(&self, elevation_m: f64) -> f32 {
+        self.plot.max.y
+            - ((elevation_m - self.min_ele_m) / self.span_m) as f32 * self.plot.height() * 0.9
+    }
+
+    /// The line a column grows from.
+    fn base_y(&self) -> f32 {
+        match self.view {
+            View::Elevation => self.plot.max.y,
+            View::Gradient => self.flat_y,
+        }
+    }
+
+    /// The top of a reading's column. The elevation view grows each column from the bottom of the plot; the
+    /// gradient view grows it up *and* down from the flat line, which is the one line on the picture that means
+    /// "level" — so a downhill stretch is drawn downhill.
+    fn top_of(&self, elevation_m: f64, gradient_pct: f64) -> f32 {
+        match self.view {
+            View::Elevation => self.y_of(elevation_m),
+            View::Gradient => {
+                self.plot.max.y - gradient_position(gradient_pct) * self.plot.height()
+            }
+        }
+    }
+}
+
+/// The picture itself: the coloured columns, the outline of the track (per segment, never across a break) and
+/// the playhead where the rider is.
+///
+/// The caller owns the rectangle and whatever it puts around it — axes, a legend, labels, or nothing at all.
+fn picture(
+    painter: &egui::Painter,
+    geometry: &Geometry,
+    profile: &ElevationProfile,
+    steep_max_pct: f64,
+    playhead_m: Option<f64>,
+) {
+    let plot = geometry.plot;
+    // --- the coloured profile, one column per pixel -------------------------
+    let columns = plot.width().max(1.0) as usize;
+    for column in 0..columns {
+        let frac = (column as f32 + 0.5) / columns as f32;
+        let Some(reading) = profile.at_distance(frac as f64 * geometry.total_m) else {
+            continue;
+        };
+        let x = plot.min.x + frac * plot.width();
+        let y = geometry.top_of(reading.elevation_m, reading.gradient_pct);
+        let base = geometry.base_y();
+        let color = gradient_color(steepness(reading.gradient_pct, steep_max_pct));
+        painter.rect_filled(
+            Rect::from_min_max(pos2(x, y.min(base)), pos2(x + 1.0, y.max(base))),
+            0.0,
+            color,
+        );
+    }
+
+    // --- outline, per segment (never across a break) ------------------------
+    let mut current: Vec<egui::Pos2> = Vec::new();
+    let mut current_segment = profile.samples[0].segment;
+    for sample in &profile.samples {
+        if sample.segment != current_segment {
+            if current.len() >= 2 {
+                painter.add(Shape::line(
+                    current.clone(),
+                    Stroke::new(1.0, Color32::from_gray(200)),
+                ));
+            }
+            current.clear();
+            current_segment = sample.segment;
+        }
+        current.push(pos2(
+            geometry.x_of(sample.distance_m),
+            geometry.top_of(sample.elevation_m, sample.gradient_pct),
+        ));
+    }
+    if current.len() >= 2 {
+        painter.add(Shape::line(
+            current,
+            Stroke::new(1.0, Color32::from_gray(200)),
+        ));
+    }
+
+    // --- playhead (where the ride is) --------------------------------------
+    if let Some(distance) = playhead_m.filter(|d| (0.0..=geometry.total_m).contains(d)) {
+        let x = geometry.x_of(distance);
+        painter.add(Shape::line_segment(
+            [pos2(x, plot.min.y), pos2(x, plot.max.y)],
+            Stroke::new(2.0, PLAYHEAD_COLOR),
+        ));
+        if let Some(reading) = profile.at_distance(distance) {
+            painter.circle_filled(
+                pos2(
+                    x,
+                    geometry.top_of(reading.elevation_m, reading.gradient_pct),
+                ),
+                4.0,
+                PLAYHEAD_COLOR,
+            );
+        }
+    }
+}
+
+/// The same picture in a strip, for the compact HUD: no axes, no legend, no labels, and the profile fills the
+/// strip from edge to edge.
+///
+/// At a few dozen pixels tall the labels would be the only thing left of the profile — and what the rider reads
+/// from a HUD is two things: the shape of what is coming, and where they are on it.
+pub fn strip(
+    ui: &mut Ui,
+    profile: &ElevationProfile,
+    steep_max_pct: f64,
+    playhead_m: Option<f64>,
+    view: View,
+    height: f32,
+) {
+    // Nothing to draw is nothing at all: an empty plate on the HUD would be an instrument that says nothing.
+    if profile.is_empty() {
+        return;
+    }
+    let (rect, _response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    if rect.width() < 4.0 || rect.height() < 4.0 {
+        return;
+    }
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, PLATE);
+    let geometry = Geometry::of(rect, profile, view);
+    picture(&painter, &geometry, profile, steep_max_pct, playhead_m);
+}
+
 pub fn show(
     ui: &mut Ui,
     profile: &ElevationProfile,
@@ -147,7 +317,7 @@ pub fn show(
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
     let painter = ui.painter_at(rect);
 
-    painter.rect_filled(rect, 0.0, Color32::from_gray(28));
+    painter.rect_filled(rect, 0.0, PLATE);
 
     if profile.is_empty() {
         painter.text(
@@ -175,70 +345,9 @@ pub fn show(
         };
     }
 
-    let min_ele = profile.min_elevation_m.unwrap_or(0.0);
-    let max_ele = profile.max_elevation_m.unwrap_or(0.0);
-    // Never divide by zero on a perfectly flat track.
-    let span = (max_ele - min_ele).max(1.0);
-    let total = profile.total_distance_m.max(1.0);
-
-    let x_of = |d: f64| plot.min.x + (d / total) as f32 * plot.width();
-    let y_of = |ele: f64| plot.max.y - ((ele - min_ele) / span) as f32 * plot.height() * 0.9;
-
-    // Where a reading's edge is drawn, and from where. The elevation view grows each column from the
-    // bottom of the plot, the gradient view grows it up *and* down from the flat line, which is the
-    // one line on the picture that means "level" — so a downhill stretch is drawn downhill.
-    let top_of = |elevation_m: f64, gradient_pct: f64| match view {
-        View::Elevation => y_of(elevation_m),
-        View::Gradient => plot.max.y - gradient_position(gradient_pct) * plot.height(),
-    };
-    let flat_y = plot.max.y - gradient_position(0.0) * plot.height();
-    let base_y = match view {
-        View::Elevation => plot.max.y,
-        View::Gradient => flat_y,
-    };
-
-    // --- the coloured profile, one column per pixel -------------------------
-    let columns = plot.width().max(1.0) as usize;
-    for column in 0..columns {
-        let frac = (column as f32 + 0.5) / columns as f32;
-        let Some(reading) = profile.at_distance(frac as f64 * total) else {
-            continue;
-        };
-        let x = plot.min.x + frac * plot.width();
-        let y = top_of(reading.elevation_m, reading.gradient_pct);
-        let color = gradient_color(steepness(reading.gradient_pct, steep_max_pct));
-        painter.rect_filled(
-            Rect::from_min_max(pos2(x, y.min(base_y)), pos2(x + 1.0, y.max(base_y))),
-            0.0,
-            color,
-        );
-    }
-
-    // --- outline, per segment (never across a break) ------------------------
-    let mut current: Vec<egui::Pos2> = Vec::new();
-    let mut current_segment = profile.samples[0].segment;
-    for sample in &profile.samples {
-        if sample.segment != current_segment {
-            if current.len() >= 2 {
-                painter.add(Shape::line(
-                    current.clone(),
-                    Stroke::new(1.0, Color32::from_gray(200)),
-                ));
-            }
-            current.clear();
-            current_segment = sample.segment;
-        }
-        current.push(pos2(
-            x_of(sample.distance_m),
-            top_of(sample.elevation_m, sample.gradient_pct),
-        ));
-    }
-    if current.len() >= 2 {
-        painter.add(Shape::line(
-            current,
-            Stroke::new(1.0, Color32::from_gray(200)),
-        ));
-    }
+    // The picture itself is drawn from one place (`picture`), which the compact HUD's strip uses too.
+    let geometry = Geometry::of(plot, profile, view);
+    picture(&painter, &geometry, profile, steep_max_pct, playhead_m);
 
     // --- labels -------------------------------------------------------------
     match view {
@@ -246,14 +355,14 @@ pub fn show(
             painter.text(
                 pos2(rect.min.x + 8.0, plot.min.y - 2.0),
                 egui::Align2::LEFT_BOTTOM,
-                format!("{max_ele:.0} m"),
+                format!("{:.0} m", geometry.max_ele_m),
                 FontId::proportional(10.0),
                 Color32::from_gray(170),
             );
             painter.text(
                 pos2(rect.min.x + 8.0, plot.max.y + 2.0),
                 egui::Align2::LEFT_TOP,
-                format!("{min_ele:.0} m"),
+                format!("{:.0} m", geometry.min_ele_m),
                 FontId::proportional(10.0),
                 Color32::from_gray(170),
             );
@@ -276,11 +385,14 @@ pub fn show(
                 Color32::from_gray(170),
             );
             painter.line_segment(
-                [pos2(plot.min.x, flat_y), pos2(plot.max.x, flat_y)],
+                [
+                    pos2(plot.min.x, geometry.flat_y),
+                    pos2(plot.max.x, geometry.flat_y),
+                ],
                 Stroke::new(1.0, Color32::from_gray(70)),
             );
             painter.text(
-                pos2(plot.min.x + 4.0, flat_y - 2.0),
+                pos2(plot.min.x + 4.0, geometry.flat_y - 2.0),
                 egui::Align2::LEFT_BOTTOM,
                 "flat",
                 FontId::proportional(10.0),
@@ -291,7 +403,7 @@ pub fn show(
     painter.text(
         pos2(plot.max.x, plot.max.y + 2.0),
         egui::Align2::RIGHT_TOP,
-        format!("{:.1} km", total / 1000.0),
+        format!("{:.1} km", geometry.total_m / 1000.0),
         FontId::proportional(10.0),
         Color32::from_gray(170),
     );
@@ -340,38 +452,25 @@ pub fn show(
         Color32::from_gray(150),
     );
 
-    // --- playhead (where the ride is) --------------------------------------
-    if let Some(distance) = playhead_m.filter(|d| (0.0..=total).contains(d)) {
-        let x = x_of(distance);
-        painter.add(Shape::line_segment(
-            [pos2(x, plot.min.y), pos2(x, plot.max.y)],
-            Stroke::new(2.0, PLAYHEAD_COLOR),
-        ));
-        if let Some(reading) = profile.at_distance(distance) {
-            painter.circle_filled(
-                pos2(x, top_of(reading.elevation_m, reading.gradient_pct)),
-                4.0,
-                PLAYHEAD_COLOR,
-            );
-        }
-    }
-
     // --- hover readout -----------------------------------------------------
     let mut hovered = None;
     if let Some(pointer) = response.hover_pos()
         && plot.contains(pointer)
     {
         let frac = ((pointer.x - plot.min.x) / plot.width()).clamp(0.0, 1.0);
-        let distance = frac as f64 * total;
+        let distance = frac as f64 * geometry.total_m;
         if let Some(reading) = profile.at_distance(distance) {
             hovered = Some(reading);
-            let x = x_of(distance);
+            let x = geometry.x_of(distance);
             painter.add(Shape::line_segment(
                 [pos2(x, plot.min.y), pos2(x, plot.max.y)],
                 Stroke::new(1.0, Color32::from_white_alpha(120)),
             ));
             painter.circle_filled(
-                pos2(x, top_of(reading.elevation_m, reading.gradient_pct)),
+                pos2(
+                    x,
+                    geometry.top_of(reading.elevation_m, reading.gradient_pct),
+                ),
                 3.0,
                 Color32::WHITE,
             );
@@ -458,6 +557,91 @@ mod tests {
 
     fn profile_of(training: &crate::training::TrainingProfile) -> ElevationProfile {
         ElevationProfile::from_route(&crate::training::route(training), &ProfileConfig::default())
+    }
+
+    /// The HUD's strip is the same picture as the panel's, in a strip and with nothing around it: the coloured
+    /// columns and the playhead — and not one label, because at a strip's height a label would be the only
+    /// thing left of the profile.
+    #[test]
+    fn the_strip_draws_the_picture_and_no_labels() {
+        let profile = profile_of(
+            crate::training::PROFILES
+                .iter()
+                .find(|profile| profile.name.starts_with("Climb"))
+                .expect("the climb is built in"),
+        );
+        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(600.0, 46.0));
+        let ctx = egui::Context::default();
+        let drawn = |profile: &ElevationProfile, playhead_m: f64| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(area),
+                    ..Default::default()
+                },
+                |ui| {
+                    strip(
+                        ui,
+                        profile,
+                        8.0,
+                        Some(playhead_m),
+                        View::Gradient,
+                        area.height(),
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+
+        // The plate is the strip's own rectangle, filled edge to edge, and nothing on it carries a word.
+        let output = drawn(&profile, 5_000.0);
+        let plate = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.fill == PLATE => Some(rect.rect),
+                _ => None,
+            })
+            .expect("the strip has a plate");
+        assert_eq!(plate, area, "the strip fills the room it was given");
+        assert!(
+            !output
+                .shapes
+                .iter()
+                .any(|clipped| matches!(clipped.shape, egui::Shape::Text(_))),
+            "a strip this tall carries no labels"
+        );
+        let columns = output
+            .shapes
+            .iter()
+            .filter(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Rect(rect)
+                    if (rect.rect.width() - 1.0).abs() < 0.01 && rect.fill != PLATE)
+            })
+            .count();
+        assert!(columns > 500, "the profile fills the strip: {columns}");
+        let playhead = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::LineSegment { points, stroke } if stroke.color == PLAYHEAD_COLOR => {
+                    Some(points[0].x)
+                }
+                _ => None,
+            })
+            .expect("the rider's marker");
+        assert!(
+            (playhead - area.center().x).abs() < 2.0,
+            "halfway along a 10 km route is halfway across the strip: {playhead}"
+        );
+
+        // A ride with no elevation data draws nothing at all: a plate that says nothing is worse than none.
+        let none = drawn(&ElevationProfile::default(), 0.0);
+        assert!(
+            none.shapes.is_empty(),
+            "an empty profile is no strip: {:?}",
+            none.shapes.len()
+        );
     }
 
     #[test]

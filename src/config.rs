@@ -206,7 +206,7 @@ impl Config {
              side_panel_width = {}  # width of the right-hand \"what is ahead\" column\n\
              keep_awake = {}   # hold the screen awake while riding\n\
              overlay_width = {}   # compact HUD (`T` in the ride, or --overlay)\n\
-             overlay_height = {}\n\
+             overlay_height = {}  # the numbers, the small line under them and the profile strip\n\
              overlay_passthrough = {}   # mouse through the **whole window**: the HUD cannot be dragged or clicked then, and `T` is the only way out. No switch on the settings page\n\
              \n\
              [paths]\n\
@@ -869,7 +869,9 @@ impl Default for Ui {
             view: View::default(),
             side_panel_width: 340.0,
             overlay_width: 660.0,
-            overlay_height: 130.0,
+            // The six cells, the small line under them and a strip of profile below that: 150 is the
+            // minimum window the overlay mode keeps, and this is a size that gives the strip room.
+            overlay_height: 180.0,
             overlay_passthrough: false,
             keep_awake: true,
         }
