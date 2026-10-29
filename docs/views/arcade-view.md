@@ -7,6 +7,10 @@ route, the same gradient on the trainer, the same recording. `a` again brings th
 <!-- screenshot: docs/views/screenshots/arcade-view.png -->
 
 ```
+    +---------+
+    |    /\   |          <- the corner map: the whole route, and a dot where you are
+    |   /  .  |
+    +---------+
                        sun on the horizon
     ________________________|________________________   <- horizon
                             /\
@@ -68,6 +72,20 @@ Two things about how it moves:
 
 Nothing is smoothed here on purpose — the sun moves with the metres, so a fast bend carries it quickly and a
 gentle one lets it drift.
+
+## The corner map
+
+Top left, an arcade cabinet's little map of the level: **the whole ride's route** with a dot where you are on
+it, and nothing else.
+
+* The whole route, **north-up** — the same ride looks the same every time it is ridden, and what the corner map
+  is read for is the shape of the ride and how much of it is left, not which way the handlebars point. The dot
+  only moves as you do.
+* The plate keeps the **route's own proportions**: a long straight ride is a long thin plate, not a squashed
+  square. It is drawn before the scanlines, so the bars of the screen run across it — it belongs to the picture
+  and not to the glass in front of it.
+* It is drawn where there is a **shape** to draw. A built-in session's generated line runs across fields that
+  mean nothing, so that ride gets no corner map — the same rule that disables its *Map* chip.
 
 ## The floor runs on metres, not on a clock
 
