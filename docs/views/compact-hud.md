@@ -27,8 +27,9 @@ out**: a window at the whole work area cannot be resized by a client request —
 state — so a HUD that only asked for a smaller size would open across the whole work area. The mode asks for its size **and** its state, and the state on its own: a desktop can take the size
 and keep the maximized state, and a window like that is small, answers no move hand-over and drifts a
 little with every switch. The full view asks to be put in a fixed corner (50, 50) on the way back — a
-request Wayland ignores, because a Wayland client cannot place its own window; a window rule with a
-forced position is what does it there. What the desktop holds at another size or state is named in the
+request Wayland ignores, because a Wayland client can neither set nor read its own position there. A
+window rule does it: *Position → **Force** → Yes*, not *Apply initially* — an initial rule is defeated by
+the next placement, while a forced one is re-applied continuously. What the desktop holds at another size or state is named in the
 footer rather than given up on in silence.
 If you resize it by hand, that size is written back into the config and the full view gets your
 previous size back on the way out. The numbers inside scale with `[ui] text_scale`; how

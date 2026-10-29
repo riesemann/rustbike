@@ -249,12 +249,21 @@ desktop and no size request moves it, so the HUD is let out of the maximized sta
 asks for it again — `t` costs you neither your window's size nor your maximized window. The state is
 asked for **on its own**, not tied to the size: a desktop can take the size and keep the state, and a
 window like that is the right size, answers no move hand-over and drifts a little with every switch.
-Which is also why the full view **asks to be put back in a fixed corner** (`50, 50`). Honest about the
-backend: under Wayland that last request is a no-op — a Wayland client cannot place its own window,
-`winit`'s `set_outer_position` is an empty function body — and a window rule is what does it there
-(*Position → Force → Apply initially*, on the same window title the note below uses); an X11 session
-does what it says. Whatever the desktop holds differently is named in the footer, with the size and
-the state it kept.
+Which is also why the full view **asks to be put back in a fixed corner** (`50, 50`).
+
+Honest about the backend, because this is the one thing the app cannot do under Wayland: it can neither
+**set** nor even **read** its own position there — `winit`'s Wayland `set_outer_position` is an empty
+function body ("Not possible on Wayland") and a Wayland client has no way to ask where it is. On X11 the
+request does what it says. On Wayland a window rule does it — the same rule as above, one row lower:
+
+    System Settings → Window Management → Window Rules → New
+      Window title · is · rustbike          (a second rule for rustbike overlay, if you want the HUD fixed too)
+      Position        → Force → Yes         50, 50
+
+**Force**, not *Apply initially*: an initial rule is applied once when the window appears, and the desktop's
+own placement (a window it has just resized is nudged back inside the work area) wins on the next switch —
+which is exactly the drift. *Force* is re-applied continuously, so the window stays where you put it.
+Whatever the desktop holds differently is named in the footer, with the size and the state it kept.
 
 A value the ride does not report is *absent* rather than zero: a ride without a chest strap
 has no heart-rate entry in the small line. The five keep their place either way, with a dash —
