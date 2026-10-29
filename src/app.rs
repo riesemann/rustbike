@@ -2619,14 +2619,10 @@ impl RustbikeApp {
         } else if self.full_maximized {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
         }
-        // Only a size the window does not already have: asking again is not free — a compositor that
-        // re-applies a size may re-decide the window's place with it (see `nudge_window_size`).
-        if let Some(size) = size {
-            let have = Self::window_size_now(ctx);
-            if have.is_none_or(|have| (have - size).length() > 2.0) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-            }
-        }
+        // The size itself is asked for by [`Self::nudge_window_size`], which repeats it and constrains it;
+        // asking here as well sent the same `InnerSize` twice in the switch frame, and a compositor that
+        // applies a size again is free to re-decide the window's place with it. Only the floor belongs to
+        // the switch (`release_window_constraints` above), because it has to be down *before* the size.
         if !overlay {
             // And where the full view should sit: a fixed corner, so a window manager that lets the window
             // drift with every switch cannot walk it out of the work area over a few of them.
@@ -4579,6 +4575,102 @@ mod tests {
                 .contains(&egui::ViewportCommand::Maximized(true)),
             "a window that was not maximized is not maximized by us: {:?}",
             out.commands
+        );
+    }
+
+    /// A mode switch asks for its floor, its state, its frame state, its title and its size — and nothing
+    /// else, **once**. Two things this pins, both learned from a real report:
+    ///
+    /// * the same `InnerSize` was sent twice in the switch frame (once by the switch, once by the loop that
+    ///   repeats and constrains it), and a compositor that applies a size again is free to re-decide where
+    ///   the window goes with it — the rider's window walked a little with every switch;
+    /// * once the window *is* where the mode wants it, the app asks for **nothing at all** while riding: no
+    ///   size, no constraint, no state. Anything asked for here is a chance for the compositor to move the
+    ///   window, and the app cannot even see the position on Wayland to notice.
+    #[test]
+    fn a_mode_switch_asks_once_and_a_settled_mode_asks_for_nothing() {
+        let mut root = Root::new(
+            test_config("settled-asks-nothing"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+        let ctx = egui::Context::default();
+        let big = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1272.0, 688.0));
+        let hud = egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(app.config.ui.overlay_width, app.config.ui.overlay_height),
+        );
+
+        // Every command that is about the window, as opposed to egui's own housekeeping (a `SetTheme` on the
+        // first frame, and the like).
+        let window_commands = |commands: &[egui::ViewportCommand]| -> Vec<String> {
+            commands
+                .iter()
+                .filter(|command| {
+                    matches!(
+                        command,
+                        egui::ViewportCommand::InnerSize(_)
+                            | egui::ViewportCommand::MinInnerSize(_)
+                            | egui::ViewportCommand::MaxInnerSize(_)
+                            | egui::ViewportCommand::OuterPosition(_)
+                            | egui::ViewportCommand::Maximized(_)
+                            | egui::ViewportCommand::Decorations(_)
+                            | egui::ViewportCommand::WindowLevel(_)
+                            | egui::ViewportCommand::Title(_)
+                            | egui::ViewportCommand::MousePassthrough(_)
+                            | egui::ViewportCommand::StartDrag
+                    )
+                })
+                .map(|command| format!("{command:?}"))
+                .collect()
+        };
+
+        // The ride itself asks for nothing.
+        let idle = ride_frame(&ctx, big, &mut app);
+        assert!(
+            window_commands(&idle.commands).is_empty(),
+            "an idle frame: {:?}",
+            window_commands(&idle.commands)
+        );
+
+        app.set_overlay(&ctx, true);
+        let switching = ride_frame(&ctx, big, &mut app);
+        assert_eq!(
+            switching
+                .commands
+                .iter()
+                .filter(|command| matches!(command, egui::ViewportCommand::InnerSize(_)))
+                .count(),
+            1,
+            "the switch frame asks for its size once, not twice: {:?}",
+            switching.commands
+        );
+
+        // The HUD has its size: the app has nothing left to ask for, and says nothing about the window
+        // while the rider rides.
+        let _ = ride_frame(&ctx, hud, &mut app);
+        let settled = ride_frame(&ctx, hud, &mut app);
+        assert!(
+            window_commands(&settled.commands).is_empty(),
+            "a settled HUD asks for nothing about the window: {:?}",
+            window_commands(&settled.commands)
+        );
+
+        // And the way back asks for its size once as well.
+        app.set_overlay(&ctx, false);
+        let back = ride_frame(&ctx, hud, &mut app);
+        assert_eq!(
+            back.commands
+                .iter()
+                .filter(|command| matches!(command, egui::ViewportCommand::InnerSize(_)))
+                .count(),
+            1,
+            "the way back asks for its size once: {:?}",
+            back.commands
         );
     }
 
