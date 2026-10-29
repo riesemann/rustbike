@@ -44,9 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where the track has a break there is nothing to measure, so the road keeps the direction it had. "Straight
   ahead" is the direction the rider is travelling, measured over the navigation view's own window, so the
   picture is the turn rather than a picture of a compass. **And the sun travels**: it stands at the azimuth the
-  ride began on, and a route that turns carries it across the sky — a 120° turn takes it from the middle to the
-  edge, more takes it off the screen, and once the rider has come round far enough it re-enters from the other
-  side, because the turn is measured the short way round. The lines are bolted to
+  ride began on and carries across the sky as the route turns — the *other* way from the road, because a camera
+  that turns right swings the world left (`sun_offset_deg`, the sign that was wrong once). The arc it crosses is
+  a wide one (300° from edge to edge), so a bend drifts it a tenth of the picture rather than sweeping it a
+  quarter; off the screen takes the better part of a half-circle, and once the rider has come round far enough
+  it re-enters from the other side, because the turn is measured the short way round. The lines are bolted to
   the ground every 2.5 m and **the distance ridden is what moves them**, so the floor rushes when the rider
   pushes and freezes when the pedals stop — no animation of its own, and a picture that cannot disagree with
   the trainer. Every five kilometres a sign with that kilometre on it (`_ / 5 \ _`) stands on the road,

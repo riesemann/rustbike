@@ -52,13 +52,22 @@ keeps the direction it had instead of leaping to whatever the next piece of the 
 ## The sun travels across the sky
 
 The sun stands at the azimuth the ride **began** on, so it starts straight ahead — and then it is a place,
-not a decoration of the middle: as the route turns, it travels across the picture. A 120° turn carries it
-from the middle to the edge, and a route that turns further takes it off the screen altogether. When you
-have come round far enough it **re-enters from the other side**: the turn is measured the short way round,
-so passing the far side of the sky flips which edge it is off, instead of sliding back across the middle.
+not a decoration of the middle.
 
-Nothing is smoothed here on purpose — the sun moves with the metres, so a fast bend sweeps it quickly and a
-gentle one drifts it.
+Two things about how it moves:
+
+* **The other way from the road.** A camera that turns right swings the *world* left, so a right-hand bend puts
+  the road on the right of the picture and the sun on the left. (The road is drawn at `bearing − heading`, the
+  sun at `azimuth − heading`; getting those two the same way round is the mistake to look for.)
+* **It drifts, it does not sweep.** The arc it crosses is deliberately wide — 300° from one edge of the picture
+  to the other — so a 30° bend moves it a tenth of the way across, not a quarter. Off the screen takes a turn
+  of the better part of a half-circle, and when you have come round far enough it **re-enters from the other
+  side**: the turn is measured the short way round, so passing the far side of the sky flips which edge it is
+  off, instead of sliding back across the middle. That fold happens at 180°, always while the sun is off the
+  picture — which is why the arc stops short of a half-circle either way.
+
+Nothing is smoothed here on purpose — the sun moves with the metres, so a fast bend carries it quickly and a
+gentle one lets it drift.
 
 ## The floor runs on metres, not on a clock
 
