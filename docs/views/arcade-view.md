@@ -15,7 +15,50 @@ route, the same gradient on the trainer, the same recording. `a` again brings th
                          /      \
    _____________________/________\_____________________
    ^ floor lines: the nearer, the thicker and brighter
+
+      ...and with a bend in the route, the whole picture follows it:
+
+    _______________________|_________________________
+                            \
+                             \____
+                                  \____            <- the road, its edges and its lanes
+                                       \____          bend together; the sun has
+                                            \____     travelled off towards the edge
+   ______________________________________________\___
 ```
+
+## The road follows your route
+
+The road is not a straight wedge: it takes the course of the track you picked. Every four metres ahead the
+view is told **how far the road lies to the side**, in metres, measured from the route's own coordinates —
+so a bend in the route is a bend in the picture, and a route that runs straight ahead gives exactly the
+wedge it always did.
+
+Two things follow from that, and both are deliberate:
+
+* **The camera is you.** "Straight ahead" means the direction *you* are travelling, measured over the same
+  window the navigation view uses for its arrow. So the picture is the turn rather than a picture of a
+  compass, and once you are round the bend and pointing along it, the road ahead is straight ahead again.
+* **Everything on the floor bends with it** — the road's fill, its two bright edges, the lanes of the
+  grid, the signs and the roadside shapes are all drawn through the same cross-sections, so nothing can
+  disagree with the road it stands on. Only the floor *lines* stay level across the picture, however the
+  road bends: they are the floor, and the rush of them is what reads as speed.
+
+The road still ends exactly ten pixels below the horizon; on a bend that far end simply stands to the side,
+which is what a corner looks like from the saddle. Where the track has a break in it (a route recorded in
+two pieces, or the last metres past the end of the route) there is nothing left to measure, so the road
+keeps the direction it had instead of leaping to whatever the next piece of the track is doing.
+
+## The sun travels across the sky
+
+The sun stands at the azimuth the ride **began** on, so it starts straight ahead — and then it is a place,
+not a decoration of the middle: as the route turns, it travels across the picture. A 120° turn carries it
+from the middle to the edge, and a route that turns further takes it off the screen altogether. When you
+have come round far enough it **re-enters from the other side**: the turn is measured the short way round,
+so passing the far side of the sky flips which edge it is off, instead of sliding back across the middle.
+
+Nothing is smoothed here on purpose — the sun moves with the metres, so a fast bend sweeps it quickly and a
+gentle one drifts it.
 
 ## The floor runs on metres, not on a clock
 
@@ -34,9 +77,11 @@ the whole picture is built from the horizon's own place, the floor, the road and
 and stay in agreement.
 
 The road's two edges meet **ten pixels below** the horizon — on the line itself the road reads as a triangle
-glued to the sky, and at two pixels it still touched the horizon's own glow. That point is not placed by hand: it is the distance whose projection lands exactly there
-(`ground_h * NEAR_M / 2`), so the edges keep their slope and stay on the same projection as the floor and the
-signs. The floor's lanes hang from the same point.
+glued to the sky, and at two pixels it still touched the horizon's own glow. That point is not placed by hand:
+it is the distance whose projection lands exactly there (`ground_h * NEAR_M / ROAD_VANISHING_DROP`, ten
+pixels), so the edges keep their slope and stay on the same projection as the floor and the signs. On a road
+that runs straight ahead the floor's lanes run into that same point; on a bend the edges *and* the lanes are
+drawn through the cross-sections the road itself is drawn from, so the grid bends with it.
 
 The perspective is one projection used for everything — the road's edges, the lines, the signs: a point
 `z` metres ahead stands `near / z` of the way from the horizon down to the near edge of the ground, where
@@ -103,3 +148,6 @@ and disabled, and the ride falls back to *Distance*. That rule lives in one plac
 A training profile has no place behind it and a file does, but both have a distance — which is all this view
 needs. On a profile it is the natural companion to the distance bar it replaces; on a route it is the other
 way of watching the same ride go by.
+
+The one visible difference: a profile's generated line runs **dead straight**, so there is no bend to draw
+and no turn for the sun to travel — that is the route, not a limitation of the view.

@@ -650,6 +650,16 @@ freezes when the pedals stop. That is the whole difference between a picture of 
    ^ floor lines every 2.5 m: the nearer, the thicker and brighter
 ```
 
+- **The road follows the route.** Its course ahead is measured off the track the rider picked, four metres at
+  a time, so a bend in the route is a bend in the picture — the road, its edges, the grid's lanes, the signs
+  and the roadside shapes all bend together, and a route that runs straight ahead gives the plain wedge it
+  always did. "Straight ahead" is the direction the rider is travelling (measured over the navigation view's
+  own window), so the picture is the turn rather than a picture of a compass. The floor *lines* stay level
+  across the picture however the road bends: they are the floor, and the rush of them is what reads as speed.
+- **And the sun travels.** It stands at the azimuth the ride began on — straight ahead at the start — and a
+  route that turns carries it across the sky: a 120° turn takes it from the middle to the edge, a longer one
+  off the screen, and once the rider has come round far enough it re-enters **from the other side** (the turn
+  is measured the short way round, so it never slides back across the middle).
 - **Every five kilometres** a sign stands on the road with that kilometre on it, in the shape the request
   drew: `_ / 5 \ _`. It appears small at the horizon, grows, and flies out under the rider's feet — the
   number on it is the mark being reached, not the distance ridden. The bottom of the screen says how far
