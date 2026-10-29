@@ -244,9 +244,12 @@ size it had before the HUD took over. The size is remembered in `[ui]
 overlay_width` / `overlay_height` — 660 x 180 out of the box — which is written back when the
 full view returns, the same way a resistance tuned by feel is.
 
-**A mode switch asks for a size *and* a state.** A window at the whole work area is held there by the
-desktop and no size request moves it, so the HUD is let out of the maximized state and the way back
-asks for it again — `t` costs you neither your window's size nor your maximized window. The state is
+**A mode switch asks for a size *and* a state.** A window at the whole work area — or at the whole screen —
+is held there by the desktop and no size request moves it, so the HUD is let out of the **maximized** and the
+**fullscreen** state, and the way back asks for both again: `t` costs you neither your window's size nor your
+maximized or fullscreen window. Both states are *read* from the window's own report (the compositor's
+configure), which is what makes giving them back possible — a fullscreen you made in the desktop was never
+asked for by the app and would otherwise be gone after one trip into the HUD. The state is
 asked for **on its own**, not tied to the size: a desktop can take the size and keep the state, and a
 window like that is the right size, answers no move hand-over and drifts a little with every switch.
 Which is also why the full view **asks to be put back in a fixed corner** (`50, 50`).

@@ -82,6 +82,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   press — a request that waited until the pointer had moved arrived with a motion's serial and was dropped,
   so the HUD could no longer be moved by mouse. A press with no movement at all now hands it over in the same
   frame, which is what the protocol asks for.
+- **The fullscreen state is left for the HUD and given back afterwards.** Fullscreen is the other state that
+  holds a window at a size of its own — and the one the app never asked for, since a fullscreen made in the
+  desktop is between the rider and his window manager. `winit` reports it from the compositor's configure just
+  like the maximized state, so it can be read: the HUD leaves it (it cannot be small otherwise, and a size
+  request does not move a fullscreen window), the retry loop keeps asking while it is still in it, and the way
+  back asks for it again — a trip into the HUD no longer costs the rider his fullscreen window, and the window
+  no longer walks out of the screen when he switches back and forth in one.
 - **The same size is no longer asked for twice per switch, and a settled mode asks for nothing.** The switch
   frame carried two `InnerSize` commands (the switch's own and the loop's, which repeats and constrains it), and
   the loop kept re-sending the size and its constraint on frames where they were already right. A compositor

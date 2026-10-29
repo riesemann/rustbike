@@ -22,11 +22,15 @@ returns at the size it had before.
 
 **Its size** is `[ui] overlay_width` / `overlay_height` (small on purpose, 660×180 by default — six cells,
 the small line and the profile strip). Its minimum is 150 px tall, which is what keeps the strip readable
-when you drag the window small. **A maximized window is left on the way in and asked for again on the way
-out**: a window at the whole work area cannot be resized by a client request — the desktop holds it in that
-state — so a HUD that only asked for a smaller size would open across the whole work area. The mode asks for
-its size **and** its state, and the state on its own: a desktop can take the size and keep the maximized state,
-and a window like that is small, answers no move hand-over and drifts a little with every switch.
+when you drag the window small.
+
+**A mode switch asks for a size *and* a state** — the state on its own. A window the desktop holds at the whole
+work area, or at the whole screen, cannot be resized by a client request at all, so a HUD that only asked for a
+smaller size would open across the whole screen: the switch leaves the **maximized** and the **fullscreen**
+state for the HUD and asks for both back on the way out. Both are read from the compositor's own configure,
+which is what makes giving them back possible — a fullscreen the rider made in the desktop was never asked for
+by the app. And the state is asked for separately from the size, because a desktop can take the size and keep
+the state: such a window is small, answers no move hand-over and drifts a little with every switch.
 
 A switch asks for its size **once**, and a mode that has arrived asks for **nothing at all** while the ride
 runs: every request is a chance for the desktop to move the window, and under Wayland the app can neither read
