@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] - 2026-10-29
 
 ### Added
 
@@ -70,10 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   road reads as a triangle glued to the sky, and at two it still touched the horizon's glow), and abstract
   **neon shapes drive past beside it** — a triangle, a diamond, a circle and a cross on slots bolted to the
   distance, chosen by a hash of the slot, so the same stretch holds the same shapes on every ride, and the **horizon walks with the gradient** — a tenth of the picture either
-  way, eased over a few seconds rather than snapping with the route — the readouts stand clear of the road
-  instead of on it, and the first sign is the fifth kilometre: the start of a ride is not a mark anybody
-  met. — it is a view, not a mode, and the ride,
-  the trainer and the recording are untouched.
+  way, eased over a few seconds rather than snapping with the route; the readouts stand clear of the road
+  instead of on it, and the first sign is the fifth kilometre, because the start of a ride is not a mark
+  anybody met. It is a view, not a mode: the ride, the trainer and the recording are untouched.
 
 ### Fixed
 
@@ -82,45 +81,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   press — a request that waited until the pointer had moved arrived with a motion's serial and was dropped,
   so the HUD could no longer be moved by mouse. A press with no movement at all now hands it over in the same
   frame, which is what the protocol asks for.
-- **A state request no longer travels with a size request.** A client size request is what takes a window
-  *out* of a state of the desktop's, and the app sent both in the same batch: the fullscreen (or maximized)
-  state it had just asked for was undone by its own size request in the same breath. That is why a fullscreen
-  window needed several `t` presses to come back — and each such round trip made the desktop restore a
-  geometry, which is the window walking a little with every switch. A switch that asks for a state now asks
-  for nothing else (no size, no ceiling, no place): the state owns the geometry. A test holds it for both
-  states, and another checks that a switch with no such state still asks for the size and the fixed corner.
-- **The fullscreen state is left for the HUD and given back afterwards.** Fullscreen is the other state that
-  holds a window at a size of its own — and the one the app never asked for, since a fullscreen made in the
-  desktop is between the rider and his window manager. `winit` reports it from the compositor's configure just
-  like the maximized state, so it can be read: the HUD leaves it (it cannot be small otherwise, and a size
-  request does not move a fullscreen window), the retry loop keeps asking while it is still in it, and the way
-  back asks for it again — a trip into the HUD no longer costs the rider his fullscreen window, and the window
-  no longer walks out of the screen when he switches back and forth in one.
-- **The same size is no longer asked for twice per switch, and a settled mode asks for nothing.** The switch
-  frame carried two `InnerSize` commands (the switch's own and the loop's, which repeats and constrains it), and
-  the loop kept re-sending the size and its constraint on frames where they were already right. A compositor
-  that applies a size again is free to re-decide *where* the window goes with it, which is what makes a window
-  near an edge walk a little on every switch. A test now holds both: a switch asks once, and a mode that has
-  arrived sends nothing about the window at all.
-- **A mode's *state* is asked for on its own, not tied to its size.** A desktop can take the size a mode
-  switch asks for and keep the window maximized: it is then the right size but answers no move hand-over, and
-  it walks a little with every switch. The switch now keeps asking for the state until the window is in the one
-  the mode wants — out of it in the HUD, the rider's own in the full view — and a mode that is only right in
-  one of the two does not count as settled.
-- **The compact HUD no longer inherits the size of a maximized window.** A window at the whole work
-  area cannot be resized by asking: the maximized state is what the compositor holds it in, and a size
-  request — even the ceiling a mode switch uses — does not move it, so `t` used to open the HUD across the
-  whole work area (a window smaller than the work area was never affected). The switch into the HUD now
-  **leaves that state first** and asks for it back on the way out, so the rider keeps both his size and his
-  maximized window. And when the window manager holds the window somewhere else anyway — a tiled window is
-  the other way to get there — the footer says which size it kept and which one the mode wanted, instead of
-  giving up silently.
+- **The HUD's window, and the states a desktop holds a window in.** A maximized or fullscreen window cannot
+  be resized by asking — the desktop holds it in that state, and a client size request does not move it — so
+  `t` used to open the HUD across the whole work area, and a fullscreen window was gone for good. The switch
+  now leaves **both** of those states for the HUD and asks for both back on the way out; it asks for a state
+  **on its own**, never in the same batch as a size, because a size request is exactly what takes a window
+  *out* of such a state; and it counts a mode as arrived only when the size and both states are right. It also
+  asks for **nothing that is already true**: the switch frame carried its size twice and the retry loop kept
+  re-sending size and constraint on frames where they matched — every redundant request is a chance for the
+  desktop to re-decide where the window goes. A desktop that holds the window somewhere else is named in the
+  footer, with the size and the state it kept, instead of being given up on in silence.
 
 ### Changed
 
-- **The full view comes back to a fixed corner** (`50, 50`), so a desktop that lets the window drift with
-  every mode switch cannot walk it out of the work area over a few of them. Under Wayland the request is a
-  no-op — a Wayland client cannot place its own window — and the README says which window rule does it.
+- **A mode switch no longer tries to hold a place.** The full view asks to come back to a fixed corner
+  (`50, 50`), which an X11 session honours; under Wayland a client can neither set nor read its own position,
+  so the request is a no-op there and a **window rule** is what keeps the HUD where it was put. Measured while
+  chasing exactly that drift: it is a window's **size** that lets a desktop move it on a switch, not the frame
+  it wears — with the HUD dragged out to the full view's size, nothing walks. An app-side fix would have to
+  keep the window's size constant (the HUD as a plate inside a window of the ride's size, its size and place in
+  the config instead of a dragged window corner), which costs the mouse on the plate wherever the window is
+  click-through — so the rule is the answer, and the README says which one.
 - **The surface and view chips carry a pictogram, an edge, and more air between them.** One drawing per
   option: a road, a scatter of stones and a mountain profile for the three surfaces, and a pin, a distance
   bar with its kilometres and a finish flag, the arcade floor running out to its vanishing point with the sun
@@ -196,13 +177,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   than pushing off the window. The strip goes through one helper (`ui::style::foot_panel`) that also
   asks for the frame that settles it, so a page never stays on screen with its own foot cut off. The
   settings page's *Save* moved out of its header into that strip, next to the new *Import routes*.
-
-### Fixed
-
-- **The end screen's way out named a page that no longer exists.** The button read *Routes (b)*, from
-  before the start screen became a home screen; it now says *Back to the start page (b)*.
-- **A letter typed into a settings field is no longer a command.** `s`, `i` and `q` only act while no
-  text field has the keyboard — typing a path used to save (and now would have imported) mid-word.
 
 ## [0.4.0] - 2026-10-24
 
