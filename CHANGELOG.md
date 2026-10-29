@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A ride that ends in the compact HUD gives the window back.** The finish asks whether the ride is kept, and
+  that box cannot be answered in the HUD: it is small, borderless, and with `overlay_passthrough` it does not
+  take the mouse at all — the question sat in a window the rider could not read or click. The same rule now
+  holds in the other direction too: the HUD is not entered while a box is up (`t` says so and stays in the full
+  view). The switch is one frame: the frame that raises the box leaves the HUD and draws nothing of it, and the
+  box appears in the window that is on its way back — sized, decorated and taking the mouse again.
+
 ## [0.5.0] - 2026-10-29
 
 ### Added

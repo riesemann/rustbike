@@ -242,7 +242,9 @@ KWin's defaults, **Alt + right mouse button drag** resizes it and **Alt + left**
 plate is also a drag handle for moving, and the hand-over goes out with the **press** — an
 interactive move carries the serial of the input event that triggered it, so a request that waited
 until the pointer had moved would be dropped. `t` or **Full view** brings the full view back at the
-size it had before the HUD took over. The size is remembered in `[ui]
+size it had before the HUD took over — and **no box is answered in the HUD**: when one goes up while the mode
+is on (the ride finishing asks whether the ride is kept), the window comes back first, and the HUD is not
+entered while a box is standing. The size is remembered in `[ui]
 overlay_width` / `overlay_height` — 660 x 180 out of the box — which is written back when the
 full view returns, the same way a resistance tuned by feel is.
 

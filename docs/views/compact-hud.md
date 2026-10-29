@@ -56,6 +56,12 @@ another window (`set_window_level` is an empty body too) — so a separate small
 ride window in the way, possibly on top of it. All four exist on X11; on Wayland the mode is a resize of the
 one window, and a place of your own is a window rule.
 
+**No box is answered in the HUD.** It is small, borderless and — with `overlay_passthrough` — does not take the
+mouse at all, so a question asked there could neither be read nor clicked. The rule holds both ways: when a box
+goes up while the mode is on (the ride finishing is the case that happens by itself — the finish asks whether
+the ride is kept), the window comes back first and the box is drawn in it; and `t` does not put the ride into the
+HUD while a box is standing. The HUD you come back to is the one you left: same size, same place.
+
 **Putting it over a video** — the app does the first half, the desktop the second:
 
 * The HUD is a borderless window, so your desktop resizes and moves it: with KWin's defaults,
