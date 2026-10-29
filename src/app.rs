@@ -2667,9 +2667,11 @@ impl RustbikeApp {
         // asking here as well sent the same `InnerSize` twice in the switch frame, and a compositor that
         // applies a size again is free to re-decide the window's place with it. Only the floor belongs to
         // the switch (`release_window_constraints` above), because it has to be down *before* the size.
-        if !overlay {
+        if !overlay && !self.full_maximized && !self.full_fullscreen {
             // And where the full view should sit: a fixed corner, so a window manager that lets the window
-            // drift with every switch cannot walk it out of the work area over a few of them.
+            // drift with every switch cannot walk it out of the work area over a few of them. Only when no
+            // state of the desktop's owns the geometry — a fullscreen window has no place of its own, and
+            // asking for one next to a state request is one more thing in the same batch.
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(FULL_VIEW_CORNER));
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!overlay));
@@ -2731,12 +2733,12 @@ impl RustbikeApp {
         };
         // Where the mode wants it: let go of both constraints and give the mode's own floor back, so
         // the rider can size the window himself again. The state belongs to it: a window in the wrong state
-        // is not the window the mode asked for, even when its numbers happen to fit.
-        if (current.x - asked.x).abs() <= 2.0
-            && (current.y - asked.y).abs() <= 2.0
-            && maximized == wants_maximized
-            && fullscreen == wants_fullscreen
-        {
+        // is not the window the mode asked for, even when its numbers happen to fit — and when a state of the
+        // desktop's *owns* the geometry (maximized, fullscreen), the size is the desktop's too, so the numbers
+        // the app remembers are not what it should look at.
+        let size_is_up = (current.x - asked.x).abs() <= 2.0 && (current.y - asked.y).abs() <= 2.0;
+        let state_is_up = maximized == wants_maximized && fullscreen == wants_fullscreen;
+        if state_is_up && (wants_maximized || wants_fullscreen || size_is_up) {
             self.note(format!(
                 "window: {:.0}x{:.0}{}{}, what the mode asked for is up",
                 current.x,
@@ -2761,7 +2763,16 @@ impl RustbikeApp {
         // it resizes inside the work area, and a window near an edge walks a little with every re-application
         // ("das HUD wandert wieder beim wechseln"). The **state** above is asked for on its own and is not
         // part of this, so a window that is the right size but in the wrong state is not resized for it.
-        if (current.x - asked.x).abs() > 2.0 || (current.y - asked.y).abs() > 2.0 {
+        // **Never together with a state of the desktop's own.** A client size request on a maximized or
+        // fullscreen window is what takes it *out* of that state, so asking for both in one batch means our own
+        // size request undoes the state we asked for in the same breath — which is why the rider needed several
+        // switches to get his fullscreen window back, and why every switch walked the window a little: the
+        // desktop entered the state, our size pulled it out, and it restored a geometry on the way. The state is
+        // the request; the size is not.
+        if !wants_maximized
+            && !wants_fullscreen
+            && ((current.x - asked.x).abs() > 2.0 || (current.y - asked.y).abs() > 2.0)
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(asked));
             if current.x < asked.x - 1.0 || current.y < asked.y - 1.0 {
                 ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(asked));
@@ -2777,10 +2788,10 @@ impl RustbikeApp {
             // Out of frames and still not there: say so, instead of leaving the rider with a window he did
             // not ask for and no reason why. A window the compositor holds — tiled, or maximized in a state
             // `winit` cannot see — can only be released by the rider himself.
-            if (current.x - asked.x).abs() > 8.0
-                || (current.y - asked.y).abs() > 8.0
-                || maximized != wants_maximized
-                || fullscreen != wants_fullscreen
+            if (!wants_maximized
+                && !wants_fullscreen
+                && ((current.x - asked.x).abs() > 8.0 || (current.y - asked.y).abs() > 8.0))
+                || !state_is_up
             {
                 let state = |maximized: bool, fullscreen: bool| {
                     format!(
@@ -4278,6 +4289,26 @@ mod tests {
         let nothing = RideSummary::default();
         assert_eq!(summary_line(Units::Metric, &nothing), "");
     }
+    /// The commands that ask a window for a **geometry of its own** — a size or a place. The ones that are not
+    /// here matter as much: `MaxInnerSize(INFINITY)` is *letting go* of a ceiling, and a state request is not a
+    /// geometry at all. A client size request is what takes a window out of a state of the desktop's, so the
+    /// two must never travel in the same batch.
+    fn geometry_commands(commands: &[egui::ViewportCommand]) -> Vec<String> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::ViewportCommand::InnerSize(size) => Some(format!("InnerSize({size:?})")),
+                egui::ViewportCommand::MaxInnerSize(size) if size.is_finite() => {
+                    Some(format!("MaxInnerSize({size:?})"))
+                }
+                egui::ViewportCommand::OuterPosition(pos) => {
+                    Some(format!("OuterPosition({pos:?})"))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// One frame of the ride view, with the window (and what the app asked the window manager for)
     /// handed back to the test.
     struct Frame {
@@ -4610,11 +4641,17 @@ mod tests {
             back.commands
         );
         assert!(
-            back.commands
+            geometry_commands(&back.commands).is_empty(),
+            "and no geometry with it: a client size request is what takes a window out of the state: {:?}",
+            geometry_commands(&back.commands)
+        );
+        assert!(
+            !back
+                .commands
                 .contains(&egui::ViewportCommand::OuterPosition(egui::pos2(
                     50.0, 50.0
                 ))),
-            "and for the fixed corner, so a drifting window manager cannot walk it out: {:?}",
+            "and *not* for a place: the maximized state owns the geometry on this way back: {:?}",
             back.commands
         );
         // A window that was never maximized is never maximized by the app: that state is the rider's.
@@ -4731,6 +4768,15 @@ mod tests {
             "the way back asks for the fullscreen he had: {:?}",
             back.commands
         );
+        // This is the bug his report named ("dann sind mehrere t's notwendig, bis ich wieder ein fullscreen
+        // window bekomme"): the same batch carried our own size request, which is what takes a window *out* of
+        // a state of the desktop's — so the fullscreen was undone in the breath that asked for it, and the
+        // desktop restored a geometry on the way, which is the walking.
+        assert!(
+            geometry_commands(&back.commands).is_empty(),
+            "and no size and no corner with it: {:?}",
+            geometry_commands(&back.commands)
+        );
     }
 
     /// A mode switch asks for its floor, its state, its frame state, its title and its size — and nothing
@@ -4815,7 +4861,8 @@ mod tests {
             window_commands(&settled.commands)
         );
 
-        // And the way back asks for its size once as well.
+        // And the way back asks for its size once as well — and for the fixed corner, because this window is
+        // in no state of the desktop's own, so the geometry is the app's to ask for.
         app.set_overlay(&ctx, false);
         let back = ride_frame(&ctx, hud, &mut app);
         assert_eq!(
@@ -4825,6 +4872,14 @@ mod tests {
                 .count(),
             1,
             "the way back asks for its size once: {:?}",
+            back.commands
+        );
+        assert!(
+            back.commands
+                .contains(&egui::ViewportCommand::OuterPosition(egui::pos2(
+                    50.0, 50.0
+                ))),
+            "and for the fixed corner, so a drifting window manager cannot walk it out: {:?}",
             back.commands
         );
     }
