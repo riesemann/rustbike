@@ -683,6 +683,10 @@ pub struct RustbikeApp {
     /// The view is stateless by design (it draws one frame from what it is told), so the memory lives with
     /// the ride.
     arcade_horizon: crate::ui::arcade::Horizon,
+    /// The azimuth the arcade view's sun stands at: pinned to the heading the ride began on, so the sun
+    /// starts straight ahead and travels across the sky as the route turns. `None` until a heading is
+    /// known — and again after a ride restarts, which is a new ride from the top of the route.
+    arcade_sun_deg: Option<f64>,
     /// The glider view's own flight: its altitude integrates over time, so it lives here where the frame's
     /// length is known, and the view paints it.
     flight: crate::ui::glider::Flight,
@@ -868,6 +872,7 @@ impl RustbikeApp {
         let mqtt = crate::mqtt::Publisher::start(&config.mqtt);
         let mut app = Self {
             arcade_horizon: crate::ui::arcade::Horizon::default(),
+            arcade_sun_deg: None,
             flight: crate::ui::glider::Flight::default(),
             mqtt,
             config,
@@ -1129,6 +1134,31 @@ impl RustbikeApp {
         self.map.tilt = self.config.nav.tilt.clamp(0.0, 8.0);
         self.map.anchor_from_top = self.config.nav.anchor.clamp(0.0, 1.0);
         self.map.center = reading.latlon;
+    }
+
+    /// The cabinet's camera: which way the rider is pointing, the road's course ahead, and where the sun
+    /// stands relative to it.
+    ///
+    /// The heading is the direction of travel over the same window the navigation view measures it over —
+    /// one heading in the app, so the map's arrow and the cabinet's road cannot disagree about a turn. The
+    /// sun's azimuth is pinned to the heading the ride began on, so it starts straight ahead and only
+    /// travels when the route turns (and a ride that starts again pins it again).
+    fn arcade_camera(&mut self) -> (f32, [f32; crate::ui::arcade::ROAD_SAMPLES]) {
+        let position = self.engine.position_m();
+        let Some(heading) = self
+            .profile
+            .heading_at(position, self.config.nav.heading_window_m)
+        else {
+            // No direction yet — the very start of a route whose first metres are shorter than the window,
+            // or a profile with nothing to measure. A straight road, and the sun where it is.
+            return (0.0, [0.0; crate::ui::arcade::ROAD_SAMPLES]);
+        };
+        let azimuth = *self.arcade_sun_deg.get_or_insert(heading);
+        let course = crate::ui::arcade::road_ahead(&self.profile, position, heading);
+        (
+            crate::ui::arcade::shortest_turn_deg(azimuth, heading) as f32,
+            course,
+        )
     }
 
     /// Leave the navigation view (a pan means looking around).
@@ -2294,6 +2324,8 @@ impl RustbikeApp {
                         // resuming is over before it began (the map flashes up
                         // and is gone again), so the engine gets a real reset.
                         self.engine.restart();
+                        // The sun is pinned to the heading a ride began on, and this is a new ride.
+                        self.arcade_sun_deg = None;
                         // A finished ride leaves its banner up; a new one takes
                         // it down (and gets a fresh log line at its own end) and
                         // starts a new ride file.
@@ -2894,6 +2926,7 @@ impl RustbikeApp {
             match self.view.for_ride(!self.profile_ride) {
                 View::Arcade => {
                     let inputs = self.ride_inputs();
+                    let (sun_deg, course) = self.arcade_camera();
                     crate::ui::arcade::show(
                         ui,
                         &crate::ui::arcade::Arcade {
@@ -2903,6 +2936,8 @@ impl RustbikeApp {
                             units: Units::from_name(&self.config.ui.units),
                             paused: self.engine.state() != RideState::Running,
                             horizon_shift: self.arcade_horizon.shift(),
+                            course,
+                            sun_deg,
                         },
                     );
                     return;
@@ -4437,12 +4472,23 @@ mod tests {
             output.textures_delta.clear();
             output
         };
-        // Only this view draws the road's two cyan edges and the amber sign's plate.
+        // Only this view draws the road's two cyan edges — one polyline each now, so they can bend with the
+        // road — and the amber sign's plate.
         let arcade_marks = |output: &egui::FullOutput| -> (usize, usize) {
             let mut edges = 0;
             let mut plates = 0;
             for clipped in &output.shapes {
                 match &clipped.shape {
+                    // An edge is a line, not a shape: the cyan is shared with the roadside outlines, and
+                    // those have four corners at most.
+                    egui::Shape::Path(path)
+                        if path.points.len() > 4
+                            && matches!(path.stroke.color,
+                                egui::epaint::ColorMode::Solid(colour)
+                                    if colour == crate::ui::arcade::EDGE) =>
+                    {
+                        edges += 1;
+                    }
                     egui::Shape::LineSegment { stroke, .. }
                         if stroke.color == crate::ui::arcade::EDGE =>
                     {
@@ -4493,6 +4539,42 @@ mod tests {
         assert_eq!(app.view, View::Line);
         let _ = frame(&mut app, key_of(egui::Key::V));
         assert_eq!(app.view, View::Arcade, "and round again");
+    }
+
+    /// The cabinet is shown the road the ride is really on: the course it hands the view comes off the
+    /// route's own coordinates, so a route that bends bends in the picture, and the sun begins the ride
+    /// straight ahead. (A built-in session's generated line runs dead straight, which is the case the arcade
+    /// view's own tests cover.)
+    #[test]
+    fn the_cabinet_is_shown_the_road_it_is_riding() {
+        let mut root = Root::new(test_config("ride-arcade-road"), Options::default());
+        root.begin(fixture("route.gpx"));
+        let mut app = root.ride.take().expect("the ride is up");
+
+        assert!(
+            !app.profile_ride,
+            "a route from a file has a place behind it"
+        );
+        let (sun_deg, course) = app.arcade_camera();
+        assert!(
+            course.iter().any(|lateral| lateral.abs() > 1.0),
+            "the fixture's route bends, so the road ahead does too: {course:?}"
+        );
+        assert_eq!(
+            sun_deg, 0.0,
+            "and the sun stands where the ride began, straight ahead"
+        );
+
+        // A route that runs straight ahead needs no bend drawn, and a built-in session's generated line is
+        // exactly that: every datum stays on the centre line.
+        let mut root = Root::new(test_config("ride-arcade-straight"), Options::default());
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut straight_ride = root.ride.take().expect("the ride is up");
+        let (_, course) = straight_ride.arcade_camera();
+        assert!(
+            course.iter().all(|lateral| lateral.abs() < 0.5),
+            "a profile's line runs straight: {course:?}"
+        );
     }
 
     /// The keys of a box, spelled out once for the tests above.

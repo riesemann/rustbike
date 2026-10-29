@@ -19,9 +19,22 @@
 //! kilometre would be a countdown rather than an event. The sign is the shape the request drew:
 //! `_ / 5 \ _`, a plate with the kilometre in it, standing on the road, growing as it comes and flying out
 //! under the rider's feet when it arrives.
+//!
+//! **The road follows the route.** Its course ahead is measured off the track the rider picked
+//! ([`road_ahead`]: how far the road lies to the side, in metres, every four metres ahead), and it is cut
+//! into cross-sections that the road, its edges, its lanes, the signs and the roadside
+//! shapes are all drawn through — so the whole picture bends together, and a route that runs straight ahead
+//! produces exactly the wedge it always did. The camera is the rider: "straight ahead" is the direction of
+//! travel, so the picture *is* the turn rather than a picture of a compass.
+//!
+//! **And the sun is a place in the sky.** It stands at the azimuth the ride began on and travels across the
+//! picture as the route turns — off one edge, and back in on the other side once the rider has come round
+//! ([`shortest_turn_deg`] is what makes it re-enter rather than slide back across the middle).
 
 use egui::{Align2, Color32, FontId, Rect, Stroke};
 
+use crate::geo::{bearing_deg, haversine_m};
+use crate::route::profile::ElevationProfile;
 use crate::units::Units;
 
 /// The sky above the horizon, the glow that the sun puts on it, and the ground below.
@@ -72,6 +85,20 @@ const LINES: usize = 100;
 /// end of the road and the line. The distance that lands there comes out of the one projection
 /// (`ground_h * NEAR_M / drop`), so the edges keep their slope instead of being nudged by hand.
 const ROAD_VANISHING_DROP: f32 = 10.0;
+/// The ladder the road is drawn on: a cross-section every this many metres ahead, and [`road_ahead`]
+/// samples the same distances, so the picture is the route at the depths it asks about. Fine enough that
+/// a bend reads as a bend rather than as a kink, coarse enough to stay a few dozen points.
+const ROAD_STEP_M: f32 = 4.0;
+/// How many cross-sections the ladder holds — about 255 m ahead of the rider, which reaches past the
+/// road's own far end (the distance [`ROAD_VANISHING_DROP`] below the horizon stands for) in any window
+/// a desktop draws the app in.
+pub const ROAD_SAMPLES: usize = 64;
+/// How far apart the lanes on the floor run.
+const LANE_W_M: f32 = 2.4;
+/// The arc of sky the sun crosses from one edge of the picture to the other. Turn half of it and the sun
+/// is at the edge; a route that turns further carries it off the screen entirely, and it comes back in
+/// from the other side once the rider has turned the long way round.
+const SUN_SPAN_DEG: f32 = 120.0;
 /// The line at the very bottom of the ground would be a smear; the view starts a little further out.
 const FIRST_M: f32 = 1.0;
 /// The gaps between the cells across the floor: how many lanes either side of the road are drawn.
@@ -153,6 +180,14 @@ pub struct Arcade {
     pub paused: bool,
     /// Where the horizon stands, from [`Horizon::shift`]: a climb lifts it, a descent drops it.
     pub horizon_shift: f32,
+    /// The road's own course ahead, from [`road_ahead`]: how far its centre line lies to the side at each
+    /// step of the ladder. All zeros is a road that runs straight ahead — a built-in session, or a route
+    /// that happens to be straight.
+    pub course: [f32; ROAD_SAMPLES],
+    /// Where the sun stands relative to straight ahead, in degrees, positive to the right — from
+    /// [`shortest_turn_deg`] against the azimuth the ride began on. A route that turns carries it out of
+    /// the picture, and it comes back in from the other side.
+    pub sun_deg: f32,
 }
 
 /// The next mark the rider is going to meet: the next whole multiple of [`MARK_EVERY_M`] ahead.
@@ -225,6 +260,109 @@ pub fn props(travelled_m: f64) -> Vec<Prop> {
     shapes
 }
 
+/// The road's own course: how far its centre line lies **to the right** of straight ahead, in metres, at
+/// `NEAR_M + k * ROAD_STEP_M` ahead of the rider.
+///
+/// Measured off the route itself rather than accumulated from its headings — the datum at a distance is
+/// the perpendicular component of where the road actually is (`distance · sin(bearing − heading)`), so the
+/// road in the cabinet is the road the rider chose, and "straight ahead" is the way the rider is pointing,
+/// which is what makes the picture the turn.
+///
+/// Past the end of the route the last datum is held: there is nothing left to measure, and a ride is over
+/// at exactly that end. No heading (an empty profile, a rider standing still) leaves the road straight.
+pub fn road_ahead(
+    profile: &ElevationProfile,
+    travelled_m: f64,
+    heading_deg: f64,
+) -> [f32; ROAD_SAMPLES] {
+    let mut course = [0.0f32; ROAD_SAMPLES];
+    let Some(here) = profile.at_distance(travelled_m) else {
+        return course;
+    };
+    for index in 0..ROAD_SAMPLES {
+        let z = NEAR_M as f64 + index as f64 * ROAD_STEP_M as f64;
+        course[index] = match profile.at_distance(travelled_m + z) {
+            Some(ahead) if ahead.segment == here.segment => {
+                let distance = haversine_m(here.latlon, ahead.latlon);
+                let turn = shortest_turn_deg(heading_deg, bearing_deg(here.latlon, ahead.latlon));
+                (distance * turn.to_radians().sin()) as f32
+            }
+            // Past the end of the route, or across a break in the track: there is nothing left to measure —
+            // that part was not ridden, and its bearing is meaningless (the profile's own smoothing refuses
+            // to reach across a break for the same reason). The road keeps the direction it had.
+            _ if index > 0 => course[index - 1],
+            _ => 0.0,
+        };
+    }
+    course
+}
+
+/// The turn from one heading to another, the short way round: in `[−180°, 180°)` — exactly opposite is
+/// the one ambiguous case and lands on the negative side.
+///
+/// The long way round is never the way a rider turned — and folding the angle is what makes the sun come
+/// back on the other side: a heading that has come round past the far side of the sky flips the sign, and
+/// the sun is suddenly off the opposite edge rather than sliding back across the middle.
+pub fn shortest_turn_deg(from_deg: f64, to_deg: f64) -> f64 {
+    (to_deg - from_deg + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// One cross-section of the picture: where the road's centre line is on the screen at a distance ahead,
+/// and how many pixels a metre is there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Section {
+    y: f32,
+    centre_x: f32,
+    scale: f32,
+}
+
+/// The cross-sections the road is drawn through, nearest first: [`road_ahead`]'s ladder, cut off at the
+/// distance that stands [`ROAD_VANISHING_DROP`] below the horizon, so a straight road still meets where it
+/// always did and a bend is carried by the same points the road, its edges and its lanes are drawn from.
+fn sections(horizon: f32, ground_h: f32, cx: f32, course: &[f32; ROAD_SAMPLES]) -> Vec<Section> {
+    let far_m = ground_h * NEAR_M / ROAD_VANISHING_DROP;
+    let mut out: Vec<Section> = Vec::with_capacity(ROAD_SAMPLES);
+    for index in 0..ROAD_SAMPLES {
+        let step = NEAR_M + index as f32 * ROAD_STEP_M;
+        let (z, lateral) = if step <= far_m || index == 0 {
+            (step.min(far_m), course[index])
+        } else {
+            // The far end is a distance, not a sample: take it exactly, interpolating the last step, so the
+            // road ends at the drop rather than one ladder step short of it.
+            let t = ((far_m - step + ROAD_STEP_M) / ROAD_STEP_M).clamp(0.0, 1.0);
+            (
+                far_m,
+                course[index - 1] + t * (course[index] - course[index - 1]),
+            )
+        };
+        let scale = scale_at(ground_h, z);
+        out.push(Section {
+            y: horizon + below_horizon(ground_h, z),
+            centre_x: cx + lateral * scale,
+            scale,
+        });
+        if z >= far_m {
+            break;
+        }
+    }
+    out
+}
+
+/// The course at a distance ahead that is not on the ladder: linear between two samples, the last one held
+/// past the end — the same hold [`road_ahead`] leaves there.
+fn course_at(course: &[f32; ROAD_SAMPLES], z_m: f32) -> f32 {
+    let offset = (z_m - NEAR_M) / ROAD_STEP_M;
+    if offset <= 0.0 {
+        return course[0];
+    }
+    let index = offset.floor() as usize;
+    if index + 1 >= ROAD_SAMPLES {
+        return course[ROAD_SAMPLES - 1];
+    }
+    let t = offset - index as f32;
+    course[index] + t * (course[index + 1] - course[index])
+}
+
 /// The projection: how far below the horizon a point `z_m` ahead of the camera stands.
 ///
 /// This is `near / z` of the ground's own height, which is the same thing as a real perspective divide with
@@ -254,18 +392,39 @@ pub fn show(ui: &mut egui::Ui, arcade: &Arcade) {
     let horizon = area.min.y + area.height() * (HORIZON_OF_AREA + tilt);
     let ground_h = area.max.y - horizon;
     let cx = area.center().x;
+    // The road the rider is really riding, cut into the cross-sections everything is drawn through.
+    let road = sections(horizon, ground_h, cx, &arcade.course);
+    // The sun stands at the azimuth the ride began on, so a route that turns carries it across the sky:
+    // off one edge of the picture, and back in on the other once the rider has turned the long way round.
+    let sun_x = cx + (arcade.sun_deg / SUN_SPAN_DEG) * area.width();
 
-    draw_sky(&painter, area, horizon, cx);
+    draw_sky(&painter, area, horizon, sun_x);
     // The floor, and the grid on it, in one pass: the grid is the thing that reads as speed.
     painter.rect_filled(
         Rect::from_min_max(egui::pos2(area.min.x, horizon), area.max),
         0.0,
         GROUND,
     );
-    draw_road(&painter, area, horizon, ground_h, cx);
-    draw_grid(&painter, area, horizon, ground_h, cx, arcade.travelled_m);
-    draw_props(&painter, area, horizon, ground_h, cx, arcade.travelled_m);
-    draw_sign(&painter, area, horizon, ground_h, cx, arcade);
+    draw_road(&painter, &road);
+    draw_grid(&painter, area, horizon, ground_h, &road, arcade.travelled_m);
+    draw_props(
+        &painter,
+        area,
+        horizon,
+        ground_h,
+        cx,
+        &arcade.course,
+        arcade.travelled_m,
+    );
+    draw_sign(
+        &painter,
+        area,
+        horizon,
+        ground_h,
+        cx,
+        &arcade.course,
+        arcade,
+    );
     draw_scanlines(&painter, area);
 
     draw_readout(&painter, area, arcade);
@@ -282,7 +441,7 @@ pub fn show(ui: &mut egui::Ui, arcade: &Arcade) {
 
 /// The sky: a dark violet that glows towards the horizon, with the sun half sunk behind it and cut by the
 /// horizontal bars every arcade picture of a sunset has.
-fn draw_sky(painter: &egui::Painter, area: Rect, horizon: f32, cx: f32) {
+fn draw_sky(painter: &egui::Painter, area: Rect, horizon: f32, sun_x: f32) {
     painter.rect_filled(
         Rect::from_min_max(area.min, egui::pos2(area.max.x, horizon)),
         0.0,
@@ -310,7 +469,7 @@ fn draw_sky(painter: &egui::Painter, area: Rect, horizon: f32, cx: f32) {
         );
     }
     let radius = area.height() * 0.16;
-    let sun = egui::pos2(cx, horizon - radius * 0.35);
+    let sun = egui::pos2(sun_x, horizon - radius * 0.35);
     painter.circle_filled(sun, radius, SUN);
     // The bars that make it a sunset and not a ball: they cut the lower half, wider apart towards the top.
     for bar in 0..5 {
@@ -318,8 +477,8 @@ fn draw_sky(painter: &egui::Painter, area: Rect, horizon: f32, cx: f32) {
         let thickness = radius * (0.05 + 0.02 * bar as f32);
         painter.rect_filled(
             Rect::from_min_max(
-                egui::pos2(cx - radius, y),
-                egui::pos2(cx + radius, y + thickness),
+                egui::pos2(sun.x - radius, y),
+                egui::pos2(sun.x + radius, y + thickness),
             ),
             0.0,
             SKY,
@@ -337,26 +496,33 @@ fn draw_sky(painter: &egui::Painter, area: Rect, horizon: f32, cx: f32) {
 
 /// The road: a darker wedge up the middle of the floor with a bright edge on each side, so the perspective
 /// reads even where a floor line is thin.
-fn draw_road(painter: &egui::Painter, area: Rect, horizon: f32, ground_h: f32, cx: f32) {
-    let near = scale_at(ground_h, NEAR_M) * ROAD_W_M / 2.0;
-    // The far end: the distance whose projection lands `ROAD_VANISHING_DROP` below the horizon.
-    let far_m = ground_h * NEAR_M / ROAD_VANISHING_DROP;
-    let top = scale_at(ground_h, far_m) * ROAD_W_M / 2.0;
-    let points = vec![
-        egui::pos2(cx - near, area.max.y),
-        egui::pos2(cx - top, horizon + ROAD_VANISHING_DROP),
-        egui::pos2(cx + top, horizon + ROAD_VANISHING_DROP),
-        egui::pos2(cx + near, area.max.y),
-    ];
-    painter.add(egui::Shape::convex_polygon(points, ROAD, Stroke::NONE));
-    for side in [-1.0f32, 1.0] {
-        painter.line_segment(
-            [
-                egui::pos2(cx + side * top, horizon + ROAD_VANISHING_DROP),
-                egui::pos2(cx + side * near, area.max.y),
+///
+/// It is a trapezoid between every two cross-sections rather than one polygon: a road that bends is not
+/// convex, and `Shape::convex_polygon` triangulates as a fan — the same rule the profile strip follows.
+/// Straight, the pieces add up to exactly the old wedge.
+fn draw_road(painter: &egui::Painter, road: &[Section]) {
+    let half = ROAD_W_M / 2.0;
+    for pair in road.windows(2) {
+        let (near, far) = (pair[0], pair[1]);
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                egui::pos2(near.centre_x - near.scale * half, near.y),
+                egui::pos2(far.centre_x - far.scale * half, far.y),
+                egui::pos2(far.centre_x + far.scale * half, far.y),
+                egui::pos2(near.centre_x + near.scale * half, near.y),
             ],
-            Stroke::new(2.5, EDGE),
-        );
+            ROAD,
+            Stroke::NONE,
+        ));
+    }
+    // The edges run through the same cross-sections, so they bend with the road they belong to instead of
+    // being a straight line to a vanishing point that is no longer where the road goes.
+    for side in [-1.0f32, 1.0] {
+        let points: Vec<egui::Pos2> = road
+            .iter()
+            .map(|section| egui::pos2(section.centre_x + side * section.scale * half, section.y))
+            .collect();
+        painter.add(egui::Shape::line(points, Stroke::new(2.5, EDGE)));
     }
 }
 
@@ -366,25 +532,32 @@ fn draw_grid(
     area: Rect,
     horizon: f32,
     ground_h: f32,
-    cx: f32,
+    road: &[Section],
     travelled_m: f64,
 ) {
-    // The lanes first, under the rungs: they converge on the vanishing point, and every one of them is the
-    // same line however far the ride has come.
-    // The lanes hang from the same point the road's edges meet at, so the floor and the road agree.
-    let vanishing_y = horizon + ROAD_VANISHING_DROP;
+    // The lanes first, under the rungs: every one of them is a line parallel to the road, so on a bend the
+    // whole cellwork bends with it. Straight, this is the old picture — the ladder then lies exactly on the
+    // straight line to the vanishing point.
     for lane in -SPOKES..=SPOKES {
         if lane == 0 {
             continue; // the road's own edges are already the middle two
         }
-        let x_near = cx + scale_at(ground_h, NEAR_M) * lane as f32 * 2.4;
-        painter.line_segment(
-            [egui::pos2(cx, vanishing_y), egui::pos2(x_near, area.max.y)],
+        let points: Vec<egui::Pos2> = road
+            .iter()
+            .map(|section| {
+                egui::pos2(
+                    section.centre_x + lane as f32 * LANE_W_M * section.scale,
+                    section.y,
+                )
+            })
+            .collect();
+        painter.add(egui::Shape::line(
+            points,
             Stroke::new(1.0, GRID.gamma_multiply(0.55)),
-        );
+        ));
     }
-    // Then the rungs. A rung nearer the rider is brighter and thicker — the same trick that makes the
-    // approach read as speed.
+    // Then the rungs. They stay level across the picture however the road bends — they are the floor, and
+    // what makes the approach read as speed: nearer is brighter and thicker.
     for z in line_zs(travelled_m) {
         if z < NEAR_M * 0.35 {
             continue;
@@ -409,6 +582,7 @@ fn draw_props(
     horizon: f32,
     ground_h: f32,
     cx: f32,
+    course: &[f32; ROAD_SAMPLES],
     travelled_m: f64,
 ) {
     for prop in props(travelled_m) {
@@ -421,7 +595,10 @@ fn draw_props(
         if half < 1.2 {
             continue; // a speck, not a shape
         }
-        let centre = egui::pos2(cx + prop.side * scale * PROP_LATERAL_M, base - half);
+        // They stand beside *the road*, so on a bend they travel out with it — a shape that stayed at the
+        // picture's edge while the road swung away would be standing in a field.
+        let lateral = course_at(course, prop.z_m) + prop.side * PROP_LATERAL_M;
+        let centre = egui::pos2(cx + lateral * scale, base - half);
         let colour = PROP_TINTS[prop.tint.min(PROP_TINTS.len() - 1)];
         // The stroke thins with distance, so a far shape is a hint of light rather than a wire frame.
         let stroke = Stroke::new((half * 0.14).clamp(1.0, 3.0), colour);
@@ -477,6 +654,7 @@ fn draw_sign(
     horizon: f32,
     ground_h: f32,
     cx: f32,
+    course: &[f32; ROAD_SAMPLES],
     arcade: &Arcade,
 ) {
     let next = next_marker_m(arcade.travelled_m);
@@ -496,7 +674,8 @@ fn draw_sign(
     let height = scale * SIGN_H_M;
     let ink = SIGN;
     let frame_ink = SIGN.gamma_multiply(0.8);
-    let centre = egui::pos2(cx, base_y - height / 2.0);
+    // The gantry stands on the road, wherever the road has got to by then.
+    let centre = egui::pos2(cx + course_at(course, z) * scale, base_y - height / 2.0);
     let plate = Rect::from_center_size(centre, egui::vec2(width, height * 0.62));
     painter.rect_filled(plate, width * 0.08, SIGN_PLATE);
     painter.rect_stroke(
@@ -622,8 +801,114 @@ mod tests {
     use super::*;
     use egui::vec2;
 
+    use crate::config::Profile as ProfileConfig;
+    use crate::geo::LatLon;
+    use crate::route::{Point, Route};
+
     fn area() -> Rect {
         Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(1400.0, 900.0))
+    }
+
+    /// An `Arcade` on a road that runs straight ahead — the case most of these checks are about. The two
+    /// that are about a bend, or about the sun, build the frame they need themselves.
+    fn straight(travelled_m: f64, speed_kmh: f64, gradient_pct: f64, horizon_shift: f32) -> Arcade {
+        Arcade {
+            travelled_m,
+            speed_kmh,
+            gradient_pct,
+            units: Units::Metric,
+            paused: false,
+            horizon_shift,
+            course: [0.0; ROAD_SAMPLES],
+            sun_deg: 0.0,
+        }
+    }
+
+    /// One frame of the view. The agent's shell has no display, so the picture is drawn through a bare
+    /// `egui::Context` and read back as shapes.
+    fn paint(arcade: &Arcade) -> egui::FullOutput {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(area()),
+                ..Default::default()
+            },
+            |ui| show(ui, arcade),
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    /// The road's fill, piece by piece, nearest first.
+    fn road_pieces(output: &egui::FullOutput) -> Vec<Vec<egui::Pos2>> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Path(path) if path.fill == ROAD => Some(path.points.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// How many lines the road's two edges are drawn as: one each, as polylines through the cross-sections.
+    ///
+    /// The cyan is *shared* — the roadside shapes wear it too — so an edge is a line with more than four
+    /// points: every shape beside the road is an outline of three or four corners.
+    fn edge_lines(output: &egui::FullOutput) -> usize {
+        output
+            .shapes
+            .iter()
+            .filter(|clipped| match &clipped.shape {
+                egui::Shape::Path(path) => {
+                    path.points.len() > 4
+                        && matches!(path.stroke.color,
+                            egui::epaint::ColorMode::Solid(colour) if colour == EDGE)
+                }
+                egui::Shape::LineSegment { stroke, .. } => stroke.color == EDGE,
+                _ => false,
+            })
+            .count()
+    }
+
+    fn centre_x(piece: &[egui::Pos2]) -> f32 {
+        piece.iter().map(|point| point.x).sum::<f32>() / piece.len() as f32
+    }
+
+    /// A route of straight legs, each at its own compass bearing — the bend a rider meets. Points every ten
+    /// metres, each with an elevation, because a profile with no elevation is an empty profile.
+    fn bent_route(legs: &[(f64, f64)]) -> Route {
+        let (lat0, lon0) = (48.0f64, 11.0f64);
+        let metres_per_degree_lat = 111_132.0f64;
+        let metres_per_degree_lon = metres_per_degree_lat * lat0.to_radians().cos();
+        let (mut east, mut north, mut ele) = (0.0f64, 0.0f64, 500.0f64);
+        let mut points = vec![Point {
+            latlon: LatLon::new(lat0, lon0),
+            ele: Some(ele),
+            time: None,
+        }];
+        for (length_m, bearing_deg) in legs {
+            let heading = bearing_deg.to_radians();
+            let steps = (length_m / 10.0).round().max(1.0) as usize;
+            let step = length_m / steps as f64;
+            for _ in 0..steps {
+                east += step * heading.sin();
+                north += step * heading.cos();
+                ele += step * 0.01; // 1 %, so the profile has something to smooth
+                points.push(Point {
+                    latlon: LatLon::new(
+                        lat0 + north / metres_per_degree_lat,
+                        lon0 + east / metres_per_degree_lon,
+                    ),
+                    ele: Some(ele),
+                    time: None,
+                });
+            }
+        }
+        Route {
+            name: Some("bent".to_string()),
+            segments: vec![points],
+        }
     }
 
     /// Roadside shapes: bolted to the road every slot, decided by the slot's own hash — so they are the same
@@ -689,14 +974,7 @@ mod tests {
     #[test]
     fn the_shapes_beside_the_road_are_painted() {
         let ctx = egui::Context::default();
-        let arcade = Arcade {
-            travelled_m: 1_000.0,
-            speed_kmh: 25.0,
-            gradient_pct: 0.0,
-            units: Units::Metric,
-            paused: false,
-            horizon_shift: 0.0,
-        };
+        let arcade = straight(1_000.0, 25.0, 0.0, 0.0);
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(area()),
@@ -756,48 +1034,246 @@ mod tests {
     /// glued to the sky — and they still meet on the one projection, not on a hand-nudged point.
     #[test]
     fn the_road_converges_just_below_the_horizon() {
-        let ctx = egui::Context::default();
-        let arcade = Arcade {
-            travelled_m: 1_000.0,
-            speed_kmh: 25.0,
-            gradient_pct: 0.0,
-            units: Units::Metric,
-            paused: false,
-            horizon_shift: 0.0,
-        };
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(area()),
-                ..Default::default()
-            },
-            |ui| show(ui, &arcade),
-        );
-        output.textures_delta.clear();
+        let arcade = straight(1_000.0, 25.0, 0.0, 0.0);
+        let output = paint(&arcade);
         let horizon = area().min.y + area().height() * HORIZON_OF_AREA;
-        let road = output
-            .shapes
+        let road = road_pieces(&output);
+        assert!(
+            road.len() > 8,
+            "the road is a strip of trapezoids, one per pair of cross-sections: {}",
+            road.len()
+        );
+        // Every piece is a four-corner trapezoid, and none of them stands above the drop.
+        for piece in &road {
+            assert_eq!(piece.len(), 4, "a trapezoid has four corners: {piece:?}");
+            for point in piece {
+                assert!(
+                    point.y >= horizon + ROAD_VANISHING_DROP - 0.01,
+                    "the road has run up to the horizon: {point:?}"
+                );
+            }
+        }
+        // The far end of the strip is cut off exactly at the drop — section by section, so the last piece has
+        // its far pair there (its near pair is one step out) — and on a road that runs straight ahead that
+        // far pair is in the middle of the picture.
+        let last = road.last().expect("a far piece");
+        let far_y = last
             .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Path(path) if path.points.len() == 4 => Some(path.points.clone()),
-                _ => None,
-            })
-            .expect("the road is a four-corner polygon");
-        // Points 1 and 2 are the far end (0 and 3 are the near corners at the bottom edge).
-        for far in [&road[1], &road[2]] {
+            .map(|point| point.y)
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            (far_y - (horizon + ROAD_VANISHING_DROP)).abs() < 0.01,
+            "the far corners stand at {far_y:.2}, the drop is at {:.2}",
+            horizon + ROAD_VANISHING_DROP
+        );
+        let middle = area().center().x;
+        let far_x: Vec<f32> = last
+            .iter()
+            .filter(|point| (point.y - far_y).abs() < 0.01)
+            .map(|point| point.x)
+            .collect();
+        assert_eq!(
+            far_x.len(),
+            2,
+            "the far end is one cross-section: {far_x:?}"
+        );
+        let road_middle = (far_x[0] + far_x[1]) / 2.0;
+        assert!(
+            (road_middle - middle).abs() < 0.5,
+            "a straight road still runs down the middle of the picture: {road_middle:.2} against {middle:.2}"
+        );
+        // The near piece runs along the bottom edge, so the road has a slope and is not a rectangle.
+        let near = road.first().expect("a near piece");
+        let bottom = near
+            .iter()
+            .map(|point| point.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let top = near
+            .iter()
+            .map(|point| point.y)
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            (bottom - area().max.y).abs() < 0.01,
+            "the road starts at the bottom edge: {bottom:.2}"
+        );
+        assert!(
+            top < bottom - 20.0,
+            "and rises from there: {top:.2} against {bottom:.2}"
+        );
+    }
+
+    /// The road is measured off the route, not invented: at the start of a route that turns right, the road
+    /// ahead lies to the right of straight ahead — and the further out it is looked at, the further to the
+    /// side it lies. On a route that runs dead straight it stays in the middle of the picture, which is what
+    /// a built-in session is.
+    #[test]
+    fn the_road_takes_the_course_of_the_route_it_is_on() {
+        let config = ProfileConfig::default();
+        let bearing = |legs: &[(f64, f64)], travelled: f64| {
+            let profile = ElevationProfile::from_route(&bent_route(legs), &config);
+            let heading = profile.heading_at(travelled, 60.0).expect("a heading");
+            (profile, heading)
+        };
+
+        // 200 m north, then the route swings 30° to the right (east of north) for another 500 m. The samples
+        // stand 4 m apart from 3 m ahead: sample 45 is 183 m out, still in the straight leg, and sample 55 is
+        // 223 m out — 23 m into the bend.
+        let legs = [(200.0, 0.0), (500.0, 30.0)];
+        let (profile, heading) = bearing(&legs, 0.0);
+        let course = road_ahead(&profile, 0.0, heading);
+        assert!(
+            course[1].abs() < 0.5,
+            "a few metres out the road runs straight ahead as the rider does: {}",
+            course[1]
+        );
+        assert!(
+            course[45].abs() < 0.5,
+            "and so does the whole straight leg ahead: {}",
+            course[45]
+        );
+        // 23 m into a 30° bend: 11.5 m to the side, not 23 — the sine is what keeps it honest.
+        assert!(
+            (course[55] - 11.5).abs() < 1.0,
+            "past the bend the road lies to the right: {} m, 11.5 expected",
+            course[55]
+        );
+        assert!(
+            course[63] > course[55],
+            "and the further out it is looked at, the further to the side it lies: {} against {}",
+            course[63],
+            course[55]
+        );
+
+        // A route that bends the other way lies to the left of straight ahead.
+        let (left, left_heading) = bearing(&[(200.0, 0.0), (500.0, -30.0)], 0.0);
+        assert!(
+            road_ahead(&left, 0.0, left_heading)[55] < -10.0,
+            "a route that bends the other way lies to the left: {}",
+            road_ahead(&left, 0.0, left_heading)[55]
+        );
+
+        // And in the bend, pointing along it, the road ahead is straight ahead again — the camera turns with
+        // the rider, which is what makes the picture the turn rather than a picture of a compass.
+        let (in_the_bend, along) = bearing(&legs, 300.0);
+        for (index, lateral) in road_ahead(&in_the_bend, 300.0, along).iter().enumerate() {
             assert!(
-                (far.y - (horizon + ROAD_VANISHING_DROP)).abs() < 0.01,
-                "the far corner stands at {:.2}, the horizon at {horizon:.2}",
-                far.y
+                lateral.abs() < 0.5,
+                "pointing along the bend, the road runs straight ahead: sample {index} is {lateral} m off"
             );
         }
+
+        // A route that runs straight: the rider's heading is the road's own direction, so nothing bends.
+        let (straight_route, north) = bearing(&[(400.0, 0.0)], 0.0);
+        for (index, lateral) in road_ahead(&straight_route, 0.0, north).iter().enumerate() {
+            assert!(
+                lateral.abs() < 0.5,
+                "a straight route stays straight: sample {index} is {lateral} m to the side"
+            );
+        }
+
+        // Near the end of a route there is nothing left to measure: the last datum is held rather than the
+        // road snapping back to the middle in the last seconds of a ride.
+        let (short, ending) = bearing(&[(200.0, 0.0), (100.0, 40.0)], 250.0);
+        let tail = &road_ahead(&short, 250.0, ending)[20..];
         assert!(
-            (road[1].x - area().center().x).abs() < (road[2].x - area().center().x).abs() * 4.0,
-            "and the two far corners are close to the middle: {:?}",
-            (road[1].x, road[2].x)
+            tail.windows(2).all(|pair| pair[0] == pair[1]),
+            "past the end the road keeps the direction it had: {tail:?}"
         );
-        // The edges run from those far corners to the bottom edge, so the road has a slope, not a rectangle.
-        assert!((road[0].y - area().max.y).abs() < 0.01);
-        assert!((road[3].y - area().max.y).abs() < 0.01);
+    }
+
+    /// The turn the sun is drawn with is the short way round, and that is what brings it back on the other
+    /// side: a rider who has come round past the far side of the sky flips the sign, so the sun arrives at
+    /// the opposite edge instead of sliding back across the middle of the picture.
+    #[test]
+    fn the_sun_comes_back_on_the_other_side_after_a_turn() {
+        assert_eq!(shortest_turn_deg(0.0, 0.0), 0.0);
+        assert_eq!(shortest_turn_deg(350.0, 10.0), 20.0, "the short way east");
+        assert_eq!(
+            shortest_turn_deg(10.0, 350.0),
+            -20.0,
+            "and the short way west"
+        );
+        assert_eq!(
+            shortest_turn_deg(0.0, 180.0),
+            -180.0,
+            "exactly opposite is the ambiguous case: it takes the negative side"
+        );
+        assert_eq!(
+            shortest_turn_deg(0.0, 181.0),
+            -179.0,
+            "past halfway it is the other way round — the other edge of the sky"
+        );
+        let east = shortest_turn_deg(0.0, 179.0);
+        let west = shortest_turn_deg(0.0, 181.0);
+        assert!(
+            east > 170.0 && west < -170.0,
+            "a degree further on, the sun is on the other side: {east} then {west}"
+        );
+    }
+
+    /// The bend is drawn: the road's own cross-sections carry it, so the far end of the road stands to the
+    /// side of the near end, and the pieces bend steadily rather than jumping.
+    #[test]
+    fn a_bend_moves_the_road_to_the_side() {
+        let mut arcade = straight(1_000.0, 25.0, 0.0, 0.0);
+        // Half a metre further to the right every four metres of road — a bend of about 7°.
+        for (index, lateral) in arcade.course.iter_mut().enumerate() {
+            *lateral = index as f32 * 0.5;
+        }
+        let road = road_pieces(&paint(&arcade));
+        let middles: Vec<f32> = road.iter().map(|piece| centre_x(piece)).collect();
+        let (near, far) = (middles[0], middles[middles.len() - 1]);
+        assert!(
+            far > near + 20.0,
+            "the road bends to the right: the far end is at {far:.1}, the near one at {near:.1}"
+        );
+        assert!(
+            middles.windows(2).all(|pair| pair[0] <= pair[1] + 0.01),
+            "and the whole ladder bends with it: {middles:?}"
+        );
+    }
+
+    /// The sun is a place in the sky: straight ahead where the ride began, a quarter of the picture along
+    /// after 30° of a 120° arc, and off the edge once the route has turned far enough.
+    #[test]
+    fn the_sun_travels_across_the_sky() {
+        let sun_x = |sun_deg: f32| -> f32 {
+            let mut arcade = straight(1_000.0, 25.0, 0.0, 0.0);
+            arcade.sun_deg = sun_deg;
+            paint(&arcade)
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Circle(circle) if circle.fill == SUN => Some(circle.center.x),
+                    _ => None,
+                })
+                .expect("the sun is a filled circle")
+        };
+        let middle = area().center().x;
+        assert!(
+            (sun_x(0.0) - middle).abs() < 0.5,
+            "it starts straight ahead"
+        );
+        assert!(
+            (sun_x(30.0) - (middle + area().width() * 0.25)).abs() < 0.5,
+            "30° of a 120° arc is a quarter of the picture: {}",
+            sun_x(30.0)
+        );
+        assert!(
+            (sun_x(-30.0) - (middle - area().width() * 0.25)).abs() < 0.5,
+            "and to the left the other way: {}",
+            sun_x(-30.0)
+        );
+        assert!(
+            sun_x(70.0) > area().max.x,
+            "turned past the arc, it is off the right edge: {}",
+            sun_x(70.0)
+        );
+        assert!(
+            sun_x(-70.0) < area().min.x,
+            "and off the left one, which is where it comes back in: {}",
+            sun_x(-70.0)
+        );
     }
 
     /// The horizon walks with the gradient: a climb lifts it (more road, less sky), a descent drops it — and it
@@ -864,14 +1340,7 @@ mod tests {
     fn a_climb_puts_more_road_on_the_screen() {
         let ctx = egui::Context::default();
         let floor_top = |shift: f32| -> f32 {
-            let arcade = Arcade {
-                travelled_m: 1_000.0,
-                speed_kmh: 25.0,
-                gradient_pct: 6.0,
-                units: Units::Metric,
-                paused: false,
-                horizon_shift: shift,
-            };
+            let arcade = straight(1_000.0, 25.0, 6.0, shift);
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(area()),
@@ -907,14 +1376,7 @@ mod tests {
     #[test]
     fn the_readouts_stand_clear_of_the_road() {
         let ctx = egui::Context::default();
-        let arcade = Arcade {
-            travelled_m: 1_000.0,
-            speed_kmh: 31.0,
-            gradient_pct: 0.0,
-            units: Units::Metric,
-            paused: false,
-            horizon_shift: 0.0,
-        };
+        let arcade = straight(1_000.0, 31.0, 0.0, 0.0);
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(area()),
@@ -950,14 +1412,7 @@ mod tests {
     fn a_sign_is_drawn_early_enough_to_be_seen_coming() {
         let ctx = egui::Context::default();
         let plate_at = |travelled: f64| -> Option<egui::Rect> {
-            let arcade = Arcade {
-                travelled_m: travelled,
-                speed_kmh: 31.0,
-                gradient_pct: 0.0,
-                units: Units::Metric,
-                paused: false,
-                horizon_shift: 0.0,
-            };
+            let arcade = straight(travelled, 31.0, 0.0, 0.0);
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(area()),
@@ -1003,14 +1458,7 @@ mod tests {
     fn the_readout_is_one_decimal_and_the_mark_just_passed_is_announced() {
         let ctx = egui::Context::default();
         let read = |travelled: f64| {
-            let arcade = Arcade {
-                travelled_m: travelled,
-                speed_kmh: 31.0,
-                gradient_pct: 0.0,
-                units: Units::Metric,
-                paused: false,
-                horizon_shift: 0.0,
-            };
+            let arcade = straight(travelled, 31.0, 0.0, 0.0);
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(area()),
@@ -1163,14 +1611,7 @@ mod tests {
     #[test]
     fn one_frame_paints_a_road_and_answers_no_more_than_it_draws() {
         let ctx = egui::Context::default();
-        let arcade = Arcade {
-            travelled_m: 4_800.0,
-            speed_kmh: 31.0,
-            gradient_pct: 2.5,
-            units: Units::Metric,
-            paused: false,
-            horizon_shift: 0.0,
-        };
+        let arcade = straight(4_800.0, 31.0, 2.5, 0.0);
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(area()),
@@ -1179,16 +1620,7 @@ mod tests {
             |ui| show(ui, &arcade),
         );
         output.textures_delta.clear();
-        let edges = output
-            .shapes
-            .iter()
-            .filter(|clipped| {
-                matches!(
-                    &clipped.shape,
-                    egui::Shape::LineSegment { stroke, .. } if stroke.color == EDGE
-                )
-            })
-            .count();
+        let edges = edge_lines(&output);
         assert_eq!(edges, 2, "the road has two bright edges: {edges}");
         let metres_to_go = next_marker_m(arcade.travelled_m) - arcade.travelled_m;
         let plate = output.shapes.iter().any(|clipped| match &clipped.shape {
