@@ -30,7 +30,10 @@ smaller size would open across the whole screen: the switch leaves the **maximiz
 state for the HUD and asks for both back on the way out. Both are read from the compositor's own configure,
 which is what makes giving them back possible — a fullscreen the rider made in the desktop was never asked for
 by the app. And the state is asked for separately from the size, because a desktop can take the size and keep
-the state: such a window is small, answers no move hand-over and drifts a little with every switch.
+the state: such a window is small, answers no move hand-over and drifts a little with every switch. A state
+request never travels with a size request in the same batch, either: a client size request is what takes a
+window *out* of a state of the desktop's, so the two undo each other — the state is the request, and the size
+belongs to the switches that are in no such state.
 
 A switch asks for its size **once**, and a mode that has arrived asks for **nothing at all** while the ride
 runs: every request is a chance for the desktop to move the window, and under Wayland the app can neither read

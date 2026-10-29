@@ -82,6 +82,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   press — a request that waited until the pointer had moved arrived with a motion's serial and was dropped,
   so the HUD could no longer be moved by mouse. A press with no movement at all now hands it over in the same
   frame, which is what the protocol asks for.
+- **A state request no longer travels with a size request.** A client size request is what takes a window
+  *out* of a state of the desktop's, and the app sent both in the same batch: the fullscreen (or maximized)
+  state it had just asked for was undone by its own size request in the same breath. That is why a fullscreen
+  window needed several `t` presses to come back — and each such round trip made the desktop restore a
+  geometry, which is the window walking a little with every switch. A switch that asks for a state now asks
+  for nothing else (no size, no ceiling, no place): the state owns the geometry. A test holds it for both
+  states, and another checks that a switch with no such state still asks for the size and the fixed corner.
 - **The fullscreen state is left for the HUD and given back afterwards.** Fullscreen is the other state that
   holds a window at a size of its own — and the one the app never asked for, since a fullscreen made in the
   desktop is between the rider and his window manager. `winit` reports it from the compositor's configure just

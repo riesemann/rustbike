@@ -251,7 +251,11 @@ maximized or fullscreen window. Both states are *read* from the window's own rep
 configure), which is what makes giving them back possible — a fullscreen you made in the desktop was never
 asked for by the app and would otherwise be gone after one trip into the HUD. The state is
 asked for **on its own**, not tied to the size: a desktop can take the size and keep the state, and a
-window like that is the right size, answers no move hand-over and drifts a little with every switch.
+window like that is the right size, answers no move hand-over and drifts a little with every switch. And a
+state request never travels with a size request in the same batch: a client size request is what takes a
+window *out* of a state of the desktop's, so asking for both at once means our own size undoes the state we
+just asked for — a fullscreen window then needs several `t` presses to come back, and every switch walks it a
+little. The state is the request; the size belongs to the switches that are in no such state.
 Which is also why the full view **asks to be put back in a fixed corner** (`50, 50`).
 
 Honest about the backend, because this is the one thing the app cannot do under Wayland: it can neither
