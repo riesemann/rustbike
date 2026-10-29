@@ -141,10 +141,6 @@ impl Hud {
     /// The unit is the *label* and the number is the value, because "21.4 km/h" at this size is
     /// too wide for a cell and the unit does not change while riding.
     pub fn big_cells(&self) -> [Cell; BIG_CELLS] {
-        let (note, gear_label) = match self.metres_per_turn {
-            Some(_) => (self.gear_note(), "Gear - m/turn"),
-            None => (None, "Gear"),
-        };
         [
             cell(
                 self.units.speed_unit(),
@@ -168,17 +164,21 @@ impl Hud {
                 self.units.distance_unit(),
                 format!("{:.2}", self.units.distance(self.distance_m)),
             ),
+            // The gear's unit rides in the note *under* the value (`6.0 m/turn`), so the label stays one word:
+            // "Gear - m/turn" above "6.0 m/turn" said the same thing twice, and the rider asked for the unit
+            // out of the label.
             cell(
-                gear_label,
+                "Gear",
                 self.gear
                     .map(|gear| format!("{gear}/24"))
                     .unwrap_or_else(|| "-".into()),
             )
-            .with_note(note),
+            .with_note(self.gear_note()),
         ]
     }
 
-    /// The metres per crank turn, printed under the gear's label: `6.0 m/turn`.
+    /// The metres per crank turn, printed under the gear's *value*: `6.0 m/turn` — the gear's unit lives here
+    /// and not in the label.
     fn gear_note(&self) -> Option<String> {
         self.metres_per_turn
             .map(|per_turn| format!("{per_turn:.1} m/turn"))
@@ -554,7 +554,7 @@ mod tests {
     fn the_big_row_keeps_the_rider_s_order_and_units() {
         let cells = hud().big_cells();
         let labels: Vec<&str> = cells.iter().map(|cell| cell.label).collect();
-        assert_eq!(labels, ["km/h", "W", "rpm", "Time", "km", "Gear - m/turn"]);
+        assert_eq!(labels, ["km/h", "W", "rpm", "Time", "km", "Gear"]);
         let values: Vec<&str> = cells.iter().map(|cell| cell.value.as_str()).collect();
         assert_eq!(values, ["21.4", "154", "72", "12:34", "4.12", "11/24"]);
         let emphasised: Vec<bool> = cells.iter().map(|cell| cell.emphasise).collect();
@@ -576,7 +576,7 @@ mod tests {
     #[test]
     fn the_gear_cell_keeps_the_metres_per_crank_turn() {
         let gear = &hud().big_cells()[5];
-        assert_eq!(gear.label, "Gear - m/turn");
+        assert_eq!(gear.label, "Gear", "the unit is not in the label");
         assert_eq!(gear.note.as_deref(), Some("6.0 m/turn"));
 
         let without_wheel = Hud {

@@ -213,7 +213,8 @@ side_panel_width`): a frame laid out while the window is still the HUD's size ca
 so the profile strip returns at its height instead of as an empty sliver or a token few pixels. Drag a
 panel if you want it bigger; smaller than the config it does not go. Six numbers carry the HUD, across the middle and in
 large type: **speed, watts, cadence, time, distance, gear** (the unit is the label, the number the
-value; only the speed is emphasised, and each cell is centred on its own middle — the label above
+value — except for the gear, whose unit *is* the thing being watched, so it rides in the small note
+under the value; only the speed is emphasised, and each cell is centred on its own middle — the label above
 the number, larger and struck twice, because egui ships no bold face). Under them, small, the rest: the heart rate, when a strap is
 reporting one — and nothing else. The gradient is deliberately **not** in the HUD: the number the app
 has is the grade it *sent the trainer*, i.e. the route's gradient after the surface's constant offset
