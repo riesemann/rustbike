@@ -1141,8 +1141,7 @@ impl RustbikeApp {
     ///
     /// The heading is the direction of travel over the same window the navigation view measures it over —
     /// one heading in the app, so the map's arrow and the cabinet's road cannot disagree about a turn. The
-    /// sun's azimuth is pinned to the heading the ride began on, so it starts straight ahead and only
-    /// travels when the route turns (and a ride that starts again pins it again).
+    /// sun's azimuth was pinned where the ride began (in the frame loop, whatever view was up then).
     fn arcade_camera(&mut self) -> (f32, [f32; crate::ui::arcade::ROAD_SAMPLES]) {
         let position = self.engine.position_m();
         let Some(heading) = self
@@ -1153,7 +1152,7 @@ impl RustbikeApp {
             // or a profile with nothing to measure. A straight road, and the sun where it is.
             return (0.0, [0.0; crate::ui::arcade::ROAD_SAMPLES]);
         };
-        let azimuth = *self.arcade_sun_deg.get_or_insert(heading);
+        let azimuth = self.arcade_sun_deg.unwrap_or(heading);
         let course = crate::ui::arcade::road_ahead(&self.profile, position, heading);
         (
             crate::ui::arcade::shortest_turn_deg(azimuth, heading) as f32,
@@ -1184,6 +1183,16 @@ impl RustbikeApp {
             .map(|reading| reading.gradient_pct)
             .unwrap_or(0.0);
         self.arcade_horizon.follow(gradient, dt as f32);
+        // The cabinet's sun stands at the azimuth the ride *began* on, so it is pinned as soon as a heading
+        // is known — whichever view the ride happens to be shown in. Left to the drawing, switching to the
+        // arcade view mid-ride would put the sun back in the middle of the sky.
+        if self.arcade_sun_deg.is_none()
+            && let Some(heading) = self
+                .profile
+                .heading_at(self.engine.position_m(), self.config.nav.heading_window_m)
+        {
+            self.arcade_sun_deg = Some(heading);
+        }
 
         if self.engine.state() == RideState::Running {
             // Live: whatever the trainer reports — 0 while nobody pedals, so the
@@ -4554,6 +4563,25 @@ mod tests {
         assert!(
             !app.profile_ride,
             "a route from a file has a place behind it"
+        );
+        // The azimuth belongs to the ride, not to the view: it is pinned while the ride is still being shown
+        // on the map, so entering the cabinet mid-ride does not put the sun back in the middle of the sky.
+        assert_eq!(app.view, View::Map, "a route from a file opens on the map");
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1400.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.draw(ui),
+        );
+        output.textures_delta.clear();
+        assert!(
+            app.arcade_sun_deg.is_some(),
+            "the ride's own heading pins the sun, whichever view is up"
         );
         let (sun_deg, course) = app.arcade_camera();
         assert!(
