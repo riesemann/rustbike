@@ -203,7 +203,8 @@ cargo run -- --overlay route.gpx          # the ride opens as the HUD
 ```
 
 `t` in the ride view — or the HUD's own **Full view** button — switches between the two. In
-the HUD the map, the profile and the side column are not drawn and no tiles are fetched; the
+the HUD the map and the side column are not drawn and no tiles are fetched; the profile is not
+the ride view's panel but a slim strip under the numbers (below). The
 ride, its recording and the gears run on. If you resize the HUD by hand, that size is remembered in
 `[ui] overlay_width/overlay_height` and the window gets your previous size back on the way out — the app
 keeps asking for it for a few frames, because a compositor may drop a single resize request. The panels
@@ -223,13 +224,21 @@ one row in the default window; make it narrower and they wrap. The plate
 fills the window edge to edge — a plain rectangle, no border and no rounded corners, dark and
 translucent enough that the video is still there behind it.
 
+**Under the numbers, the ride's progress**: the same profile the full view draws along the bottom,
+slimmed to a few dozen pixels — the route in the same gradient colours, with the white marker where you
+are on it. No axes, no legend, no labels: at that height a label would be the only thing left of the
+profile, and what a HUD is read for is the shape of what is coming and how far along it you are. It takes
+whatever room the window has left, up to 90 px, which is why the HUD's own minimum window is 150 px tall —
+a window that could not hold the strip would leave the progress line missing with no reason why. A route
+whose file has no elevation data draws no strip at all: an empty instrument is worse than none.
+
 **The HUD's window is yours to size** — it is the size you left it in next time. Drag it
 smaller and the six re-arrange: as many side by side as fit, the rest on the row below, so
 nothing is ever clipped. A borderless window is resized by the desktop, not by the app: with
 KWin's defaults, **Alt + right mouse button drag** resizes it and **Alt + left** moves it (the
 plate is also a drag handle for moving, and `t` or **Full view** brings the full view back at
 the size it had before the HUD took over). The size is remembered in `[ui]
-overlay_width` / `overlay_height` — 660 x 130 out of the box — which is written back when the
+overlay_width` / `overlay_height` — 660 x 180 out of the box — which is written back when the
 full view returns, the same way a resistance tuned by feel is.
 
 A value the ride does not report is *absent* rather than zero: a ride without a chest strap
@@ -593,7 +602,8 @@ ride*; end screen: *Export*; a picker: *Choose*), the one that does something to
 neutral (*Import routes*, the two ways into a picker), and the way to another screen — including every
 `Back` — is the outline (*Config*, *History*, *Quit*). A button that may not be pressed keeps egui's
 faded look — `opacity: .65` in Bootstrap is the same idea. The compact HUD's own **Full view** button is
-left alone on purpose: a control of Bootstrap's height does not fit a 130 px plate.
+left alone on purpose: a control of Bootstrap's height does not fit the HUD's own plate, where every pixel
+of height is a number or a strip of profile.
 
 ### What the surface is for
 

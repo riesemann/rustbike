@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The compact HUD shows where you are on the route.** Under the numbers it now carries the same profile
+  the ride view draws along its bottom — the route in the same gradient colours, slimmed to a few dozen
+  pixels and without its axes, legend and labels, with the white marker where the rider is. It takes
+  whatever room the window has (up to 90 px), which is why the overlay mode's minimum window grew to 150 px
+  tall and the default size to 660 × 180: a window that could not hold the strip would leave the progress
+  line missing with no reason why. A route whose file has no elevation data draws no strip at all. The
+  picture itself is drawn from one place for both surfaces now — the panel and the strip share the panel's
+  geometry, so the two cannot come to disagree about where a metre of route is.
 - **A sixth built-in session: `Two Climbs 10 km`.** 3 km at 1 %, 1 km at 5 %, 2 km at 1 %, 2 km at 6 %,
   2 km at 1 % — 240 m over 10 km, the two climbs two kilometres apart instead of one long wall. It sits
   with the hill sessions, ahead of `Ramp 10 km`; a profile is a route to the rest of the app, so a ride on
