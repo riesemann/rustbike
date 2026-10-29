@@ -420,6 +420,16 @@ const WINDOW_TITLE_OVERLAY: &str = "rustbike overlay";
 /// our request arrives a frame or two later (thirty is generous, and it costs nothing).
 const SETTLE_FRAMES: u8 = 30;
 
+/// Where the full view asks to be put when the HUD gives the window back: the rider asked for a fixed corner
+/// ("bitte beim Zurückstellen immer eine feste Position am Monitor einnehmen (z.B. 50,50)"), because a window
+/// manager can let the window drift a little with every mode switch.
+///
+/// Honest about the backend: on **Wayland this request is a no-op** — `winit`'s Wayland window leaves
+/// `set_outer_position` an empty function body ("Not possible on Wayland"), because a client cannot place its
+/// own window there; only a window rule can (the README says how). On X11 it does what it says. The request
+/// stands either way: it is what the app wants, and the one backend that can honour it does.
+const FULL_VIEW_CORNER: egui::Pos2 = egui::pos2(50.0, 50.0);
+
 pub(crate) fn state_word(state: RideState) -> &'static str {
     match state {
         RideState::Idle => "idle",
@@ -2612,6 +2622,11 @@ impl RustbikeApp {
         if let Some(size) = size {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
         }
+        if !overlay {
+            // And where the full view should sit: a fixed corner, so a window manager that lets the window
+            // drift with every switch cannot walk it out of the work area over a few of them.
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(FULL_VIEW_CORNER));
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!overlay));
         ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if overlay {
             egui::WindowLevel::AlwaysOnTop
@@ -2655,6 +2670,16 @@ impl RustbikeApp {
             return;
         }
         self.window_settle -= 1;
+        // The state the mode wants: maximized in the full view exactly when the rider had it maximized, and
+        // never in the HUD. Asked for on its own, **not** tied to the size — a compositor can take the size and
+        // keep the state, and then the window is small, not where the mode wants it, unmovable (a maximized
+        // window does not answer a move hand-over), and it walks a little with every switch. Tied to the size,
+        // the request would stop the moment the numbers happened to fit, which is exactly that window.
+        let wants_maximized = !self.overlay && self.full_maximized;
+        let maximized = Self::window_is_maximized_now(ctx);
+        if maximized != wants_maximized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(wants_maximized));
+        }
         let Some(asked) = self.window_size else {
             return;
         };
@@ -2662,11 +2687,17 @@ impl RustbikeApp {
             return;
         };
         // Where the mode wants it: let go of both constraints and give the mode's own floor back, so
-        // the rider can size the window himself again.
-        if (current.x - asked.x).abs() <= 2.0 && (current.y - asked.y).abs() <= 2.0 {
+        // the rider can size the window himself again. The state belongs to it: a window in the wrong state
+        // is not the window the mode asked for, even when its numbers happen to fit.
+        if (current.x - asked.x).abs() <= 2.0
+            && (current.y - asked.y).abs() <= 2.0
+            && maximized == wants_maximized
+        {
             self.note(format!(
-                "window: {:.0}x{:.0}, what the mode asked for is up",
-                current.x, current.y
+                "window: {:.0}x{:.0}{}, what the mode asked for is up",
+                current.x,
+                current.y,
+                if maximized { ", maximized" } else { "" }
             ));
             self.release_window_constraints(ctx);
             self.window_settle = 0;
@@ -2679,16 +2710,6 @@ impl RustbikeApp {
         // window would be invalid outside it — so the compositor has to enforce it. Which of the two it
         // is follows from the direction: a mode that needs a *bigger* window is enforced by a minimum,
         // one that needs a *smaller* window by a maximum.
-        // The state first, for the same reason [`Self::sync_window`] does it: while a window is maximized
-        // the size requests below are ignored, so a HUD that never left the state would never be small.
-        // And the request is repeated because it is one: the compositor may hold it back, exactly like the
-        // size. `full_maximized` is what makes the way back whole — ask for the state he had, not for a
-        // bigger window.
-        if Self::window_is_maximized_now(ctx) && asked.y < current.y - 1.0 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
-        } else if self.full_maximized && !self.overlay && !Self::window_is_maximized_now(ctx) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
-        }
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(asked));
         if current.x < asked.x - 1.0 || current.y < asked.y - 1.0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(asked));
@@ -2703,14 +2724,19 @@ impl RustbikeApp {
             // Out of frames and still not there: say so, instead of leaving the rider with a window he did
             // not ask for and no reason why. A window the compositor holds — tiled, or maximized in a state
             // `winit` cannot see — can only be released by the rider himself.
-            if (current.x - asked.x).abs() > 8.0 || (current.y - asked.y).abs() > 8.0 {
+            if (current.x - asked.x).abs() > 8.0
+                || (current.y - asked.y).abs() > 8.0
+                || maximized != wants_maximized
+            {
                 self.note(format!(
-                    "window: the window manager kept it at {:.0}x{:.0}, the {} mode wants {:.0}x{:.0} - a tiled window, or one it holds at that size, has to be released by hand",
+                    "window: the window manager kept it at {:.0}x{:.0}{}, the {} mode wants {:.0}x{:.0}{} - a tiled window, or one it holds at that size or state, has to be released by hand",
                     current.x,
                     current.y,
+                    if maximized { ", maximized" } else { "" },
                     if self.overlay { "HUD" } else { "full view" },
                     asked.x,
-                    asked.y
+                    asked.y,
+                    if wants_maximized { ", maximized" } else { "" }
                 ));
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(egui::Vec2::INFINITY));
@@ -4466,6 +4492,26 @@ mod tests {
             insisting.commands
         );
 
+        // A window manager may take the *size* and keep the state. Then the window is small, unmovable (a
+        // maximized window does not answer a move hand-over — "das HUD lässt sich jetzt aber nicht mehr via
+        // Maus verschieben") and walks a little on every switch — so the state is asked for on its own, and
+        // the mode has not arrived while it is wrong.
+        let small_but_maximized = ride_frame_state(&ctx, hud, &mut app, true, |_| {});
+        assert!(
+            small_but_maximized
+                .commands
+                .contains(&egui::ViewportCommand::Maximized(false)),
+            "a HUD the size of the HUD but still maximized is asked to leave the state: {:?}",
+            small_but_maximized.commands
+        );
+        assert!(
+            !small_but_maximized
+                .commands
+                .contains(&egui::ViewportCommand::MaxInnerSize(egui::Vec2::INFINITY)),
+            "and the mode has not settled while the state is wrong: {:?}",
+            small_but_maximized.commands
+        );
+
         // It gives in: the window is small and no longer maximized, and nothing about the state is asked for.
         let settled = ride_frame_state(&ctx, hud, &mut app, false, |_| {});
         assert!(
@@ -4486,6 +4532,14 @@ mod tests {
             back.commands
                 .contains(&egui::ViewportCommand::Maximized(true)),
             "the way back asks for the state the rider had: {:?}",
+            back.commands
+        );
+        assert!(
+            back.commands
+                .contains(&egui::ViewportCommand::OuterPosition(egui::pos2(
+                    50.0, 50.0
+                ))),
+            "and for the fixed corner, so a drifting window manager cannot walk it out: {:?}",
             back.commands
         );
         // A window that was never maximized is never maximized by the app: that state is the rider's.

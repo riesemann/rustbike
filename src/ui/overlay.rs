@@ -421,12 +421,18 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud, strip: Option<&ProfileStrip>) -> bool 
     // The handles come *after* the plate's content: a widget registered later sits on top, and
     // only then does a press on a number drag the window instead of being swallowed by the label
     // it is drawn on.
+    //
+    // The hand-over is asked for in the frame of the **press**, not when egui calls it a drag: an
+    // interactive move carries the serial of the input event that triggered it, and the compositor takes
+    // that event to be the press. Waiting for `drag_started` means the pointer has already moved, the
+    // request arrives with a motion's serial, and the window is never handed over — a press that does not
+    // move (a plain click on the plate) opens a move the release closes again, which costs nothing.
     let grabbed = handle_rects(plate, way_back)
         .into_iter()
         .enumerate()
         .any(|(index, rect)| {
             ui.interact(rect, egui::Id::new((DRAG_ID, index)), egui::Sense::drag())
-                .drag_started()
+                .is_pointer_button_down_on()
         });
 
     // And the move goes to the compositor - **once per press**. `StartDrag` hands the pointer to
@@ -693,9 +699,6 @@ mod tests {
         assert_eq!(handle_rects(area, Rect::NOTHING), vec![area]);
     }
 
-    /// One drag is one `StartDrag`, not one per frame — and a press on a label drags too. Both
-    /// were bugs: a repeated `StartDrag` re-grabs the pointer and the window cannot be put down
-    /// again, and a handle registered *before* the content is not hit where the text is.
     /// The progress strip goes **under the numbers** and takes the room the window has left: with it a HUD
     /// shows the ride's own profile and where the rider is on it, without it nothing about the HUD changes.
     #[test]
@@ -775,6 +778,14 @@ mod tests {
         );
     }
 
+    /// One hand-over is one `StartDrag`, not one per frame — and a press on a label drags too. Both
+    /// were bugs: a repeated `StartDrag` re-grabs the pointer and the window cannot be put down
+    /// again, and a handle registered *before* the content is not hit where the text is.
+    ///
+    /// And it has to happen in the frame the button goes **down**: an interactive move carries the serial
+    /// of the input event that triggered it, and the compositor takes that event to be the press — so a
+    /// request that waits until egui calls it a drag arrives with a *motion* serial and the move is
+    /// dropped ("das HUD lässt sich jetzt aber nicht mehr via Maus verschieben").
     #[test]
     fn dragging_asks_the_compositor_once_per_press_and_from_anywhere_on_the_plate() {
         let ctx = egui::Context::default();
@@ -829,6 +840,16 @@ mod tests {
         ]);
         frame(vec![egui::Event::PointerMoved(egui::pos2(400.0, 118.0))]);
         assert_eq!(sent.get(), 2, "a second drag is a second move");
+
+        // And a press with **no** movement at all hands the window over in the same frame: that is the input
+        // event the move request has to carry, and waiting for a drag means the pointer has already moved.
+        frame(vec![button(false, egui::pos2(400.0, 118.0))]);
+        frame(vec![button(true, egui::pos2(120.0, 90.0))]);
+        assert_eq!(
+            sent.get(),
+            3,
+            "the press itself opens the move, without a motion to hang it on"
+        );
     }
 
     /// A HUD the rider resized is recognised, our own size is not, and a size still moving is not
