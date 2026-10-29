@@ -24,8 +24,12 @@ returns at the size it had before.
 the small line and the profile strip). Its minimum is 150 px tall, which is what keeps the strip readable
 when you drag the window small. **A maximized window is left on the way in and asked for again on the way
 out**: a window at the whole work area cannot be resized by a client request — the desktop holds it in that
-state — so a HUD that only asked for a smaller size would open across the whole work area. A window the
-desktop holds elsewhere (a tiled one) is named in the footer rather than given up on in silence.
+state — so a HUD that only asked for a smaller size would open across the whole work area. The mode asks for its size **and** its state, and the state on its own: a desktop can take the size
+and keep the maximized state, and a window like that is small, answers no move hand-over and drifts a
+little with every switch. The full view asks to be put in a fixed corner (50, 50) on the way back — a
+request Wayland ignores, because a Wayland client cannot place its own window; a window rule with a
+forced position is what does it there. What the desktop holds at another size or state is named in the
+footer rather than given up on in silence.
 If you resize it by hand, that size is written back into the config and the full view gets your
 previous size back on the way out. The numbers inside scale with `[ui] text_scale`; how
 transparent the window is is a constant, not a key.

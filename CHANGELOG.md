@@ -77,6 +77,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The HUD's plate hands the window to the desktop on the *press*, not on a drag.** An interactive move
+  carries the serial of the input event that triggered it, and the desktop takes that event to be the button
+  press — a request that waited until the pointer had moved arrived with a motion's serial and was dropped,
+  so the HUD could no longer be moved by mouse. A press with no movement at all now hands it over in the same
+  frame, which is what the protocol asks for.
+- **A mode's *state* is asked for on its own, not tied to its size.** A desktop can take the size a mode
+  switch asks for and keep the window maximized: it is then the right size but answers no move hand-over, and
+  it walks a little with every switch. The switch now keeps asking for the state until the window is in the one
+  the mode wants — out of it in the HUD, the rider's own in the full view — and a mode that is only right in
+  one of the two does not count as settled.
 - **The compact HUD no longer inherits the size of a maximized window.** A window at the whole work
   area cannot be resized by asking: the maximized state is what the compositor holds it in, and a size
   request — even the ceiling a mode switch uses — does not move it, so `t` used to open the HUD across the
@@ -88,6 +98,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The full view comes back to a fixed corner** (`50, 50`), so a desktop that lets the window drift with
+  every mode switch cannot walk it out of the work area over a few of them. Under Wayland the request is a
+  no-op — a Wayland client cannot place its own window — and the README says which window rule does it.
 - **The surface and view chips carry a pictogram, an edge, and more air between them.** One drawing per
   option: a road, a scatter of stones and a mountain profile for the three surfaces, and a pin, a distance
   bar with its kilometres and a finish flag, the arcade floor running out to its vanishing point with the sun

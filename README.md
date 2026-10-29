@@ -236,15 +236,25 @@ whose file has no elevation data draws no strip at all: an empty instrument is w
 **The HUD's window is yours to size** — it is the size you left it in next time. Drag it
 smaller and the six re-arrange: as many side by side as fit, the rest on the row below, so
 nothing is ever clipped. A borderless window is resized by the desktop, not by the app: with
-KWin's defaults, **Alt + right mouse button drag** resizes it and **Alt + left** moves it (the
-plate is also a drag handle for moving, and `t` or **Full view** brings the full view back at
-the size it had before the HUD took over). The size is remembered in `[ui]
+KWin's defaults, **Alt + right mouse button drag** resizes it and **Alt + left** moves it. The
+plate is also a drag handle for moving, and the hand-over goes out with the **press** — an
+interactive move carries the serial of the input event that triggered it, so a request that waited
+until the pointer had moved would be dropped. `t` or **Full view** brings the full view back at the
+size it had before the HUD took over. The size is remembered in `[ui]
 overlay_width` / `overlay_height` — 660 x 180 out of the box — which is written back when the
-full view returns, the same way a resistance tuned by feel is. **A maximized window is the one
-thing the HUD is let out of**: a window at the whole work area is held there by the desktop, and
-the app's size request cannot move it — so going into the HUD leaves that state, and coming back
-asks for it again. `t` costs you neither your window's size nor your maximized window; a size the
-desktop refuses to give up is named in the footer.
+full view returns, the same way a resistance tuned by feel is.
+
+**A mode switch asks for a size *and* a state.** A window at the whole work area is held there by the
+desktop and no size request moves it, so the HUD is let out of the maximized state and the way back
+asks for it again — `t` costs you neither your window's size nor your maximized window. The state is
+asked for **on its own**, not tied to the size: a desktop can take the size and keep the state, and a
+window like that is the right size, answers no move hand-over and drifts a little with every switch.
+Which is also why the full view **asks to be put back in a fixed corner** (`50, 50`). Honest about the
+backend: under Wayland that last request is a no-op — a Wayland client cannot place its own window,
+`winit`'s `set_outer_position` is an empty function body — and a window rule is what does it there
+(*Position → Force → Apply initially*, on the same window title the note below uses); an X11 session
+does what it says. Whatever the desktop holds differently is named in the footer, with the size and
+the state it kept.
 
 A value the ride does not report is *absent* rather than zero: a ride without a chest strap
 has no heart-rate entry in the small line. The five keep their place either way, with a dash —
