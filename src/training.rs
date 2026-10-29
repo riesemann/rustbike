@@ -147,6 +147,17 @@ pub const PROFILES: &[TrainingProfile] = &[
         ],
     },
     TrainingProfile {
+        name: "Two Climbs 10 km",
+        note: "3 km at 1 %, 1 km at 5 %, 2 km at 1 %, 2 km at 6 %, 2 km at 1 %",
+        stretches: &[
+            Stretch::new(3_000.0, 1.0),
+            Stretch::new(1_000.0, 5.0),
+            Stretch::new(2_000.0, 1.0),
+            Stretch::new(2_000.0, 6.0),
+            Stretch::new(2_000.0, 1.0),
+        ],
+    },
+    TrainingProfile {
         name: "Ramp 10 km",
         note: "3 km level, 3 km at 10 %, 4 km level",
         stretches: &[
@@ -352,6 +363,35 @@ mod tests {
             (ramp.gain_m() - 300.0).abs() < 1e-6,
             "3 km at 10 % is 300 m, not {}",
             ramp.gain_m()
+        );
+    }
+
+    /// The second built-in session of his wording: "3 Km mit 1 %, 1 Km mit 5 %, 2 Km mit 1 %,
+    /// 2 Km mit 6 %, 2 Km mit 1 %". Every one of his five pieces one assertion, plus the distance
+    /// and the climb they add up to.
+    #[test]
+    fn the_two_climbs_are_his_five_stretches_in_order() {
+        let two = PROFILES
+            .iter()
+            .find(|profile| profile.name.starts_with("Two Climbs"))
+            .expect("the two-climb session is built in");
+
+        assert_eq!(two.distance_m(), 10_000.0, "a 10 km session");
+        assert_eq!(two.grade_at(0.0), 1.0);
+        assert_eq!(two.grade_at(2_999.0), 1.0, "km 0-3 at 1 %");
+        assert_eq!(two.grade_at(3_000.0), 5.0, "km 3-4 at 5 %");
+        assert_eq!(two.grade_at(3_999.0), 5.0);
+        assert_eq!(two.grade_at(4_000.0), 1.0, "km 4-6 at 1 %");
+        assert_eq!(two.grade_at(5_999.0), 1.0);
+        assert_eq!(two.grade_at(6_000.0), 6.0, "km 6-8 at 6 %");
+        assert_eq!(two.grade_at(7_999.0), 6.0);
+        assert_eq!(two.grade_at(8_000.0), 1.0, "km 8-10 at 1 %");
+        assert_eq!(two.grade_at(9_999.0), 1.0);
+        // 3 km at 1 % + 1 km at 5 % + 2 km at 1 % + 2 km at 6 % + 2 km at 1 % = 240 m.
+        assert!(
+            (two.gain_m() - 240.0).abs() < 1e-6,
+            "the two climbs add up to 240 m, not {}",
+            two.gain_m()
         );
     }
 
