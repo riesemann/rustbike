@@ -49,9 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a wide one (300° from edge to edge), so a bend drifts it a tenth of the picture rather than sweeping it a
   quarter; off the screen takes the better part of a half-circle, and once the rider has come round far enough
   it re-enters from the other side, because the turn is measured the short way round. **A corner map sits top
-  left**: the whole route north-up with a dot where the rider is — the shape of the ride and how much of it is
-  left, and nothing else on it — drawn only where there is a shape to show, so a built-in session (whose line
-  has no place behind it) gets none, the same rule that disables its *Map* chip. The lines are bolted to
+  left**: the whole route north-up with a dot where the rider is, and the line split at that dot — the part
+  ridden in the sign's amber, the part ahead dim, meeting exactly under the rider. The split is by distance
+  along the route and not by the nearest point, because an out-and-back ride passes the same place twice. It is
+  drawn only where there is a shape to show, so a built-in session (whose line has no place behind it) gets none
+  — the same rule that disables its *Map* chip. The lines are bolted to
   the ground every 2.5 m and **the distance ridden is what moves them**, so the floor rushes when the rider
   pushes and freezes when the pedals stop — no animation of its own, and a picture that cannot disagree with
   the trainer. Every five kilometres a sign with that kilometre on it (`_ / 5 \ _`) stands on the road,

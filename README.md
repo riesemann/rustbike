@@ -662,10 +662,10 @@ freezes when the pedals stop. That is the whole difference between a picture of 
   30° bend moves it a tenth of the picture and it drifts instead of sweeping. Off the screen takes the better
   part of a half-circle, and once the rider has come round far enough it re-enters **from the other side** (the
   turn is measured the short way round, so it never slides back across the middle).
-- **A corner map** sits top left: the whole route, north-up, with a dot where the rider is — the shape of the
-  ride and how much of it is left, and nothing else on it. The plate keeps the route's own proportions, and a
-  built-in session (whose generated line has no place behind it) gets none — the same rule that disables its
-  *Map* chip.
+- **A corner map** sits top left: the whole route, north-up, with a dot where the rider is, the ridden part of
+  the line in the sign's amber and the rest dim (they meet under the dot) — the shape of the ride and how far
+  along it the rider is. The plate keeps the route's own proportions, and a built-in session (whose generated
+  line has no place behind it) gets none — the same rule that disables its *Map* chip.
 - **Every five kilometres** a sign stands on the road with that kilometre on it, in the shape the request
   drew: `_ / 5 \ _`. It appears small at the horizon, grows, and flies out under the rider's feet — the
   number on it is the mark being reached, not the distance ridden. The bottom of the screen says how far
