@@ -1136,13 +1136,15 @@ impl RustbikeApp {
         self.map.center = reading.latlon;
     }
 
-    /// The cabinet's camera: which way the rider is pointing, the road's course ahead, and where the sun
-    /// stands relative to it.
+    /// The cabinet's camera: which way the rider is pointing, where the ride's sun stands, and the road's
+    /// course ahead — `(heading_deg, sun_azimuth_deg, course)`.
     ///
     /// The heading is the direction of travel over the same window the navigation view measures it over —
     /// one heading in the app, so the map's arrow and the cabinet's road cannot disagree about a turn. The
-    /// sun's azimuth was pinned where the ride began (in the frame loop, whatever view was up then).
-    fn arcade_camera(&mut self) -> (f32, [f32; crate::ui::arcade::ROAD_SAMPLES]) {
+    /// sun's azimuth was pinned where the ride began (in the frame loop, whatever view was up then). Both are
+    /// handed over as the world quantities they are; where they leave the sun on the screen — it travels the
+    /// *other* way from the road — is the view's business (`ui::arcade::sun_offset_deg`).
+    fn arcade_camera(&mut self) -> (f64, f64, [f32; crate::ui::arcade::ROAD_SAMPLES]) {
         let position = self.engine.position_m();
         let Some(heading) = self
             .profile
@@ -1150,14 +1152,11 @@ impl RustbikeApp {
         else {
             // No direction yet — the very start of a route whose first metres are shorter than the window,
             // or a profile with nothing to measure. A straight road, and the sun where it is.
-            return (0.0, [0.0; crate::ui::arcade::ROAD_SAMPLES]);
+            return (0.0, 0.0, [0.0; crate::ui::arcade::ROAD_SAMPLES]);
         };
         let azimuth = self.arcade_sun_deg.unwrap_or(heading);
         let course = crate::ui::arcade::road_ahead(&self.profile, position, heading);
-        (
-            crate::ui::arcade::shortest_turn_deg(azimuth, heading) as f32,
-            course,
-        )
+        (heading, azimuth, course)
     }
 
     /// Leave the navigation view (a pan means looking around).
@@ -2935,7 +2934,7 @@ impl RustbikeApp {
             match self.view.for_ride(!self.profile_ride) {
                 View::Arcade => {
                     let inputs = self.ride_inputs();
-                    let (sun_deg, course) = self.arcade_camera();
+                    let (heading_deg, sun_azimuth_deg, course) = self.arcade_camera();
                     crate::ui::arcade::show(
                         ui,
                         &crate::ui::arcade::Arcade {
@@ -2946,7 +2945,8 @@ impl RustbikeApp {
                             paused: self.engine.state() != RideState::Running,
                             horizon_shift: self.arcade_horizon.shift(),
                             course,
-                            sun_deg,
+                            heading_deg,
+                            sun_azimuth_deg,
                         },
                     );
                     return;
@@ -4583,14 +4583,14 @@ mod tests {
             app.arcade_sun_deg.is_some(),
             "the ride's own heading pins the sun, whichever view is up"
         );
-        let (sun_deg, course) = app.arcade_camera();
+        let (heading_deg, sun_azimuth_deg, course) = app.arcade_camera();
         assert!(
             course.iter().any(|lateral| lateral.abs() > 1.0),
             "the fixture's route bends, so the road ahead does too: {course:?}"
         );
-        assert_eq!(
-            sun_deg, 0.0,
-            "and the sun stands where the ride began, straight ahead"
+        assert!(
+            crate::ui::arcade::sun_offset_deg(heading_deg, sun_azimuth_deg).abs() < 1e-9,
+            "and the sun stands where the ride began, straight ahead:              heading {heading_deg} against azimuth {sun_azimuth_deg}"
         );
 
         // A route that runs straight ahead needs no bend drawn, and a built-in session's generated line is
@@ -4598,7 +4598,7 @@ mod tests {
         let mut root = Root::new(test_config("ride-arcade-straight"), Options::default());
         root.begin_profile(&crate::training::PROFILES[0]);
         let mut straight_ride = root.ride.take().expect("the ride is up");
-        let (_, course) = straight_ride.arcade_camera();
+        let (_, _, course) = straight_ride.arcade_camera();
         assert!(
             course.iter().all(|lateral| lateral.abs() < 0.5),
             "a profile's line runs straight: {course:?}"

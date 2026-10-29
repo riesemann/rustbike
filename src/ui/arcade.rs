@@ -28,8 +28,10 @@
 //! travel, so the picture *is* the turn rather than a picture of a compass.
 //!
 //! **And the sun is a place in the sky.** It stands at the azimuth the ride began on and travels across the
-//! picture as the route turns — off one edge, and back in on the other side once the rider has come round
-//! ([`shortest_turn_deg`] is what makes it re-enter rather than slide back across the middle).
+//! picture as the route turns — the *other* way from the road, because a camera that turns right swings the
+//! world left ([`sun_offset_deg`] is where that sign lives) — off one edge, and back in on the other side
+//! once the rider has come round ([`shortest_turn_deg`] makes it re-enter rather than slide back across the
+//! middle). The arc it crosses is wide ([`SUN_SPAN_DEG`]): the sun drifts with a bend, it does not sweep.
 
 use egui::{Align2, Color32, FontId, Rect, Stroke};
 
@@ -95,10 +97,13 @@ const ROAD_STEP_M: f32 = 4.0;
 pub const ROAD_SAMPLES: usize = 64;
 /// How far apart the lanes on the floor run.
 const LANE_W_M: f32 = 2.4;
-/// The arc of sky the sun crosses from one edge of the picture to the other. Turn half of it and the sun
-/// is at the edge; a route that turns further carries it off the screen entirely, and it comes back in
-/// from the other side once the rider has turned the long way round.
-const SUN_SPAN_DEG: f32 = 120.0;
+/// The arc of sky the sun crosses from one edge of the picture to the other — a deliberately *wide* arc, so
+/// the sun drifts instead of sweeping: at 300° a bend of 30° moves it a tenth of the picture, where the first
+/// version's 120° threw it a quarter of the way across on every corner and read as a fault rather than a sky.
+///
+/// It is also the widest arc that keeps the fold invisible: the sun's centre reaches the edge at half of it
+/// (150°), and it changes sides at 180°, so it is always off the picture when it does.
+const SUN_SPAN_DEG: f32 = 300.0;
 /// The line at the very bottom of the ground would be a smear; the view starts a little further out.
 const FIRST_M: f32 = 1.0;
 /// The gaps between the cells across the floor: how many lanes either side of the road are drawn.
@@ -184,10 +189,21 @@ pub struct Arcade {
     /// step of the ladder. All zeros is a road that runs straight ahead — a built-in session, or a route
     /// that happens to be straight.
     pub course: [f32; ROAD_SAMPLES],
-    /// Where the sun stands relative to straight ahead, in degrees, positive to the right — from
-    /// [`shortest_turn_deg`] against the azimuth the ride began on. A route that turns carries it out of
-    /// the picture, and it comes back in from the other side.
-    pub sun_deg: f32,
+    /// Which way the rider is pointing, in degrees clockwise from north.
+    pub heading_deg: f64,
+    /// The azimuth the ride's sun stands at, in degrees clockwise from north: the heading the ride began on.
+    /// Where that leaves the sun on the screen is [`sun_offset_deg`]'s business, not the app's.
+    pub sun_azimuth_deg: f64,
+}
+
+/// Where the sun stands relative to straight ahead, in degrees — positive to the **right** of the view.
+///
+/// The sign is the whole point, and it is the opposite of the road's: the road is drawn at
+/// `bearing − heading` (a right-hand bend is on the right, which is how a rider reads it), while a sun fixed
+/// in the sky is at `azimuth − heading` — turning right swings the *world* to the left, so the sun travels
+/// across the picture the other way.
+pub fn sun_offset_deg(heading_deg: f64, sun_azimuth_deg: f64) -> f64 {
+    shortest_turn_deg(heading_deg, sun_azimuth_deg)
 }
 
 /// The next mark the rider is going to meet: the next whole multiple of [`MARK_EVERY_M`] ahead.
@@ -396,7 +412,10 @@ pub fn show(ui: &mut egui::Ui, arcade: &Arcade) {
     let road = sections(horizon, ground_h, cx, &arcade.course);
     // The sun stands at the azimuth the ride began on, so a route that turns carries it across the sky:
     // off one edge of the picture, and back in on the other once the rider has turned the long way round.
-    let sun_x = cx + (arcade.sun_deg / SUN_SPAN_DEG) * area.width();
+    // Measured from the rider's heading, so a right-hand bend takes it to the *left* — the world moves the
+    // other way from the camera.
+    let sun_deg = sun_offset_deg(arcade.heading_deg, arcade.sun_azimuth_deg) as f32;
+    let sun_x = cx + (sun_deg / SUN_SPAN_DEG) * area.width();
 
     draw_sky(&painter, area, horizon, sun_x);
     // The floor, and the grid on it, in one pass: the grid is the thing that reads as speed.
@@ -820,7 +839,8 @@ mod tests {
             paused: false,
             horizon_shift,
             course: [0.0; ROAD_SAMPLES],
-            sun_deg: 0.0,
+            heading_deg: 0.0,
+            sun_azimuth_deg: 0.0,
         }
     }
 
@@ -1220,7 +1240,22 @@ mod tests {
         for (index, lateral) in arcade.course.iter_mut().enumerate() {
             *lateral = index as f32 * 0.5;
         }
-        let road = road_pieces(&paint(&arcade));
+        // …ridden by someone who has turned 30° right of where the ride began.
+        arcade.heading_deg = 30.0;
+        let output = paint(&arcade);
+        let sun_x = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Circle(circle) if circle.fill == SUN => Some(circle.center.x),
+                _ => None,
+            })
+            .expect("the sun is a filled circle");
+        assert!(
+            sun_x < area().center().x,
+            "and against that right-hand bend the sun stands left: {sun_x:.1}"
+        );
+        let road = road_pieces(&output);
         let middles: Vec<f32> = road.iter().map(|piece| centre_x(piece)).collect();
         let (near, far) = (middles[0], middles[middles.len() - 1]);
         assert!(
@@ -1233,13 +1268,15 @@ mod tests {
         );
     }
 
-    /// The sun is a place in the sky: straight ahead where the ride began, a quarter of the picture along
-    /// after 30° of a 120° arc, and off the edge once the route has turned far enough.
+    /// The sun is a place in the sky, and it crosses a *wide* arc: seen from a rider pointing north, a sun
+    /// 30° east of north is a tenth of the picture to the right — a drift, not a sweep — and it is only off
+    /// the edge once the route has turned the better part of a half-circle away from it.
     #[test]
     fn the_sun_travels_across_the_sky() {
-        let sun_x = |sun_deg: f32| -> f32 {
+        let sun_x = |heading_deg: f64, sun_azimuth_deg: f64| -> f32 {
             let mut arcade = straight(1_000.0, 25.0, 0.0, 0.0);
-            arcade.sun_deg = sun_deg;
+            arcade.heading_deg = heading_deg;
+            arcade.sun_azimuth_deg = sun_azimuth_deg;
             paint(&arcade)
                 .shapes
                 .iter()
@@ -1250,30 +1287,65 @@ mod tests {
                 .expect("the sun is a filled circle")
         };
         let middle = area().center().x;
+        let tenth = area().width() * 0.1;
         assert!(
-            (sun_x(0.0) - middle).abs() < 0.5,
+            (sun_x(0.0, 0.0) - middle).abs() < 0.5,
             "it starts straight ahead"
         );
+        // 30° of a 300° arc is a tenth of the width: a bend is a drift across the sky, not a jump.
         assert!(
-            (sun_x(30.0) - (middle + area().width() * 0.25)).abs() < 0.5,
-            "30° of a 120° arc is a quarter of the picture: {}",
-            sun_x(30.0)
+            (sun_x(0.0, 30.0) - (middle + tenth)).abs() < 0.5,
+            "the sun 30° east of where the rider points is a tenth of the picture right: {}",
+            sun_x(0.0, 30.0)
         );
         assert!(
-            (sun_x(-30.0) - (middle - area().width() * 0.25)).abs() < 0.5,
-            "and to the left the other way: {}",
-            sun_x(-30.0)
+            (sun_x(0.0, -30.0) - (middle - tenth)).abs() < 0.5,
+            "and the same to the left: {}",
+            sun_x(0.0, -30.0)
+        );
+        // The pair that matters on the road: a right-hand bend puts the road to the right *and* the sun to
+        // the left. Both from the same camera — one drawn on the ground, one hanging in the sky.
+        assert!(
+            sun_x(30.0, 0.0) < middle - tenth + 0.5,
+            "turned 30° right, the sun is to the left: {}",
+            sun_x(30.0, 0.0)
+        );
+        // Off the edge takes a long turn, and it comes back on the other side (the fold is at 180°).
+        assert!(
+            sun_x(0.0, 170.0) > area().max.x,
+            "turned the better part of a half-circle away, it is off the right edge: {}",
+            sun_x(0.0, 170.0)
         );
         assert!(
-            sun_x(70.0) > area().max.x,
-            "turned past the arc, it is off the right edge: {}",
-            sun_x(70.0)
-        );
-        assert!(
-            sun_x(-70.0) < area().min.x,
+            sun_x(0.0, -170.0) < area().min.x,
             "and off the left one, which is where it comes back in: {}",
-            sun_x(-70.0)
+            sun_x(0.0, -170.0)
         );
+    }
+
+    /// A sun fixed in the sky travels the **other** way from the road: a rider who turns right turns the
+    /// world left, so the sun goes left while the bend goes right. The two signs are the pair that was wrong
+    /// once — the road is drawn at `bearing − heading`, the sun at `azimuth − heading`.
+    #[test]
+    fn the_sun_moves_the_other_way_from_the_road() {
+        assert_eq!(sun_offset_deg(0.0, 0.0), 0.0, "straight ahead");
+        assert_eq!(
+            sun_offset_deg(30.0, 0.0),
+            -30.0,
+            "turned 30° right of the sun, it is 30° to the *left* of straight ahead"
+        );
+        assert_eq!(
+            sun_offset_deg(-30.0, 0.0),
+            30.0,
+            "and a left-hand turn takes it to the right"
+        );
+        // The road's own datum, for the comparison: a bend to the right lies to the right, i.e. positive.
+        let bend = ElevationProfile::from_route(
+            &bent_route(&[(200.0, 0.0), (500.0, 30.0)]),
+            &ProfileConfig::default(),
+        );
+        let right = road_ahead(&bend, 0.0, 0.0)[55];
+        assert!(right > 0.0, "a right-hand bend lies to the right: {right}");
     }
 
     /// The horizon walks with the gradient: a climb lifts it (more road, less sky), a descent drops it — and it
