@@ -1194,7 +1194,7 @@ impl RustbikeApp {
         self.arcade_horizon.follow(gradient, dt as f32);
         // …and the corner map's dot, which is nothing but the rider's own place on the shape of the route.
         if let (Some(minimap), Some(reading)) = (self.minimap.as_mut(), reading) {
-            minimap.place(reading.latlon);
+            minimap.place(reading.latlon, reading.distance_m);
         }
         // The cabinet's sun stands at the azimuth the ride *began* on, so it is pinned as soon as a heading
         // is known — whichever view the ride happens to be shown in. Left to the drawing, switching to the
