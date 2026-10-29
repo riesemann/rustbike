@@ -240,7 +240,11 @@ KWin's defaults, **Alt + right mouse button drag** resizes it and **Alt + left**
 plate is also a drag handle for moving, and `t` or **Full view** brings the full view back at
 the size it had before the HUD took over). The size is remembered in `[ui]
 overlay_width` / `overlay_height` — 660 x 180 out of the box — which is written back when the
-full view returns, the same way a resistance tuned by feel is.
+full view returns, the same way a resistance tuned by feel is. **A maximized window is the one
+thing the HUD is let out of**: a window at the whole work area is held there by the desktop, and
+the app's size request cannot move it — so going into the HUD leaves that state, and coming back
+asks for it again. `t` costs you neither your window's size nor your maximized window; a size the
+desktop refuses to give up is named in the footer.
 
 A value the ride does not report is *absent* rather than zero: a ride without a chest strap
 has no heart-rate entry in the small line. The five keep their place either way, with a dash —

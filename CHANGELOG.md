@@ -75,6 +75,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   met. — it is a view, not a mode, and the ride,
   the trainer and the recording are untouched.
 
+### Fixed
+
+- **The compact HUD no longer inherits the size of a maximized window.** A window at the whole work
+  area cannot be resized by asking: the maximized state is what the compositor holds it in, and a size
+  request — even the ceiling a mode switch uses — does not move it, so `t` used to open the HUD across the
+  whole work area (a window smaller than the work area was never affected). The switch into the HUD now
+  **leaves that state first** and asks for it back on the way out, so the rider keeps both his size and his
+  maximized window. And when the window manager holds the window somewhere else anyway — a tiled window is
+  the other way to get there — the footer says which size it kept and which one the mode wanted, instead of
+  giving up silently.
+
 ### Changed
 
 - **The surface and view chips carry a pictogram, an edge, and more air between them.** One drawing per

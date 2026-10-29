@@ -22,7 +22,10 @@ returns at the size it had before.
 
 **Its size** is `[ui] overlay_width` / `overlay_height` (small on purpose, 660×180 by default — six cells,
 the small line and the profile strip). Its minimum is 150 px tall, which is what keeps the strip readable
-when you drag the window small.
+when you drag the window small. **A maximized window is left on the way in and asked for again on the way
+out**: a window at the whole work area cannot be resized by a client request — the desktop holds it in that
+state — so a HUD that only asked for a smaller size would open across the whole work area. A window the
+desktop holds elsewhere (a tiled one) is named in the footer rather than given up on in silence.
 If you resize it by hand, that size is written back into the config and the full view gets your
 previous size back on the way out. The numbers inside scale with `[ui] text_scale`; how
 transparent the window is is a constant, not a key.
