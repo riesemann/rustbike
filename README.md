@@ -497,6 +497,7 @@ Above your own files the list carries **built-in sessions** — no file, no plac
     Rolling 40 km         10 x (3 km at 0.5 % + 1 km at 2.5 %)
     Climb 10 km           1 km at 1 %, 8 km at 5 %, 1 km at 1 %
     Intervals 3 x 2 km    5 km at 1 %, then 3 x (2 km at 5 % / 2 km at 1 %), 4 km at 1 % out
+    Two Climbs 10 km      3 km at 1 %, 1 km at 5 %, 2 km at 1 %, 2 km at 6 %, 2 km at 1 %
     Ramp 10 km            3 km level, 3 km at 10 %, 4 km level
 
 They run easiest first, and `Ramp 10 km` is the steepest thing on the list: level to the 3 km mark,

@@ -42,7 +42,7 @@ ramp shows at full strength is `steep_max_pct`.
 
 ## Built-in training profiles
 
-Five routes that need no file, generated from stretches of gradient. They are listed under
+Six routes that need no file, generated from stretches of gradient. They are listed under
 *Virtual routes* on the home screen, next to your own files:
 
 | Profile | What it is |
@@ -51,6 +51,7 @@ Five routes that need no file, generated from stretches of gradient. They are li
 | Rolling 40 km | 40 km, repeating 3 km at 0.5 % and 1 km at 2.5 % |
 | Climb 10 km | 1 km flat, 8 km at 5 %, 1 km down the other side |
 | Intervals 3 x 2 km | 5 km in, three times 2 km at 5 % with 2 km of recovery, 4 km out |
+| Two Climbs 10 km | 3 km at 1 %, 1 km at 5 %, 2 km at 1 %, 2 km at 6 %, 2 km at 1 % — 240 m in two pieces |
 | Ramp 10 km | 3 km flat, 3 km at 10 %, 4 km flat — 300 m of climbing in one piece |
 
 A profile has no place on a map, so the ride view shows the route as a **line** instead: where

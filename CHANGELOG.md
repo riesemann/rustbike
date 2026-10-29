@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A sixth built-in session: `Two Climbs 10 km`.** 3 km at 1 %, 1 km at 5 %, 2 km at 1 %, 2 km at 6 %,
+  2 km at 1 % — 240 m over 10 km, the two climbs two kilometres apart instead of one long wall. It sits
+  with the hill sessions, ahead of `Ramp 10 km`; a profile is a route to the rest of the app, so a ride on
+  it records, carries a best time and a ghost like every other one, and nothing else changed.
 - **A Home Assistant blueprint: "Dynamo".** A lamp that glows with the pedalled watts — brightness following
   the power sensor, off when the ride is idle or over, unchanged while it is paused. It takes the two
   sensors, the lamp and three numbers as inputs
