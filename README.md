@@ -269,15 +269,18 @@ request does what it says. On Wayland a window rule does it — the same rule as
 
 **Force**, not *Apply initially*: an initial rule is applied once when the window appears, and the desktop's
 own placement wins on the next switch — which is exactly the drift. *Force* is re-applied continuously, so
-the window stays where you put it.
+the window stays where you put it. Whatever the desktop holds differently is named in the footer, with the size
+and the state it kept.
 
-And when a window walks on *every* switch, the switch itself is where to look. The app asks for a **size**, a
-**state**, a **title** and the **frame** — `Decorations` is the only one of them that changes the window's
-frame, once per switch, because the HUD must lose its title bar and the full view must have it. A frame that
-comes and goes moves the window's place with it, and under Wayland the app can neither read nor set that
-place, so it cannot compensate. Nothing else is asked for: as soon as the window is where the mode wants it,
-the app asks for nothing at all while the ride runs (a test holds that), and it never asks for a move.
-Whatever the desktop holds differently is named in the footer, with the size and the state it kept.
+**And when a window walks on every switch, it is the *size* that does it.** Measured, not guessed: with the
+HUD dragged to about the full view's size — so that a switch changes nothing but the state and the frame — the
+window does not walk at all, while the frame toggle kept happening. So the app-side fix would have to keep the
+window's **size constant**: the HUD drawn as a small plate inside a window of the ride's own size, transparent
+around it, with the plate's size and place from the config instead of a dragged window corner — and the mouse
+on the plate only where the window is not click-through, because on Wayland one input region covers the whole
+window. That is a worse HUD than the one you have, which is why the **window rule** above is the way to hold a
+place. Nothing else the app sends moves anything: no move request ever, and once a mode has arrived the app
+asks for nothing at all while the ride runs (a test holds that).
 
 A value the ride does not report is *absent* rather than zero: a ride without a chest strap
 has no heart-rate entry in the small line. The five keep their place either way, with a dash —

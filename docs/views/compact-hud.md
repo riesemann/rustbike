@@ -37,9 +37,12 @@ belongs to the switches that are in no such state.
 
 A switch asks for its size **once**, and a mode that has arrived asks for **nothing at all** while the ride
 runs: every request is a chance for the desktop to move the window, and under Wayland the app can neither read
-nor set its position. The one command that changes the window's *frame* is `Decorations` — the HUD must lose
-its title bar, the full view must have it — so a window that walks on **every** switch points at the frame, and
-a **forced position rule** is what holds it. The full view also asks to be put in a fixed corner (50, 50);
+nor set its position. The command that moves a window on this desktop is the **size**: with the HUD dragged out to about the full
+view's size — a switch that changes nothing but the state and the frame — nothing walks, while the frame toggle
+went on happening. An app-side fix would therefore have to keep the window's size constant: the HUD as a small
+plate inside a window of the ride's own size, with the plate's size and place in the config instead of a dragged
+window corner, and the mouse on the plate only when the window is not click-through (one input region covers the
+whole window). That is a worse HUD — so the **forced position rule** is what holds the place. The full view also asks to be put in a fixed corner (50, 50);
 Wayland ignores that, and the rule is *Position → **Force** → Yes*, not *Apply initially* — an initial rule is
 defeated by the next placement, while a forced one is re-applied continuously. What the desktop holds at
 another size or state is named in the footer rather than given up on in silence.
