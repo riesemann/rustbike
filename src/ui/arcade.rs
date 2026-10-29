@@ -869,6 +869,9 @@ fn draw_minimap(painter: &egui::Painter, area: Rect, minimap: &MiniMap) {
     let longest = extents.x.max(extents.y).max(0.001);
     let side = (area.width().min(area.height()) * MINIMAP_OF_AREA)
         .clamp(MINIMAP_LEAST_PX, MINIMAP_MOST_PX);
+    // The plate *is* the route's own box, so its size carries the proportions — and the track, which is in
+    // units of that box too, is divided by them once more to fill it. Scaling it by `extents` a second time
+    // (the first version did) leaves a strip of empty plate on whichever axis is the shorter one.
     let size = egui::vec2(side * extents.x / longest, side * extents.y / longest);
     let plate = Rect::from_min_size(
         egui::pos2(
@@ -887,10 +890,11 @@ fn draw_minimap(painter: &egui::Painter, area: Rect, minimap: &MiniMap) {
     // North is up and west is left, so a track coordinate lands directly in the plate — the y axis only has
     // to be turned round, because the screen counts downwards.
     let inner = plate.shrink(MINIMAP_PAD_PX);
+    let box_units = egui::vec2(extents.x.max(0.001), extents.y.max(0.001));
     let at = |point: egui::Pos2| {
         egui::pos2(
-            inner.min.x + point.x * inner.width(),
-            inner.max.y - point.y * inner.height(),
+            inner.min.x + (point.x / box_units.x) * inner.width(),
+            inner.max.y - (point.y / box_units.y) * inner.height(),
         )
     };
     let track: Vec<egui::Pos2> = minimap.track.iter().map(|point| at(*point)).collect();
@@ -1641,6 +1645,36 @@ mod tests {
             track.iter().all(|point| plate.contains(*point)),
             "the whole track is inside the plate"
         );
+        // The plate *is* the route's box, so the track reaches all four of its edges — a plate fitted to the
+        // box and then drawn in units of the box twice would leave a strip of empty plate on its short axis.
+        let edges = plate.shrink(MINIMAP_PAD_PX);
+        let (left, right, top, bottom) = track.iter().fold(
+            (
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+            ),
+            |(left, right, top, bottom), point| {
+                (
+                    left.min(point.x),
+                    right.max(point.x),
+                    top.min(point.y),
+                    bottom.max(point.y),
+                )
+            },
+        );
+        for (edge, reached) in [
+            ("the top", (top - edges.min.y).abs()),
+            ("the bottom", (bottom - edges.max.y).abs()),
+            ("the left", (left - edges.min.x).abs()),
+            ("the right", (right - edges.max.x).abs()),
+        ] {
+            assert!(
+                reached < 1.5,
+                "{edge} of the plate is not reached by the track ({reached:.1} px short)"
+            );
+        }
         // The rider, at the start of the ride: the bottom-left of the inside of the plate.
         let inner = plate.shrink(MINIMAP_PAD_PX);
         assert!(
