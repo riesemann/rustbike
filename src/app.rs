@@ -687,6 +687,10 @@ pub struct RustbikeApp {
     /// starts straight ahead and travels across the sky as the route turns. `None` until a heading is
     /// known — and again after a ride restarts, which is a new ride from the top of the route.
     arcade_sun_deg: Option<f64>,
+    /// The arcade view's corner map: the route's own shape, built once, told where the rider is each frame.
+    /// `None` for a ride with no place behind it — a built-in session's generated line has no shape to draw,
+    /// the same rule that disables its map chip.
+    minimap: Option<crate::ui::arcade::MiniMap>,
     /// The glider view's own flight: its altitude integrates over time, so it lives here where the frame's
     /// length is known, and the view paints it.
     flight: crate::ui::glider::Flight,
@@ -870,9 +874,17 @@ impl RustbikeApp {
         // Before the struct literal: `config` is moved into it, and the publisher wants the
         // `[mqtt]` section first. `None` when MQTT is switched off.
         let mqtt = crate::mqtt::Publisher::start(&config.mqtt);
+        // The arcade view's corner map, measured off the route once — `profile` is moved into the struct
+        // below, and the shape does not change while the ride does.
+        let minimap = if profile_ride {
+            None
+        } else {
+            crate::ui::arcade::MiniMap::of(&profile)
+        };
         let mut app = Self {
             arcade_horizon: crate::ui::arcade::Horizon::default(),
             arcade_sun_deg: None,
+            minimap,
             flight: crate::ui::glider::Flight::default(),
             mqtt,
             config,
@@ -1177,11 +1189,13 @@ impl RustbikeApp {
         // The arcade view's horizon follows the gradient the ride is on, eased over a few seconds — a
         // camera that snapped whenever the route's gradient wobbled would make a rider seasick. Kept here
         // because this is the one place a frame's length is known.
-        let gradient = self
-            .reading_at_position()
-            .map(|reading| reading.gradient_pct)
-            .unwrap_or(0.0);
+        let reading = self.reading_at_position();
+        let gradient = reading.map(|reading| reading.gradient_pct).unwrap_or(0.0);
         self.arcade_horizon.follow(gradient, dt as f32);
+        // …and the corner map's dot, which is nothing but the rider's own place on the shape of the route.
+        if let (Some(minimap), Some(reading)) = (self.minimap.as_mut(), reading) {
+            minimap.place(reading.latlon);
+        }
         // The cabinet's sun stands at the azimuth the ride *began* on, so it is pinned as soon as a heading
         // is known — whichever view the ride happens to be shown in. Left to the drawing, switching to the
         // arcade view mid-ride would put the sun back in the middle of the sky.
@@ -2947,6 +2961,7 @@ impl RustbikeApp {
                             course,
                             heading_deg,
                             sun_azimuth_deg,
+                            minimap: self.minimap.as_ref(),
                         },
                     );
                     return;
@@ -4583,6 +4598,10 @@ mod tests {
             app.arcade_sun_deg.is_some(),
             "the ride's own heading pins the sun, whichever view is up"
         );
+        assert!(
+            app.minimap.is_some(),
+            "a route from a file has a shape, so the cabinet gets a corner map"
+        );
         let (heading_deg, sun_azimuth_deg, course) = app.arcade_camera();
         assert!(
             course.iter().any(|lateral| lateral.abs() > 1.0),
@@ -4602,6 +4621,10 @@ mod tests {
         assert!(
             course.iter().all(|lateral| lateral.abs() < 0.5),
             "a profile's line runs straight: {course:?}"
+        );
+        assert!(
+            straight_ride.minimap.is_none(),
+            "and a generated line has no shape, so no corner map either"
         );
     }
 
