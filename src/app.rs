@@ -648,6 +648,10 @@ pub struct RustbikeApp {
     /// The window's size before the HUD took it over: the full view comes back the size
     /// the rider left it.
     full_size: Option<egui::Vec2>,
+    /// Whether the window was *maximized* before the HUD took it over. A maximized window cannot be
+    /// resized at all, so the HUD has to leave that state to become small — and the full view has to ask
+    /// for it back, or a trip into the HUD would cost the rider the window he was riding in.
+    full_maximized: bool,
     /// The size the rider gave the HUD by resizing its window. Written back to the config when the
     /// full view returns — the window is theirs to size, and the next overlay should open the size
     /// they left it in.
@@ -927,6 +931,7 @@ impl RustbikeApp {
             overlay_passthrough,
             window_mode: None,
             full_size: None,
+            full_maximized: false,
             overlay_size: None,
             window_size: None,
             last_size: None,
@@ -2552,6 +2557,17 @@ impl RustbikeApp {
         (size.x > 1.0 && size.y > 1.0).then_some(size)
     }
 
+    /// Whether the compositor currently has the window maximized.
+    ///
+    /// Not a guess and not a flag of our own: `egui-winit` fills `ViewportInfo::maximized` from the
+    /// window's own report (`winit`'s `is_maximized`, which on Wayland is the compositor's last
+    /// `xdg_toplevel` configure) on every platform-output pass. It has to be the compositor's state,
+    /// because this is the one state a size request cannot win against.
+    fn window_is_maximized_now(ctx: &egui::Context) -> bool {
+        ctx.input(|input| input.viewport().maximized)
+            .unwrap_or(false)
+    }
+
     fn sync_window(&mut self, ctx: &egui::Context) {
         if self.window_mode == Some(self.overlay) {
             return;
@@ -2565,8 +2581,10 @@ impl RustbikeApp {
         }
         let overlay = self.overlay;
         let size = if overlay {
-            // Remember what to come back to: the rider's own window size, not a default.
+            // Remember what to come back to: the rider's own window size, not a default — and whether he
+            // had it maximized, because that is the state the HUD has to leave before it can be small.
             self.full_size = Self::window_size_now(ctx).or(self.full_size);
+            self.full_maximized = Self::window_is_maximized_now(ctx);
             Some(egui::vec2(
                 self.config.ui.overlay_width.max(crate::ui::overlay::MIN_W),
                 self.config.ui.overlay_height.max(crate::ui::overlay::MIN_H),
@@ -2581,6 +2599,16 @@ impl RustbikeApp {
         // lowered *before* the size is asked for. The ceiling goes with it: whatever a trip into the
         // HUD left behind must not keep the window small after the switch back.
         self.release_window_constraints(ctx);
+        // A maximized window cannot be resized by asking: the maximized state wins and the compositor
+        // ignores the size, so the mode that needs a *smaller* window has to leave the state first. The
+        // report was exactly that — "wenn ich mein hauptfenster in den Full-Screen mode bringe ... und dann
+        // in den HUD mit 't' wechsle, wird diese Größe auch für das HUD verwendet" — and the way back asks
+        // for the state the rider had, so a HUD trip does not cost him his window.
+        if overlay {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+        } else if self.full_maximized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
         if let Some(size) = size {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
         }
@@ -2651,6 +2679,16 @@ impl RustbikeApp {
         // window would be invalid outside it — so the compositor has to enforce it. Which of the two it
         // is follows from the direction: a mode that needs a *bigger* window is enforced by a minimum,
         // one that needs a *smaller* window by a maximum.
+        // The state first, for the same reason [`Self::sync_window`] does it: while a window is maximized
+        // the size requests below are ignored, so a HUD that never left the state would never be small.
+        // And the request is repeated because it is one: the compositor may hold it back, exactly like the
+        // size. `full_maximized` is what makes the way back whole — ask for the state he had, not for a
+        // bigger window.
+        if Self::window_is_maximized_now(ctx) && asked.y < current.y - 1.0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+        } else if self.full_maximized && !self.overlay && !Self::window_is_maximized_now(ctx) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(asked));
         if current.x < asked.x - 1.0 || current.y < asked.y - 1.0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(asked));
@@ -2662,6 +2700,19 @@ impl RustbikeApp {
         // left behind costs the rider nothing he had (the mode's floor was below it anyway), but a
         // maximum left behind would take his freedom to make the window bigger again.
         if self.window_settle == 0 {
+            // Out of frames and still not there: say so, instead of leaving the rider with a window he did
+            // not ask for and no reason why. A window the compositor holds — tiled, or maximized in a state
+            // `winit` cannot see — can only be released by the rider himself.
+            if (current.x - asked.x).abs() > 8.0 || (current.y - asked.y).abs() > 8.0 {
+                self.note(format!(
+                    "window: the window manager kept it at {:.0}x{:.0}, the {} mode wants {:.0}x{:.0} - a tiled window, or one it holds at that size, has to be released by hand",
+                    current.x,
+                    current.y,
+                    if self.overlay { "HUD" } else { "full view" },
+                    asked.x,
+                    asked.y
+                ));
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(egui::Vec2::INFINITY));
         }
     }
@@ -4150,14 +4201,46 @@ mod tests {
     }
 
     fn ride_frame(ctx: &egui::Context, rect: egui::Rect, app: &mut RustbikeApp) -> Frame {
+        ride_frame_state(ctx, rect, app, false, |_| {})
+    }
+
+    /// One frame of the ride view in a window the compositor reports as **maximized** or not — the one state
+    /// a size request cannot win against, and so the state the mode switch has to leave and to ask back.
+    ///
+    /// `switch` runs inside the frame, before the drawing: that is where a key press sits, and a mode switch
+    /// reads the window's state from the very pass it happens in.
+    fn ride_frame_state(
+        ctx: &egui::Context,
+        rect: egui::Rect,
+        app: &mut RustbikeApp,
+        maximized: bool,
+        switch: impl FnOnce(&mut RustbikeApp),
+    ) -> Frame {
+        // `run_ui`'s closure may be called more than once, so the one-shot `switch` is taken by the first
+        // call — which is the one that draws.
+        let mut switch = Some(switch);
         let mut output = ctx.run_ui(
             egui::RawInput {
                 // Only `screen_rect`, which is what eframe fills: no `inner_rect`, because the
-                // compositor does not report one on Wayland (that was the bug).
+                // compositor does not report one on Wayland (that was the bug). `maximized` is what
+                // `egui-winit` fills from the window's own report every pass.
                 screen_rect: Some(rect),
+                viewports: std::iter::once((
+                    egui::ViewportId::ROOT,
+                    egui::ViewportInfo {
+                        maximized: Some(maximized),
+                        ..Default::default()
+                    },
+                ))
+                .collect(),
                 ..Default::default()
             },
-            |ui| app.draw(ui),
+            |ui| {
+                if let Some(switch) = switch.take() {
+                    switch(app);
+                }
+                app.draw(ui);
+            },
         );
         output.textures_delta.clear();
         Frame {
@@ -4327,6 +4410,107 @@ mod tests {
         assert_eq!(
             stuck.config.ui.overlay_width, before,
             "the big window is not the HUD's size, so nothing about it is written to the config"
+        );
+    }
+
+    /// A **maximized** window cannot be resized by asking: the state wins and the compositor ignores the
+    /// size — which is why the HUD used to come up in the work area's size ("wenn ich mein hauptfenster in
+    /// den Full-Screen mode bringe ... und dann in den HUD mit 't' wechsle, wird diese Größe auch für das HUD
+    /// verwendet ... wenn ich stattdessen mein fenster kleiner als die arbeitsfläche habe ... passte es").
+    /// So the HUD leaves the state, and the way back asks for the state the rider had.
+    #[test]
+    fn the_hud_leaves_a_maximized_window_and_the_way_back_asks_for_it_again() {
+        let mut root = Root::new(
+            test_config("hud-maximized"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+
+        let ctx = egui::Context::default();
+        let work_area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1040.0));
+        let hud = egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(app.config.ui.overlay_width, app.config.ui.overlay_height),
+        );
+
+        // He has the window at the whole work area, and presses `t` — the switch happens inside a frame whose
+        // window is maximized, which is the state the app has to read.
+        let _ = ride_frame_state(&ctx, work_area, &mut app, true, |_| {});
+        let switching = ride_frame_state(&ctx, work_area, &mut app, true, |app| {
+            app.set_overlay(&ctx, true);
+        });
+        assert!(
+            switching
+                .commands
+                .contains(&egui::ViewportCommand::Maximized(false)),
+            "a maximized window has to be unmaximized before a smaller size can land: {:?}",
+            switching.commands
+        );
+        assert!(
+            asked_sizes(&switching).contains(&hud.size()),
+            "and the HUD's size is asked for in the same breath: {:?}",
+            asked_sizes(&switching)
+        );
+
+        // The compositor may hold that back too, so it is asked again as long as the window is maximized.
+        let insisting = ride_frame_state(&ctx, work_area, &mut app, true, |_| {});
+        assert!(
+            insisting
+                .commands
+                .contains(&egui::ViewportCommand::Maximized(false)),
+            "the state is asked for like the size is, while it is still the wrong one: {:?}",
+            insisting.commands
+        );
+
+        // It gives in: the window is small and no longer maximized, and nothing about the state is asked for.
+        let settled = ride_frame_state(&ctx, hud, &mut app, false, |_| {});
+        assert!(
+            !settled
+                .commands
+                .contains(&egui::ViewportCommand::Maximized(false)),
+            "nothing left to leave: {:?}",
+            settled.commands
+        );
+
+        // Going back asks for the size *and* the state he had: a trip into the HUD does not cost him his
+        // window.
+        let _ = ride_frame_state(&ctx, hud, &mut app, false, |_| {});
+        let back = ride_frame_state(&ctx, hud, &mut app, false, |app| {
+            app.set_overlay(&ctx, false);
+        });
+        assert!(
+            back.commands
+                .contains(&egui::ViewportCommand::Maximized(true)),
+            "the way back asks for the state the rider had: {:?}",
+            back.commands
+        );
+        // A window that was never maximized is never maximized by the app: that state is the rider's.
+        let mut root = Root::new(
+            test_config("hud-not-maximized"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut plain = root.ride.take().expect("the ride is up");
+        let ctx = egui::Context::default();
+        let plain_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 720.0));
+        let _ = ride_frame_state(&ctx, plain_rect, &mut plain, false, |_| {});
+        plain.set_overlay(&ctx, true);
+        let _ = ride_frame_state(&ctx, plain_rect, &mut plain, false, |_| {});
+        let out = ride_frame_state(&ctx, hud, &mut plain, false, |plain| {
+            plain.set_overlay(&ctx, false);
+        });
+        assert!(
+            !out.commands
+                .contains(&egui::ViewportCommand::Maximized(true)),
+            "a window that was not maximized is not maximized by us: {:?}",
+            out.commands
         );
     }
 
