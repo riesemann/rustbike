@@ -82,6 +82,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   press — a request that waited until the pointer had moved arrived with a motion's serial and was dropped,
   so the HUD could no longer be moved by mouse. A press with no movement at all now hands it over in the same
   frame, which is what the protocol asks for.
+- **The same size is no longer asked for twice per switch, and a settled mode asks for nothing.** The switch
+  frame carried two `InnerSize` commands (the switch's own and the loop's, which repeats and constrains it), and
+  the loop kept re-sending the size and its constraint on frames where they were already right. A compositor
+  that applies a size again is free to re-decide *where* the window goes with it, which is what makes a window
+  near an edge walk a little on every switch. A test now holds both: a switch asks once, and a mode that has
+  arrived sends nothing about the window at all.
 - **A mode's *state* is asked for on its own, not tied to its size.** A desktop can take the size a mode
   switch asks for and keep the window maximized: it is then the right size but answers no move hand-over, and
   it walks a little with every switch. The switch now keeps asking for the state until the window is in the one

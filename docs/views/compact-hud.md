@@ -24,13 +24,18 @@ returns at the size it had before.
 the small line and the profile strip). Its minimum is 150 px tall, which is what keeps the strip readable
 when you drag the window small. **A maximized window is left on the way in and asked for again on the way
 out**: a window at the whole work area cannot be resized by a client request — the desktop holds it in that
-state — so a HUD that only asked for a smaller size would open across the whole work area. The mode asks for its size **and** its state, and the state on its own: a desktop can take the size
-and keep the maximized state, and a window like that is small, answers no move hand-over and drifts a
-little with every switch. The full view asks to be put in a fixed corner (50, 50) on the way back — a
-request Wayland ignores, because a Wayland client can neither set nor read its own position there. A
-window rule does it: *Position → **Force** → Yes*, not *Apply initially* — an initial rule is defeated by
-the next placement, while a forced one is re-applied continuously. What the desktop holds at another size or state is named in the
-footer rather than given up on in silence.
+state — so a HUD that only asked for a smaller size would open across the whole work area. The mode asks for
+its size **and** its state, and the state on its own: a desktop can take the size and keep the maximized state,
+and a window like that is small, answers no move hand-over and drifts a little with every switch.
+
+A switch asks for its size **once**, and a mode that has arrived asks for **nothing at all** while the ride
+runs: every request is a chance for the desktop to move the window, and under Wayland the app can neither read
+nor set its position. The one command that changes the window's *frame* is `Decorations` — the HUD must lose
+its title bar, the full view must have it — so a window that walks on **every** switch points at the frame, and
+a **forced position rule** is what holds it. The full view also asks to be put in a fixed corner (50, 50);
+Wayland ignores that, and the rule is *Position → **Force** → Yes*, not *Apply initially* — an initial rule is
+defeated by the next placement, while a forced one is re-applied continuously. What the desktop holds at
+another size or state is named in the footer rather than given up on in silence.
 If you resize it by hand, that size is written back into the config and the full view gets your
 previous size back on the way out. The numbers inside scale with `[ui] text_scale`; how
 transparent the window is is a constant, not a key.

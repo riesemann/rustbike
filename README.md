@@ -261,8 +261,15 @@ request does what it says. On Wayland a window rule does it — the same rule as
       Position        → Force → Yes         50, 50
 
 **Force**, not *Apply initially*: an initial rule is applied once when the window appears, and the desktop's
-own placement (a window it has just resized is nudged back inside the work area) wins on the next switch —
-which is exactly the drift. *Force* is re-applied continuously, so the window stays where you put it.
+own placement wins on the next switch — which is exactly the drift. *Force* is re-applied continuously, so
+the window stays where you put it.
+
+And when a window walks on *every* switch, the switch itself is where to look. The app asks for a **size**, a
+**state**, a **title** and the **frame** — `Decorations` is the only one of them that changes the window's
+frame, once per switch, because the HUD must lose its title bar and the full view must have it. A frame that
+comes and goes moves the window's place with it, and under Wayland the app can neither read nor set that
+place, so it cannot compensate. Nothing else is asked for: as soon as the window is where the mode wants it,
+the app asks for nothing at all while the ride runs (a test holds that), and it never asks for a move.
 Whatever the desktop holds differently is named in the footer, with the size and the state it kept.
 
 A value the ride does not report is *absent* rather than zero: a ride without a chest strap
