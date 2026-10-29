@@ -283,6 +283,14 @@ A value the ride does not report is *absent* rather than zero: a ride without a 
 has no heart-rate entry in the small line. The five keep their place either way, with a dash —
 a hole in the row would move the numbers the rider is reading.
 
+**Why the HUD is not a second window of its own.** It cannot be, on Wayland:
+`winit`'s `set_visible` is an empty function body ("Not possible on Wayland"), so the ride's window cannot be
+hidden while a small one floats over something else; `set_minimized` refuses to *un*-minimize ("You can't
+unminimize the window on Wayland"), so it cannot be stowed either; `set_outer_position` is empty, so it cannot
+be moved aside; and `set_window_level` is an empty body, so it cannot even be told to stay behind. Every one of
+those exists on X11 — which is why the shape of this feature is forced on Wayland: **the HUD is the ride's own
+window, made small**, and a place of your own on the screen is a window rule, never a request.
+
 Three things about putting it over another window, and only the first is the app's own:
 
 - **Transparent** — the window is created transparency-capable, because on Wayland a

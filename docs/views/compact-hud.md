@@ -47,6 +47,12 @@ If you resize it by hand, that size is written back into the config and the full
 previous size back on the way out. The numbers inside scale with `[ui] text_scale`; how
 transparent the window is is a constant, not a key.
 
+**It has to be the ride's own window, shrunk.** On Wayland a client cannot hide its window
+(`winit`'s `set_visible` is an empty body), cannot un-minimize one, cannot place it and cannot raise it over
+another window (`set_window_level` is an empty body too) — so a separate small HUD window would leave the full
+ride window in the way, possibly on top of it. All four exist on X11; on Wayland the mode is a resize of the
+one window, and a place of your own is a window rule.
+
 **Putting it over a video** — the app does the first half, the desktop the second:
 
 * The HUD is a borderless window, so your desktop resizes and moves it: with KWin's defaults,
