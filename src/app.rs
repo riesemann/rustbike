@@ -2619,8 +2619,13 @@ impl RustbikeApp {
         } else if self.full_maximized {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
         }
+        // Only a size the window does not already have: asking again is not free — a compositor that
+        // re-applies a size may re-decide the window's place with it (see `nudge_window_size`).
         if let Some(size) = size {
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            let have = Self::window_size_now(ctx);
+            if have.is_none_or(|have| (have - size).length() > 2.0) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            }
         }
         if !overlay {
             // And where the full view should sit: a fixed corner, so a window manager that lets the window
@@ -2710,12 +2715,20 @@ impl RustbikeApp {
         // window would be invalid outside it — so the compositor has to enforce it. Which of the two it
         // is follows from the direction: a mode that needs a *bigger* window is enforced by a minimum,
         // one that needs a *smaller* window by a maximum.
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(asked));
-        if current.x < asked.x - 1.0 || current.y < asked.y - 1.0 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(asked));
-        }
-        if current.x > asked.x + 1.0 || current.y > asked.y + 1.0 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(asked));
+        //
+        // Only what is not already up is asked for. A size that fits is not repeated, because a compositor
+        // that applies a size again is free to decide *where* the window goes with it — KWin keeps a window
+        // it resizes inside the work area, and a window near an edge walks a little with every re-application
+        // ("das HUD wandert wieder beim wechseln"). The **state** above is asked for on its own and is not
+        // part of this, so a window that is the right size but in the wrong state is not resized for it.
+        if (current.x - asked.x).abs() > 2.0 || (current.y - asked.y).abs() > 2.0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(asked));
+            if current.x < asked.x - 1.0 || current.y < asked.y - 1.0 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(asked));
+            }
+            if current.x > asked.x + 1.0 || current.y > asked.y + 1.0 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(asked));
+            }
         }
         // And the countdown running out is the second way out: a maximum may not outlive it. A minimum
         // left behind costs the rider nothing he had (the mode's floor was below it anyway), but a
@@ -4505,10 +4518,11 @@ mod tests {
             small_but_maximized.commands
         );
         assert!(
-            !small_but_maximized
-                .commands
-                .contains(&egui::ViewportCommand::MaxInnerSize(egui::Vec2::INFINITY)),
-            "and the mode has not settled while the state is wrong: {:?}",
+            !small_but_maximized.commands.iter().any(|command| matches!(
+                command,
+                egui::ViewportCommand::InnerSize(_) | egui::ViewportCommand::MaxInnerSize(_)
+            )),
+            "a window that is the size the mode wants is not resized again just for the state: {:?}",
             small_but_maximized.commands
         );
 
