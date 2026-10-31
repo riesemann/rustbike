@@ -10,19 +10,23 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.6.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
+**0.7.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
 summary and end screen, the history list, the best-time comparison with the reference
 marker on the map, the home screen (route library, import, the surface **and the view**
 the ride is watched in, **training profiles** — virtual sessions that need no shifting —
 and a settings page for the constants), the four views (**Map**, **Distance**, **Arcade**
-and **Glider**), the **compact HUD** for laying over a video, and now the devices
-themselves: a **Connect** button that wakes the trainer, the strap and the shifter when the rider says so
+and **Glider**), the **compact HUD** for laying over a video, and the devices themselves:
+a **Connect** button that wakes the trainer, the strap and the shifter when the rider says so
 (picking a route does not), one **handlebar media remote** read out of the kernel as a
-second shifter, a **Bluetooth devices** list that assigns a device to a job by its
-address, a **gear sent as resistance** — this trainer ignores the ratios an app sends —
-and a connection that **outlives the ride**, so the next route starts on the same links.
+second shifter, a **Bluetooth devices** list that assigns a device to a job by its address
+(nearest first), a **gear sent as resistance** — this trainer ignores the ratios an app
+sends — a connection that **outlives the ride**, so the next route starts on the same
+links, and a **fan that follows the watts**: a SwitchBot fan the app drives itself over a
+link of its own, with the levels of the Home Assistant automation editable on the settings
+page and the fan's state in the connection column — no hub, no account, no cloud.
 Verified on one bike: a full ride of 33:46 over the whole route, 1358 accepted slope
-updates, shifting used all the way through. M5 (Strava upload) and M6 (Windows/macOS)
+updates, shifting used all the way through, and a fan asked for 100 % and then 30 % that
+answered both. M5 (Strava upload) and M6 (Windows/macOS)
 are still ahead; what this version does *not* deliver is listed under *Known
 limitations* in [CHANGELOG.md](CHANGELOG.md).
 
