@@ -113,6 +113,14 @@ on the home screen and lives through the whole ride, so the desktop stops seeing
 (and gets them back on *Disconnect*). A key the config does not name is reported in the log — *pressed
 key 163 - no gear is on that key* — which is how the buttons are learned in the first place.
 
+**Naming a remote turns the shells' own hunt off.** The app scans again by itself (three tries, ten
+seconds apart, only while nobody is pedalling) when no shifter has reported in — that is how a Click v2
+gets caught, since it sleeps until a paddle is tapped — but every one of those scans tears the running
+session down. With a remote configured, the shifter is not missing, so the hunt is skipped; the shells
+are still connected whenever they *are* in the scan. **Empty `shifter_name` to ride on the pucks alone**,
+and wake them (a tap, or a few seconds in the Zwift app, which unlocks them for about a day) before
+connecting if you want both.
+
 ## Editing it by hand
 
 The file is meant to be edited: the template's comments carry the units and the allowed

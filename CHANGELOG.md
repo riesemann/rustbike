@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.6.0] - 2026-10-31
 
 ### Added
 
@@ -19,7 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buttons themselves and says whether the device is readable — and if it is not, it says which of the three
   reasons applies (no such device, no permission, held by another process). The reading needs permission: a
   udev rule grants it to this one device instead of opening every keyboard of the machine
-  ([Configuration](docs/configuration.md#devices-the-handlebar-remote)).
+  ([Configuration](docs/configuration.md#devices-the-handlebar-remote)). **Naming a remote also turns the
+  app's own hunt for a missing shell off** — that hunt (three scans, ten seconds apart, only while nobody
+  pedals) is what catches a Click v2 that sleeps until a paddle is tapped, and every one of those scans tears
+  the running session down; with a remote in your hand the shifter is not missing. The two work side by side
+  (both arrive at the same gear step), and **empty `shifter_name`** is how a rider goes back to the pucks
+  alone.
 - **Bluetooth devices: scan, assign, done.** A new *Bluetooth devices* group on the settings page starts a
   bounded scan and lists what the radio sees — name, address, signal strength. Under each device stand the
   purposes it can actually serve, read from what it advertises (*trainer* for FTMS, *strap* for the Heart
@@ -84,6 +89,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The remote's row keeps its tick after a ride.** A handlebar remote is not a Bluetooth device of the
   session, so it is not part of what the session reports — the row read *not connected* after every ride
   while the remote went on shifting.
+
+### Known limitations
+
+What this version does **not** deliver, as of 0.6.0:
+
+- **A gear is a gradient, not a gear.** This trainer ignores the gear ratios an app sends over Zwift's
+  shifting channel — measured: the same metres per crank turn at every gear, with the pucks and with a
+  remote alike — so a gear is simulated as a constant extra grade (`[shifting] gear_resistance_pct`).
+  Everything the app says about a gear is therefore an agreement with the rider, not a message from the
+  device.
+- **Naming a handlebar remote turns the app's own hunt for a missing shell off.** The hunt (three scans,
+  ten seconds apart, only while nobody pedals) is what catches a Click v2 that sleeps until a paddle is
+  tapped, and each of its scans tears the running session down; with a remote configured the shifter is not
+  missing. Pucks and remote work side by side — empty `[devices] shifter_name` to ride on the pucks alone.
+- **The Click v2 shell drops its link every few minutes.** Measured over one ride of 35 minutes: seven drops,
+  21–114 seconds each before the shell was back. Two causes, neither of them in this app: a shell that Zwift
+  never unlocked disconnects itself by design (its LED keeps flashing "ready to pair"), and BlueZ answers
+  `In Progress` for a while before it lets the link be re-established. Connecting the shell once in the Zwift
+  app unlocks it for about a day.
+- **Only the right Click shell is used.** The left one delivers its paddle events only for about a day after
+  Zwift "unlocked" it, so it is treated as a bonus.
+- **Grade is capped by the trainer:** +16 % / −10 %, which is what `[difficulty] scale` exists for.
+- **Map tiles come from raster tile servers** (OpenStreetMap/OpenTopoMap) with a disk cache. PMTiles — one
+  regional file, offline, no key — is the planned route; OSM's tile policy forbids bulk download.
+- **Measured against one device and one firmware:** KICKR CORE 2 fw 3.0.23, Zwift Click v2 fw 1.1.0, H6M
+  chest strap fw V5.0.18, and one media remote (JieLi AC700N dual-mode), on Linux/KDE Wayland.
+- **Linux only for now.** Windows and macOS share the code but have not been built or tested; mobile is out
+  of scope for v1.
 
 ## [0.5.1] - 2026-10-29
 

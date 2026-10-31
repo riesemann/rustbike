@@ -10,14 +10,17 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.5.1** — the ride path (M1–M3) and the M4 surface are in: the recorder with its
+**0.6.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
 summary and end screen, the history list, the best-time comparison with the reference
 marker on the map, the home screen (route library, import, the surface **and the view**
 the ride is watched in, **training profiles** — virtual sessions that need no shifting —
 and a settings page for the constants), the four views (**Map**, **Distance**, **Arcade**
-and **Glider**), and the **compact HUD** for laying over a video, which now carries the
-route and your place on it under its numbers — and it steps aside whenever a box goes up, so the
-finish's question (whether the ride is kept) is answered in the full window and not in the HUD.
+and **Glider**), the **compact HUD** for laying over a video, and now the devices
+themselves: a **Connect** button that wakes the trainer, the strap and the shifter when the rider says so
+(picking a route does not), one **handlebar media remote** read out of the kernel as a
+second shifter, a **Bluetooth devices** list that assigns a device to a job by its
+address, a **gear sent as resistance** — this trainer ignores the ratios an app sends —
+and a connection that **outlives the ride**, so the next route starts on the same links.
 Verified on one bike: a full ride of 33:46 over the whole route, 1358 accepted slope
 updates, shifting used all the way through. M5 (Strava upload) and M6 (Windows/macOS)
 are still ahead; what this version does *not* deliver is listed under *Known
@@ -468,6 +471,20 @@ moment, and *Disconnect* hands them back. Which keys the buttons send is learned
 on the settings page; see [Configuration](docs/configuration.md#devices-the-handlebar-remote)
 for the udev rule that lets the app read the device without opening every
 keyboard of the machine to your user.
+
+**Both at once, and the one thing to know about it.** Pucks and a handlebar remote
+are independent paths — the shells arrive over Bluetooth, the remote through the
+kernel — and a press from either one is the same gear step, so they can be used
+side by side (the remote is the reliable one, the shells are the ones with the
+paddle that feels like a shifter). The catch: **once a remote is configured
+(`[devices] shifter_name` is not empty), the app stops looking for a missing
+shell.** That hunt (three scans, ten seconds apart, only while nobody pedals) is
+what catches a Click v2 that is asleep until a paddle is tapped, and it is off
+because each of those scans tears the running session down — with a remote in
+your hand, the shifter is not missing. To ride on the pucks alone, **empty
+`shifter_name`**; to keep both, wake the shells (tap a paddle, or unlock them in
+the Zwift app for a day) *before* pressing Connect, and their row in the
+connection column will show `Shifter: Zwift Click v2 (right shell)`.
 
 **A Click v2 drops its link on its own if Zwift never unlocked it** — its LED
 flashes blue ("ready to pair") for the whole ride, and after a while the link
