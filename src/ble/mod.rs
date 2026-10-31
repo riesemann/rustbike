@@ -9,12 +9,14 @@
 //! can never be left waiting.
 
 pub mod cps;
+pub mod fan;
 pub mod ftms;
 pub mod hrs;
 pub mod probe;
 pub mod scan;
 pub mod session;
 pub mod shift;
+pub mod switchbot;
 pub mod uuids;
 pub mod zwift;
 
@@ -55,6 +57,11 @@ pub struct DeviceInfo {
     /// Manufacturer records, company id → payload. Zwift identifies its
     /// controllers through theirs (company id 0x094A, first byte = the kind).
     pub manufacturer_data: Vec<(u16, Vec<u8>)>,
+    /// Service records, service UUID (16-bit ones in short form, like [`DeviceInfo::services`]) → payload.
+    ///
+    /// This is where a SwitchBot device says *which* of its devices it is (its model), while its
+    /// manufacturer record says what it is doing right now — see [`crate::ble::switchbot`].
+    pub service_data: Vec<(String, Vec<u8>)>,
 }
 
 impl DeviceInfo {
@@ -1189,7 +1196,7 @@ const GATT_ATTEMPTS: u32 = 6;
 const GATT_RETRY_DELAY: Duration = Duration::from_millis(400);
 
 /// Is this BlueZ saying "not now" rather than "no"?
-fn bluez_busy(error: &str) -> bool {
+pub(crate) fn bluez_busy(error: &str) -> bool {
     connecting_elsewhere(error) || error.to_ascii_lowercase().contains("not connected")
 }
 
@@ -1198,7 +1205,7 @@ fn bluez_busy(error: &str) -> bool {
 /// Generic over the error type on purpose: `subscribe` fails with
 /// `btleplug::Error`, a write with `anyhow::Error`, and both carry the same
 /// D-Bus text this matches on.
-async fn with_busy_retry<T, E, F, Fut>(what: &str, mut op: F) -> Result<T, String>
+pub(crate) async fn with_busy_retry<T, E, F, Fut>(what: &str, mut op: F) -> Result<T, String>
 where
     E: std::fmt::Display,
     F: FnMut() -> Fut,
@@ -1589,7 +1596,13 @@ fn as_text(value: &[u8]) -> Option<String> {
 }
 
 /// `00001826-0000-1000-8000-00805f9b34fb` -> `0x1826`, everything else as-is.
-fn short_uuid(uuid: &Uuid) -> String {
+/// The short form of a UUID, as the device list and the records print it: 16-bit Bluetooth UUIDs as
+/// `0x1826` (upper case), everything else in full.
+///
+/// **One owner** — the fan's own worker used to carry a copy of this that lower-cased the hex, and the two
+/// spellings met in a lookup key: the app then read the fan's advertisement perfectly and still decided it
+/// was a device it could not drive. A second copy of a naming rule is a second naming rule.
+pub(crate) fn short_uuid(uuid: &Uuid) -> String {
     let text = uuid.to_string();
     let short = text
         .strip_suffix("-0000-1000-8000-00805f9b34fb")
@@ -1629,6 +1642,11 @@ pub(crate) async fn describe(key: &str, peripheral: &Peripheral) -> Option<Devic
             .manufacturer_data
             .iter()
             .map(|(company, payload)| (*company, payload.clone()))
+            .collect(),
+        service_data: props
+            .service_data
+            .iter()
+            .map(|(uuid, payload)| (short_uuid(uuid), payload.clone()))
             .collect(),
     })
 }
@@ -1875,6 +1893,7 @@ mod tests {
             advertises_wahoo: false,
             advertises_hrs: false,
             manufacturer_data: vec![(zwift::ZWIFT_COMPANY_ID, vec![kind])],
+            service_data: Vec::new(),
         }
     }
 

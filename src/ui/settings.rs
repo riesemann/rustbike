@@ -202,9 +202,9 @@ impl SettingsScreen {
     ///
     /// One device serves one purpose: an address is removed from every other purpose's line first, so
     /// the file can never say that the trainer and the strap are the same device.
-    fn assign(&mut self, address: &str, role: Option<crate::ble::Role>) {
+    fn assign(&mut self, address: &str, role: Option<Purpose>) {
         for (other, _) in PURPOSES {
-            let key = other.as_str();
+            let key = other.key();
             let already = self
                 .draft
                 .devices
@@ -219,7 +219,27 @@ impl SettingsScreen {
             self.draft
                 .devices
                 .roles
-                .insert(role.as_str().to_string(), address.to_string());
+                .insert(role.key().to_string(), address.to_string());
+        }
+    }
+
+    /// One level more, above the last one: the same curve carried half a band further.
+    ///
+    /// The point of the button is the rider who found the fan too weak when he was riding hard — the way
+    /// out is a level *above* the top one, and typing it by hand in a TOML array is not a way out.
+    fn add_level(&mut self) {
+        let next = match self.draft.fan.curve.last() {
+            Some([watts, percent]) => [watts + 50.0, percent.min(100.0)],
+            None => [50.0, 25.0],
+        };
+        self.draft.fan.curve.push(next);
+    }
+
+    /// Drop one level — the last one is not droppable: a fan with no level is a fan that never runs, and
+    /// *that* is what the switch above it is for.
+    fn remove_level(&mut self, index: usize) {
+        if self.draft.fan.curve.len() > 1 {
+            self.draft.fan.curve.remove(index);
         }
     }
 
@@ -430,6 +450,25 @@ impl SettingsScreen {
         // on this desktop. The key keeps working for a hand-edited config, and `--overlay-passthrough`
         // still implies it; there is just no switch for it on a page.
 
+        // The fan that follows the watts. The levels are one value with a shape, so they are written as
+        // TOML and not as a string ([`Setting::Toml`]).
+        if now.fan.enabled != before.fan.enabled {
+            out.push(("fan", "enabled", Setting::Bool(now.fan.enabled)));
+        }
+        number(
+            &mut out,
+            "fan",
+            "hold_secs",
+            now.fan.hold_secs,
+            before.fan.hold_secs,
+        );
+        if now.fan.off_when_idle != before.fan.off_when_idle {
+            out.push(("fan", "off_when_idle", Setting::Bool(now.fan.off_when_idle)));
+        }
+        if now.fan.curve != before.fan.curve {
+            out.push(("fan", "curve", Setting::Toml(now.fan.curve_toml())));
+        }
+
         // Publishing the ride. The credentials are deliberately *not* here: this page never writes a
         // password, so there is nothing to diff.
         if now.mqtt.enabled != before.mqtt.enabled {
@@ -530,7 +569,7 @@ impl SettingsScreen {
         // value rather than deleted: the file keeps its shape, and "empty" is what "not assigned"
         // means everywhere else in it.
         for (role, _) in PURPOSES {
-            let key = role.as_str();
+            let key = role.key();
             let now_value = now.devices.roles.get(key).cloned().unwrap_or_default();
             let before_value = before.devices.roles.get(key).cloned().unwrap_or_default();
             if now_value != before_value {
@@ -650,7 +689,7 @@ impl SettingsScreen {
         // laying out a row borrows the draft, so assigning a device in the middle of one would borrow
         // it twice.
         let mut start_scan = false;
-        let mut pick: Option<(String, Option<crate::ble::Role>)> = None;
+        let mut pick: Option<(String, Option<Purpose>)> = None;
         let window = self.draft.ble.scan_timeout_secs.clamp(1, 60);
 
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -926,6 +965,75 @@ impl SettingsScreen {
                         help(ui, "115/114 volume, 163/165 track; not BLE", scale);
                     });
 
+                    let count = self.draft.fan.curve.len();
+                    let mut add_level = false;
+                    let mut drop_level: Option<usize> = None;
+                    section(ui, "FAN", scale);
+                    row(ui, "Follow the watts", |ui| {
+                        ui.checkbox(&mut self.draft.fan.enabled, "");
+                        help(ui, "drive the fan assigned under Bluetooth devices", scale);
+                    });
+                    row(ui, "Damping", |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.draft.fan.hold_secs)
+                                .range(0.0..=60.0)
+                                .speed(0.5)
+                                .max_decimals(1),
+                        );
+                        help(ui, "seconds a level has to hold before the fan follows", scale);
+                    });
+                    row(ui, "When idle", |ui| {
+                        ui.checkbox(&mut self.draft.fan.off_when_idle, "");
+                        help(ui, "off before a ride, after one, and while nobody pedals", scale);
+                    });
+                    // One row per level, in the page's own shape — the watts that reach it and the speed
+                    // it asks for. The highest level the watts have reached is the one the fan runs at,
+                    // which is what makes a fan's strength a rider can plan.
+                    row(ui, "Levels", |ui| {
+                        if ui
+                            .button("+ level")
+                            .on_hover_text("one step higher, keeping the speed")
+                            .clicked()
+                        {
+                            add_level = true;
+                        }
+                        help(ui, "watts to speed; the highest level reached wins", scale);
+                    });
+                    for (index, level) in self.draft.fan.curve.iter_mut().enumerate() {
+                        let label = format!("Level {}", index + 1);
+                        row(ui, &label, |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut level[0])
+                                    .range(0.0..=2000.0)
+                                    .speed(5.0)
+                                    .max_decimals(0),
+                            );
+                            help(ui, "W at", scale);
+                            ui.add(
+                                egui::DragValue::new(&mut level[1])
+                                    .range(1.0..=100.0)
+                                    .speed(1.0)
+                                    .max_decimals(0),
+                            );
+                            help(ui, "%", scale);
+                            // The last level is not droppable: a fan with no level never runs, and that is
+                            // what the switch at the top of this group is for.
+                            if ui
+                                .add_enabled(count > 1, egui::Button::new("-"))
+                                .on_hover_text("drop this level")
+                                .clicked()
+                            {
+                                drop_level = Some(index);
+                            }
+                        });
+                    }
+                    if let Some(index) = drop_level {
+                        self.remove_level(index);
+                    }
+                    if add_level {
+                        self.add_level();
+                    }
+
                     section(ui, "ROUTES", scale);
                     row(ui, "Import from", |ui| {
                         ui.add(
@@ -1070,10 +1178,33 @@ fn foot(ui: &mut Ui, path: &str, scale: f32, note: Option<&str>) -> (bool, bool,
 /// Only purposes the app **acts on** are offered: an assignment nothing reads is a knob with no wire,
 /// and the rider is then right when he says the app ignores him. The fan (SwitchBot) joins this list
 /// when there is a decoder that can drive it — not before.
-const PURPOSES: [(crate::ble::Role, &str); 3] = [
-    (crate::ble::Role::Trainer, "trainer"),
-    (crate::ble::Role::Strap, "strap"),
-    (crate::ble::Role::Controller, "pucks"),
+/// What a scanned device can be assigned to: one of the ride's roles, or the fan.
+///
+/// The fan is deliberately not a [`crate::ble::Role`]: a role is a seat in a ride's device group, and a
+/// fan has no seat — it sends nothing the ride uses and it has to be switchable off after the ride's link
+/// is gone ([`crate::ble::fan`]). What the two share is this page, because this is where a rider assigns
+/// his devices: a fan he assigned here is a fan the app may switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Ride(crate::ble::Role),
+    Fan,
+}
+
+impl Purpose {
+    /// The key this purpose is stored under in `[devices.roles]`.
+    fn key(self) -> &'static str {
+        match self {
+            Purpose::Ride(role) => role.as_str(),
+            Purpose::Fan => crate::ble::fan::ROLE,
+        }
+    }
+}
+
+const PURPOSES: [(Purpose, &str); 4] = [
+    (Purpose::Ride(crate::ble::Role::Trainer), "trainer"),
+    (Purpose::Ride(crate::ble::Role::Strap), "strap"),
+    (Purpose::Ride(crate::ble::Role::Controller), "pucks"),
+    (Purpose::Fan, "fan"),
 ];
 
 /// One row of the Bluetooth section.
@@ -1092,7 +1223,7 @@ struct ListedDevice {
     /// trainer, and the app would then try and fail to connect to them. An assignment that cannot work
     /// has no business being offered — and a device the scan did not see serves *nothing* as far as this
     /// page knows, which is why its own assignment is still offered separately.
-    serves: Vec<crate::ble::Role>,
+    serves: Vec<Purpose>,
 }
 
 /// The rows the Bluetooth section shows: every device the scan found, plus every device the file
@@ -1138,6 +1269,19 @@ fn listed_devices(
             serves: Vec::new(),
         });
     }
+    // Nearest first. The radio reports devices in the order it happens to hear them, and a rider looking
+    // for the thing on his handlebar should not have to read sixteen rows to find it — the one on his bike
+    // is the one with the strongest signal. What the scan did not see has no signal to be sorted by and
+    // goes last: it is the row a rider checks that an assignment is still there, not one he assigns from.
+    listed.sort_by(|left, right| match (left.in_range, right.in_range) {
+        (true, true) => right
+            .rssi
+            .unwrap_or(i16::MIN)
+            .cmp(&left.rssi.unwrap_or(i16::MIN)),
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (false, false) => left.name.to_lowercase().cmp(&right.name.to_lowercase()),
+    });
     listed
 }
 
@@ -1147,25 +1291,30 @@ fn listed_devices(
 /// strap, Zwift's manufacturer record says puck. Everything else — a headset, a phone, a handlebar
 /// remote whose dual-mode chip advertises without offering a GATT service at all — serves no purpose
 /// this app has, and the page says so instead of offering one that cannot work.
-fn served_by(device: &crate::ble::DeviceInfo) -> Vec<crate::ble::Role> {
+fn served_by(device: &crate::ble::DeviceInfo) -> Vec<Purpose> {
     let mut serves = Vec::new();
     if device.advertises_ftms {
-        serves.push(crate::ble::Role::Trainer);
+        serves.push(Purpose::Ride(crate::ble::Role::Trainer));
     }
     if device.advertises_hrs {
-        serves.push(crate::ble::Role::Strap);
+        serves.push(Purpose::Ride(crate::ble::Role::Strap));
     }
     if device.zwift_controller().is_some() {
-        serves.push(crate::ble::Role::Controller);
+        serves.push(Purpose::Ride(crate::ble::Role::Controller));
+    }
+    // A fan is read off its advertisement too, and only a device of a kind the app can actually drive is
+    // offered — a SwitchBot meter must not look like a fan ([`crate::ble::switchbot::read`]).
+    if crate::ble::switchbot::read(device).is_some() {
+        serves.push(Purpose::Fan);
     }
     serves
 }
 
 /// Which purpose a device is assigned to, if any.
-fn assigned_role(roles: &crate::config::Roles, address: &str) -> Option<crate::ble::Role> {
+fn assigned_role(roles: &crate::config::Roles, address: &str) -> Option<Purpose> {
     PURPOSES.iter().map(|(role, _)| *role).find(|role| {
         roles
-            .get(role.as_str())
+            .get(role.key())
             .is_some_and(|value| value.trim().eq_ignore_ascii_case(address.trim()))
     })
 }
@@ -2060,7 +2209,7 @@ mod tests {
         assert_eq!(rows[0].rssi, Some(-57));
         assert_eq!(
             rows[0].serves,
-            vec![crate::ble::Role::Strap],
+            vec![Purpose::Ride(crate::ble::Role::Strap)],
             "a strap advertises the Heart Rate service, and nothing else"
         );
         assert!(!rows[1].in_range, "nothing saw the assigned trainer");
@@ -2077,9 +2226,171 @@ mod tests {
         // business.
         assert_eq!(
             assigned_role(&roles, "d7:20:12:61:93:7a"),
-            Some(crate::ble::Role::Trainer)
+            Some(Purpose::Ride(crate::ble::Role::Trainer))
         );
         assert_eq!(assigned_role(&roles, "AA:BB:CC:DD:EE:FF"), None);
+    }
+
+    /// The list is ordered by what the rider can reach: nearest first, and what the scan did not see
+    /// (an assignment whose device is asleep) last — it is a row to check, not one to assign from.
+    #[test]
+    fn the_nearest_device_is_first_and_the_remembered_ones_are_last() {
+        let mut roles = crate::config::Roles::new();
+        roles.insert("strap".to_string(), "AA:AA:AA:AA:AA:AA".to_string());
+        let found = vec![
+            crate::ble::DeviceInfo {
+                name: "far away".to_string(),
+                address: "11:11:11:11:11:11".to_string(),
+                rssi: Some(-88),
+                advertises_hrs: true,
+                ..Default::default()
+            },
+            crate::ble::DeviceInfo {
+                name: "on the handlebar".to_string(),
+                address: "22:22:22:22:22:22".to_string(),
+                rssi: Some(-42),
+                advertises_hrs: true,
+                ..Default::default()
+            },
+            crate::ble::DeviceInfo {
+                name: "no reading".to_string(),
+                address: "33:33:33:33:33:33".to_string(),
+                rssi: None,
+                advertises_hrs: true,
+                ..Default::default()
+            },
+        ];
+
+        let rows = listed_devices(&found, &roles);
+        let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "on the handlebar",
+                "far away",
+                "no reading",
+                "AA:AA:AA:AA:AA:AA"
+            ],
+            "strongest first, no reading next, and the one that is not here last"
+        );
+    }
+
+    /// The levels are the rider's own: one more is one step further, and the last one stays — a fan with
+    /// no level never runs, and the switch at the top of the group is what says so.
+    #[test]
+    fn a_level_can_be_added_and_the_last_one_cannot_be_dropped() {
+        let (config, path) = scratch("fan-levels");
+        Config::ensure_file(&path).expect("the template");
+        let mut page = SettingsScreen::new(&config, &path);
+        let before = page.draft.fan.curve.clone();
+
+        page.add_level();
+        let after = page.draft.fan.curve.clone();
+        assert_eq!(after.len(), before.len() + 1, "one level more");
+        assert_eq!(
+            after[after.len() - 1][0],
+            before[before.len() - 1][0] + 50.0,
+            "half a band above the last one"
+        );
+        assert_eq!(
+            after[after.len() - 1][1],
+            before[before.len() - 1][1],
+            "and asking for the same speed"
+        );
+
+        while page.draft.fan.curve.len() > 1 {
+            page.remove_level(0);
+        }
+        assert_eq!(page.draft.fan.curve.len(), 1);
+        page.remove_level(0);
+        assert_eq!(page.draft.fan.curve.len(), 1, "the last level stays");
+    }
+
+    /// The levels go into the file as TOML — an array of pairs, not a quoted string: written as text, the
+    /// next start would refuse to read a fan's levels, exactly as it once refused a quoted boolean.
+    #[test]
+    fn the_levels_are_written_as_an_array_and_not_as_text() {
+        let (config, path) = scratch("fan-curve");
+        Config::ensure_file(&path).expect("the template");
+        let mut page = SettingsScreen::new(&config, &path);
+        page.add_level();
+
+        let written: Vec<(String, String)> = page
+            .changed()
+            .iter()
+            .filter(|(section, _, _)| *section == "fan")
+            .map(|(_, key, value)| (key.to_string(), value.toml()))
+            .collect();
+        assert_eq!(written.len(), 1, "only the levels changed");
+        assert_eq!(written[0].0, "curve");
+        assert!(
+            written[0].1.starts_with("[[10, 15]"),
+            "an array of pairs: {}",
+            written[0].1
+        );
+        assert!(!written[0].1.starts_with('"'), "and not a string");
+    }
+
+    /// A fan is offered where a rider assigns his devices, and it is the *only* purpose offered for a
+    /// device whose advertisement says "SwitchBot fan" — one name, and the worker looks for exactly this
+    /// key in the config (`crate::ble::fan::ROLE`).
+    #[test]
+    fn a_switchbot_fan_is_offered_as_a_fan_and_assigned_under_its_own_key() {
+        let (config, path) = scratch("fan-role");
+        Config::ensure_file(&path).expect("the template");
+        let mut page = SettingsScreen::new(&config, &path);
+
+        // The rider's fan as it announces itself: SwitchBot's service record, plus the measured state
+        // bytes — the address is made up, as in every fixture.
+        page.found.push(crate::ble::DeviceInfo {
+            name: "WoFan2".to_string(),
+            address: "AA:BB:CC:DD:EE:FF".to_string(),
+            rssi: Some(-49),
+            // `0xFD3D`: the spelling the advertisement actually arrives in (measured).
+            service_data: vec![("0xFD3D".to_string(), vec![0x7E, 0x40, 0x41])],
+            manufacturer_data: vec![(
+                crate::ble::switchbot::COMPANY_ID,
+                vec![0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x07, 0x9C, 0x41, 0x28],
+            )],
+            ..Default::default()
+        });
+        // A SwitchBot device of another kind: it must not be offered as a fan.
+        page.found.push(crate::ble::DeviceInfo {
+            name: "Meter".to_string(),
+            address: "11:22:33:44:55:66".to_string(),
+            service_data: vec![("0xFD3D".to_string(), vec![0x64, 0x40, 0x41])],
+            manufacturer_data: vec![(
+                crate::ble::switchbot::COMPANY_ID,
+                vec![0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x07, 0x9C, 0x41, 0x28],
+            )],
+            ..Default::default()
+        });
+
+        let rows = listed_devices(&page.found, &page.draft.devices.roles);
+        assert_eq!(
+            rows[0].serves,
+            vec![Purpose::Fan],
+            "a fan serves the fan purpose and nothing else"
+        );
+        assert!(
+            rows[1].serves.is_empty(),
+            "a SwitchBot meter is not a fan, so nothing is offered for it"
+        );
+
+        page.assign("AA:BB:CC:DD:EE:FF", Some(Purpose::Fan));
+        let written: Vec<(String, String)> = page
+            .changed()
+            .iter()
+            .filter(|(section, _, _)| *section == "devices.roles")
+            .map(|(_, key, value)| (key.to_string(), value.toml()))
+            .collect();
+        assert_eq!(written.len(), 1, "one line, the fan's");
+        assert_eq!(written[0].0, crate::ble::fan::ROLE);
+        assert!(
+            written[0].1.contains("AA:BB:CC:DD:EE:FF"),
+            "and it holds the address the worker will look for: {}",
+            written[0].1
+        );
     }
 
     /// Assigning a device is one line per purpose; moving it takes the old line away with it; clearing it
@@ -2108,7 +2419,10 @@ mod tests {
             "a page nobody touched writes nothing, assignments included"
         );
 
-        page.assign("D7:20:12:61:93:7A", Some(crate::ble::Role::Strap));
+        page.assign(
+            "D7:20:12:61:93:7A",
+            Some(Purpose::Ride(crate::ble::Role::Strap)),
+        );
         assert_eq!(
             roles_of(&page),
             vec![

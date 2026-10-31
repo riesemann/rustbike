@@ -7,7 +7,7 @@ up down the page.
 <!-- screenshot: docs/views/screenshots/settings-page.png -->
 
 **The groups** are *Rider*, *What the ride costs*, *Display*, *Gearing*, *Bluetooth devices*,
-*Handlebar remote*, *Routes* and *MQTT (Home Assistant)*. What each field means, and every key that is
+*Handlebar remote*, *Fan*, *Routes* and *MQTT (Home Assistant)*. What each field means, and every key that is
 **not** on this page, is in [Configuration](../configuration.md) — this page only says how the form
 behaves.
 
@@ -15,8 +15,12 @@ behaves.
 `[ble] scan_timeout_secs`, four seconds by default) and lists what the radio sees — name, address and
 signal strength, one line per device. Under each device stand the purposes it can actually serve, read from what
 it advertises — *trainer* for FTMS, *strap* for the Heart Rate service, *pucks* for Zwift's controller
-record — and a device that serves nothing this app has (a headset, a phone, the handlebar remote) says
-*no purpose this app can use* rather than offering one that could never work. Pressing a purpose
+record, *fan* for a SwitchBot fan whose advertisement this app can drive — and a device that serves nothing
+this app has (a headset, a phone, the handlebar remote) says
+*no purpose this app can use* rather than offering one that could never work. The nearest device is
+listed first (the radio reports them in whatever order it hears them, and the thing on your handlebar is
+the one with the strongest signal), and a device **the scan did not see** — an assignment whose device is
+asleep — sits at the bottom, because that is a row you check rather than one you assign from. Pressing a purpose
 assigns the device to it; pressing the one it already has takes the purpose away again. One device serves one purpose, and an assignment is stored as the
 device's **address**, so the app reaches it without searching for it by name.
 
@@ -36,6 +40,15 @@ Two things the list will not show:
 * the kernel's own input devices — a handlebar remote — are **not** here: they are not Bluetooth
   peripherals, they are a keyboard as far as the system is concerned. They live in *Handlebar remote*,
   one group further down.
+
+**Fan** is the fan that follows the pedalled watts — the same curve the Home Assistant automation uses,
+editable here: `Follow the watts`, the damping (`Damping`, seconds a level has to hold), `When idle` (whether
+the app switches the fan off before a ride, after one, and while nobody pedals), and one row per **level**:
+the watts that reach it and the speed it asks for, with `+ level` for one more above the last and `−` to drop
+one. The highest level the watts have reached is the one the fan runs at; below the first level it is off. A
+rider who is riding harder than his curve allows does not have to open the config file — he adds a level, or
+lifts a level's speed. Which fan it is about is the `fan` assignment above; with no fan assigned, the group
+has nothing to act on.
 
 **Importing routes happens here.** The *Import routes* button in the foot of the page — or `i` —
 copies every route file out of the configured import directory that the library does not have yet,

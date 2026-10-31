@@ -7,6 +7,27 @@
 //! the radio opens at all, what a device is called and which address BlueZ gives it are the three
 //! things a rider needs before he can assign anything, and this prints all three.
 
+/// Manufacturer and service records as hex — the four bytes SwitchBot puts in front of its
+/// manufacturer record are what says which of its devices this is (`00 11 07 60` = Standing Fan).
+fn records(device: &rustbike::ble::DeviceInfo) -> String {
+    let mut said = String::new();
+    for (company, payload) in &device.manufacturer_data {
+        said.push_str(&format!("\n     mfr {company:#06x}: {}", hex(payload)));
+    }
+    for (uuid, payload) in &device.service_data {
+        said.push_str(&format!("\n     svc {uuid}: {}", hex(payload)));
+    }
+    said
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn main() -> anyhow::Result<()> {
     let seconds = std::env::args()
         .nth(1)
@@ -39,8 +60,25 @@ fn main() -> anyhow::Result<()> {
             } else {
                 format!("  services: {}", device.services.join(","))
             };
+            // What the *settings page* would offer for this device: the purposes come from the same
+            // advertisement, so the diagnostic has to show them — otherwise "it is in the list but offers
+            // nothing" is invisible until a rider is standing in front of the window.
+            let fan = match rustbike::ble::switchbot::read(device) {
+                Some(reading) => format!(
+                    "\n     fan={} {} at {} %",
+                    reading.model.name(),
+                    if reading.state.running {
+                        "running"
+                    } else {
+                        "stopped"
+                    },
+                    reading.state.speed
+                ),
+                None => String::new(),
+            };
+            let records = records(device);
             println!(
-                "{:>3}. {:<28} {:>17}  {:>9}  ftms={} hrs={} zwift={:?}{services}",
+                "{:>3}. {:<28} {:>17}  {:>9}  ftms={} hrs={} zwift={:?}{services}{fan}{records}",
                 index + 1,
                 device.name,
                 device.address,

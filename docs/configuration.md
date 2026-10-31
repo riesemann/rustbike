@@ -32,6 +32,7 @@ Two rules the file follows:
 | `[tiles]` | where the tiles come from (URL template, user agent, cache directory, timeouts, zoom limits). The default source returns blank tiles above zoom 17 |
 | `[ble]` | scan, connect and data timeouts, and how many devices are reconnected |
 | `[devices]` | the handlebar remote used as a shifter — see below |
+| `[fan]` | a SwitchBot fan that follows the pedalled watts, driven by the app itself — see below |
 | `[devices.roles]` | which Bluetooth device does which job, by address — see below |
 | `[shifting]` | `default_gear`, the trainer's implied wheel (`wheel_m`), your bike's (`bike_m`), the RideOn handshake, which Click shells are used, and what a gear costs (`gear_resistance_pct`) |
 | `[nav]` | the navigation view: whether it is the default, its zoom, how far ahead the heading is measured, the tilt, and where the rider sits in the view |
@@ -64,6 +65,7 @@ One line per job, valued with the device's **Bluetooth address**:
 | `trainer` | the ride's trainer |
 | `strap` | the heart-rate strap |
 | `controller` | a Zwift Click puck |
+| `fan` | a SwitchBot fan, switched by the pedalled watts (`[fan]`) |
 
 Set on the settings page (*Bluetooth devices*: scan, then press the purpose under the device), and
 written one line at a time like every other key. **An assigned device replaces the name search** for
@@ -76,6 +78,48 @@ by name", so a config written before this section existed keeps working untouche
 The address is the thing BlueZ needs to reach a device without searching for it — and it is stable,
 while a name is neither unique nor always present (a device that is switched off still has its address,
 and the settings page shows it as *not in range*).
+
+### `[fan]`, a fan that follows the watts
+
+A fan is not a device of the ride: it contributes no watts, no heart rate, and it has to be **switchable
+off after a ride** whose Bluetooth link is already gone. That is why it is not one of the body's roles and
+why the app drives it on a link of its own — read off the same advertisement the settings page shows, then
+talked to with the frames SwitchBot's own devices answer to.
+
+Two lines are needed:
+
+1. **assign the fan** on the settings page (*Bluetooth devices* → scan → press **fan** under it). That
+   writes `[devices.roles] fan = "AA:BB:…"`, and it is the line that says *which* fan.
+2. `[fan]` says *how* it is switched:
+
+```toml
+[fan]
+enabled = true       # drive the assigned fan at all
+hold_secs = 5        # a band has to stand this long before the fan follows it
+off_when_idle = true # off when the ride ends, before it starts, and while nobody pedals
+curve = [[10, 15], [50, 25], [100, 40], [150, 60], [200, 80], [250, 100]]
+```
+
+`curve` is `[watts, percent]` pairs, lowest first: the highest band whose watts are reached wins, below the
+first band the fan is off, and above the last band it runs at the last band's speed. All of it is editable on
+the settings page (*Fan*: one row per level, `+ level` for one more, `−` to drop one) — which is where a rider
+who found the fan too weak while riding hard adds a level instead of editing an array by hand. Those six bands are
+the ones the Home Assistant automation uses (see
+[Home Assistant](home-assistant.md#example-a-fan-that-follows-the-watts)) — the app has the same curve
+inside, for riders who have no Home Assistant at all.
+
+Three details that make a fan bearable:
+
+* **`hold_secs` damps the wobble.** Watts move every second; a fan that chased them would hum up and down
+  for an hour.
+* **Only a change is sent.** A band that has not changed is not a command.
+* **A pause is not a stop.** Stopping for a drink keeps the airflow; the ride ending, the app quitting and
+  a running ride without pedals switch it off.
+
+A rider who dials the speed on the fan's own remote is not fought: the app only speaks when the watts move
+him into another band. And **one fan, one owner**: if Home Assistant drives the same fan from the MQTT
+topics, switch one of the two off — two controllers taking turns is a fan that stutters, and Home Assistant
+also holds the Bluetooth link while it polls, which is exactly what a fan of this app has to be free of.
 
 ### `[devices]`, the handlebar remote
 

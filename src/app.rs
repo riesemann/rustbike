@@ -684,7 +684,6 @@ pub struct RustbikeApp {
     /// The MQTT publisher, when the config has it switched on. `None` otherwise, and every
     /// call site checks — an app that talks to a broker unasked is a surprise.
     mqtt: Option<crate::mqtt::Publisher>,
-    /// `Some(speed)` when `--no-ble` asked for a synthetic drive, so the window
     /// can be tested without hardware.
     sim_speed_kmh: Option<f64>,
     /// The shifting hint's committed verdict and the running average behind it.
@@ -1338,7 +1337,6 @@ impl RustbikeApp {
             // is worth a message (the interval, or a change of the ride state at once).
             publisher.offer(self.mqtt_snapshot());
         }
-
         if self.engine.state() == RideState::Finished && !self.finish_noted {
             self.finish_noted = true;
             let units = Units::from_name(&self.config.ui.units);
@@ -1440,6 +1438,12 @@ impl RustbikeApp {
                 rssi_dbm: None,
             }),
         }
+    }
+
+    /// The watts and the ride's state, for the fan's rule — which lives in the root, because a fan is not
+    /// a thing of the ride: it runs before one, after one, and while the ride view is gone.
+    pub(crate) fn fan_inputs(&self) -> (RideState, Option<i16>) {
+        (self.engine.state(), self.ride_inputs().power_w)
     }
 
     /// The config as the ride has it — it starts from the picker's copy and writes back what was tuned
@@ -3317,9 +3321,111 @@ pub struct Root {
     options: Options,
     start: crate::ui::start::StartScreen,
     ride: Option<RustbikeApp>,
+    /// The fan the config assigned (`fan` in `[devices.roles]`), driven on its own — **not** a member of
+    /// the session: it contributes nothing to the ride, and it has to be switchable off after a ride whose
+    /// link is already gone. It lives here and not in the ride view because the rider wants its state
+    /// *before* a ride and the row has to survive after one (`[fan]` in the config, [`crate::ble::fan`]).
+    fan: Option<crate::ble::fan::Fan>,
+    /// The watts→speed rule for that fan — the same curve and the same rules as the Home Assistant
+    /// automation in [`docs/home-assistant.md`], for the riders who have no Home Assistant to run it.
+    fan_rule: crate::fan::FanRule,
+    /// The row the connection column shows for it.
+    fan_row: Option<crate::ui::connect::FanRow>,
 }
 
 impl Root {
+    /// The fan's tick: hear what its worker said, and tell it what the watts ask for.
+    ///
+    /// The radio work is the worker's own thread, so nothing here waits: what was heard is drained, the
+    /// rule ([`crate::fan`], tested without any radio) says what the fan should be doing, and a wish that is
+    /// a *change* goes out.
+    fn tick_fan(&mut self) {
+        if self.fan.is_none() {
+            return;
+        }
+        let (state, power) = match self.ride.as_ref() {
+            Some(ride) => ride.fan_inputs(),
+            None => (RideState::Idle, None),
+        };
+        let heard: Vec<crate::ble::fan::Said> = match self.fan.as_mut() {
+            Some(fan) => fan.poll(),
+            None => Vec::new(),
+        };
+        for said in heard {
+            use crate::ble::fan::Said;
+            let line = match said {
+                Said::Ready { name, state } => {
+                    self.fan_row = Some(crate::ui::connect::FanRow {
+                        name: name.clone(),
+                        state,
+                        note: None,
+                    });
+                    match state {
+                        Some(state) => format!(
+                            "fan: {name} is {} at {} %",
+                            if state.running { "running" } else { "stopped" },
+                            state.speed
+                        ),
+                        None => format!("fan: {name} linked, but it did not say what it is doing"),
+                    }
+                }
+                Said::Done { wanted, state } => {
+                    if let Some(row) = self.fan_row.as_mut() {
+                        row.state = state;
+                        row.note = None;
+                    }
+                    match state {
+                        Some(state) => format!(
+                            "fan: {} - it says {} at {} %",
+                            wanted.describe(),
+                            if state.running { "running" } else { "stopped" },
+                            state.speed
+                        ),
+                        None => format!("fan: {}", wanted.describe()),
+                    }
+                }
+                Said::Refused { wanted, reason } => {
+                    if let Some(row) = self.fan_row.as_mut() {
+                        row.note = Some(reason.clone());
+                    }
+                    format!("fan: {} was refused - {reason}", wanted.describe())
+                }
+                // A fan switched off at the wall is not a fault: it is a fan that is switched off, and the
+                // rule asks again when the watts move.
+                Said::Lost(reason) => {
+                    if let Some(row) = self.fan_row.as_mut() {
+                        row.note = Some(reason.clone());
+                    }
+                    // The wish that was in flight never arrived, so it has to be asked for again
+                    // (`FanRule::forget`): the rule speaks on a change, and this was not one.
+                    self.fan_rule.forget();
+                    format!("fan: the link went - {reason}")
+                }
+                Said::Missing(reason) => {
+                    if let Some(row) = self.fan_row.as_mut() {
+                        row.note = Some(reason.clone());
+                    }
+                    self.fan_rule.forget();
+                    format!("fan: not reachable - {reason}")
+                }
+            };
+            println!("{line}");
+        }
+
+        // The picker owns the config, not this screen: the curve a rider sets in the file is read there.
+        let wish = self.fan_rule.wish(
+            state,
+            power,
+            &self.start.config().fan,
+            std::time::Instant::now(),
+        );
+        if let Some(wish) = wish
+            && let Some(fan) = self.fan.as_ref()
+        {
+            fan.want(wish);
+        }
+    }
+
     /// Hand a finished ride's config to the picker.
     ///
     /// The ride view writes back what the rider tuned while riding (the HUD's size, a resistance set by
@@ -3342,10 +3448,33 @@ impl Root {
         // The flags the connection needs are the start screen's now: it opens the session, the ride
         // only takes it over.
         start.with_ble(options.sim_speed_kmh, options.scan_seconds);
+        // The fan, if the rider assigned one. Not started in a simulated window: `--no-ble` reports
+        // synthetic watts, and a real fan that spins up because of numbers nobody pedalled is a surprise
+        // an app should not spring on anyone.
+        let fan_address = config
+            .devices
+            .roles
+            .get(crate::ble::fan::ROLE)
+            .map(|address| address.trim().to_string())
+            .unwrap_or_default();
+        let fan =
+            if config.fan.enabled && !fan_address.is_empty() && options.sim_speed_kmh.is_none() {
+                let fan = crate::ble::fan::Fan::start(&crate::ble::fan::FanConfig::new(
+                    &config,
+                    &fan_address,
+                ));
+                println!("fan: {fan_address} follows the watts ([fan] in the config)");
+                Some(fan)
+            } else {
+                None
+            };
         let mut root = Self {
             options: options.clone(),
             start,
             ride: None,
+            fan,
+            fan_rule: crate::fan::FanRule::new(),
+            fan_row: None,
         };
         // A route on the command line: straight into the ride, no start screen — the
         // documented behaviour of `rustbike route.gpx`, and what every script and
@@ -3449,6 +3578,11 @@ impl eframe::App for Root {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // The fan follows the watts of whichever screen is up: the ride's watts while there is a ride, and
+        // "nobody is pedalling" when there is none. Its row goes to the connection column, which is on the
+        // start screen — so a rider sees what the fan is doing before he starts and after he stops.
+        self.tick_fan();
+        self.start.set_fan(self.fan_row.clone());
         // Swap first, so exactly one of the two screens draws in a frame.
         if self.ride.as_ref().is_some_and(|ride| ride.leave_to_routes) {
             self.adopt_the_rides_config();

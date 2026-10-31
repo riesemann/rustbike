@@ -22,6 +22,7 @@ pub struct Config {
     pub heartrate: HeartRate,
     pub ble: Ble,
     pub devices: Devices,
+    pub fan: Fan,
     pub record: Record,
     pub ui: Ui,
     pub paths: Paths,
@@ -288,7 +289,13 @@ impl Config {
              base_topic = \"{}\"   # every topic this app owns starts here\n\
              interval_s = {}   # seconds between state messages\n\
              username = \"{}\"\n\
-             password = \"{}\"   # write it here by hand; the app never prints or writes it\n",
+             password = \"{}\"   # write it here by hand; the app never prints or writes it\n\
+             \n\
+             [fan]   # the SwitchBot fan the app drives itself (role `fan` in [devices.roles])\n\
+             enabled = {}\n\
+             hold_secs = {}   # a band has to stand this long before the fan follows it\n\
+             off_when_idle = {}   # switch the fan off when the ride ends or nobody pedals\n\
+             curve = {}   # [watts, percent] pairs, lowest first: the highest band reached wins\n",
             d.rider.weight_kg,
             d.rider.bike_weight_kg,
             d.rider.height_cm,
@@ -370,6 +377,10 @@ impl Config {
             d.mqtt.interval_s,
             d.mqtt.username,
             d.mqtt.password,
+            d.fan.enabled,
+            d.fan.hold_secs,
+            d.fan.off_when_idle,
+            d.fan.curve_toml(),
         )
     }
 }
@@ -386,6 +397,10 @@ pub enum Setting {
     /// `overlay_passthrough = "true"` from a page that only knew numbers and strings, and the next
     /// start refused to run at all (`invalid type: string "true", expected a boolean`).
     Bool(bool),
+    /// A value that is already TOML because it has a shape of its own — the fan's levels are
+    /// `[[watts, percent], …]`. Written as it is: quoted, the next start would read a fan's curve as a
+    /// string and refuse it as surely as it refused the quoted boolean.
+    Toml(String),
 }
 
 impl Setting {
@@ -395,6 +410,7 @@ impl Setting {
             Self::Num(number) => format!("{number}"),
             Self::Text(text) => format!("\"{text}\""),
             Self::Bool(flag) => format!("{flag}"),
+            Self::Toml(text) => text.clone(),
         }
     }
 }
@@ -1196,9 +1212,173 @@ impl Default for Mqtt {
     }
 }
 
+/// The fan the app drives by itself.
+///
+/// The same curve the Home Assistant automation in [`docs/home-assistant.md`] uses, brought into the app
+/// for the riders who have no Home Assistant: watts into bands, a band into a speed, and the ride's own
+/// state deciding when the fan runs at all. The one thing it does *not* do is talk to a broker — this is
+/// the app holding the fan's own Bluetooth link, see [`crate::ble::fan`].
+///
+/// Three things about a fan make the shape of this: it is a machine with a motor, so letting it follow
+/// every wobble of the watts would make it hum up and down all ride (`hold_secs`); it has no idea what a
+/// ride is, so somebody has to switch it off (`off_when_idle`); and its own remote stays usable.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fan {
+    /// Drive the assigned fan at all. A fan is driven when a `fan` role in `[devices.roles]` names its
+    /// address — with no fan assigned this setting has nothing to act on.
+    pub enabled: bool,
+    /// How long a band has to stand before the fan follows it, in seconds. The damping of the watt
+    /// wobble: five seconds is what the automation uses.
+    pub hold_secs: f64,
+    /// Switch the fan off when the ride is over, before it starts, and while nobody pedals.
+    ///
+    /// A ride that is only *paused* leaves the fan where it is: someone who stops for a drink does not
+    /// want to lose the airflow.
+    pub off_when_idle: bool,
+    /// The bands, as `[watts, percent]` pairs, lowest first: the highest band whose watts are reached
+    /// wins. Below the first band's watts the fan is off; above the last band is the last band's speed.
+    pub curve: Vec<[f64; 2]>,
+}
+
+impl Default for Fan {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hold_secs: 5.0,
+            off_when_idle: true,
+            // The automation's six bands, unchanged (10/50/100/150/200/250 W -> 15/25/40/60/80/100 %).
+            curve: vec![
+                [10.0, 15.0],
+                [50.0, 25.0],
+                [100.0, 40.0],
+                [150.0, 60.0],
+                [200.0, 80.0],
+                [250.0, 100.0],
+            ],
+        }
+    }
+}
+
+impl Fan {
+    /// The speed this many watts ask for, or `None` below the first band (the fan's business is to be
+    /// off, then).
+    ///
+    /// The bands are walked as they are given and the highest one reached wins, so a curve a rider typed
+    /// out of order still does something sensible instead of being an error to read at the roadside.
+    pub fn speed_for(&self, watts: f64) -> Option<u8> {
+        let mut speed: Option<u8> = None;
+        for [band_watts, percent] in &self.curve {
+            if watts >= *band_watts {
+                speed = Some(percent.round().clamp(1.0, 100.0) as u8);
+            }
+        }
+        speed
+    }
+
+    /// The curve the way the template writes it.
+    pub fn curve_toml(&self) -> String {
+        let bands: Vec<String> = self
+            .curve
+            .iter()
+            .map(|[watts, percent]| format!("[{watts}, {percent}]"))
+            .collect();
+        format!("[{}]", bands.join(", "))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `[fan]` block that holds *only* what a rider changed has to load.
+    ///
+    /// The settings page writes one line per key it changed, so the first time a rider sets a fan level the
+    /// file gets a section with a single key in it — and every other section of this file is `#[serde(default)]`
+    /// for exactly that reason. Without it the app refused to start with `missing field \`enabled\``, which is
+    /// how this was reported.
+    #[test]
+    fn a_fan_section_with_only_a_curve_loads() {
+        let dir = std::env::temp_dir().join(format!("rustbike-fan-partial-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[fan]\ncurve = [[10, 15], [300, 100]]\n").expect("the partial file");
+
+        let config = Config::load(&path).expect("a partial fan section loads");
+        assert_eq!(config.fan.curve, vec![[10.0, 15.0], [300.0, 100.0]]);
+        assert!(
+            config.fan.enabled,
+            "the keys that are not there keep their default"
+        );
+        assert_eq!(config.fan.hold_secs, 5.0);
+        assert!(config.fan.off_when_idle);
+    }
+
+    /// A curve written through the config's own writer comes back as the same bands — the one thing a
+    /// page that edits levels must not get wrong, since the file is what the next start reads.
+    #[test]
+    fn a_curve_written_through_the_writer_reads_back_the_same() {
+        let dir = std::env::temp_dir().join(format!("rustbike-fan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("config.toml");
+        let mut config = Config::default();
+        Config::ensure_file(&path).expect("the template");
+
+        config.fan.curve = vec![[120.0, 55.0], [300.0, 100.0]];
+        config.fan.hold_secs = 3.0;
+        Config::set_values(
+            &path,
+            &[
+                ("fan", "hold_secs", Setting::Num(config.fan.hold_secs)),
+                ("fan", "curve", Setting::Toml(config.fan.curve_toml())),
+            ],
+        )
+        .expect("the writer works");
+
+        let read = Config::load(&path).expect("still loads");
+        assert_eq!(read.fan.curve, config.fan.curve);
+        assert_eq!(read.fan.hold_secs, 3.0);
+    }
+
+    /// The default curve is the Home Assistant automation's, number for number: the two are the same
+    /// promise, and a rider who switches from one to the other should not feel a step.
+    #[test]
+    fn the_default_curve_is_the_automations() {
+        let fan = Fan::default();
+        assert_eq!(
+            fan.speed_for(4.0),
+            None,
+            "below the first band the fan is off"
+        );
+        assert_eq!(fan.speed_for(10.0), Some(15));
+        assert_eq!(fan.speed_for(60.0), Some(25));
+        assert_eq!(fan.speed_for(120.0), Some(40));
+        assert_eq!(fan.speed_for(160.0), Some(60));
+        assert_eq!(fan.speed_for(210.0), Some(80));
+        assert_eq!(fan.speed_for(260.0), Some(100));
+        assert_eq!(
+            fan.speed_for(400.0),
+            Some(100),
+            "the top band is the top speed"
+        );
+    }
+
+    /// A curve a rider typed himself is walked as it is given, and a nonsense speed is clamped rather
+    /// than sent: nobody wants a 300 % command on a fan.
+    #[test]
+    fn a_hand_written_curve_is_walked_and_clamped() {
+        let fan = Fan {
+            curve: vec![[50.0, 0.0], [100.0, 250.0]],
+            ..Fan::default()
+        };
+        assert_eq!(fan.speed_for(40.0), None);
+        assert_eq!(
+            fan.speed_for(60.0),
+            Some(1),
+            "0 % is clamped to the lowest speed"
+        );
+        assert_eq!(fan.speed_for(150.0), Some(100), "and 250 % to the highest");
+    }
 
     /// The credentials are the user's: hand-written into the file, and they have to survive
     /// every write the app does afterwards (another setting, a new HUD size, anything).

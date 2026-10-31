@@ -49,6 +49,37 @@ struct Step {
     lost: bool,
 }
 
+/// What the connection column says about the fan.
+///
+/// A fan is not a device of the ride — nothing it sends belongs in a session, and it has to be switchable
+/// off after one. But it *is* a device the rider assigned, and it can fail to answer, so it belongs in the
+/// same list as the trainer, the strap and the shifter: one place to look before a ride says what is in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FanRow {
+    /// The name the fan goes by (its own, as it announces itself; the address when it says nothing).
+    pub name: String,
+    /// What it says it is doing — `None` while it has not answered.
+    pub state: Option<crate::ble::switchbot::State>,
+    /// Why it is not there, when it is not.
+    pub note: Option<String>,
+}
+
+impl FanRow {
+    /// The row's text: the name, and what it is doing (or why it is not there).
+    fn line(&self) -> String {
+        let doing = match (&self.state, &self.note) {
+            (Some(state), _) => format!(
+                "{} at {} %",
+                if state.running { "running" } else { "stopped" },
+                state.speed
+            ),
+            (None, Some(note)) => note.clone(),
+            (None, None) => "looking for it …".to_string(),
+        };
+        format!("{} · {doing}", self.name)
+    }
+}
+
 /// What the start screen knows about the hardware of the ride that is being prepared.
 pub struct Connect {
     steps: Vec<Step>,
@@ -100,6 +131,37 @@ impl Connect {
             simulated,
             note: None,
             ended: None,
+        }
+    }
+
+    /// Show the fan in the list, or take its row away when no fan is assigned.
+    ///
+    /// The row is a *state*, not a step of the connection: a fan is never part of the handshake the other
+    /// rows are about, so it is appended after them and never holds anything up.
+    pub fn set_fan(&mut self, fan: Option<&FanRow>) {
+        let known = self.steps.iter().position(|step| step.role == "Fan");
+        match (fan, known) {
+            (Some(fan), None) => {
+                self.steps.push(Step {
+                    role: "Fan".into(),
+                    name: Some(fan.line()),
+                    done: fan.state.map(|_| Instant::now()),
+                    lost: fan.note.is_some(),
+                });
+            }
+            (Some(fan), Some(index)) => {
+                let step = &mut self.steps[index];
+                step.name = Some(fan.line());
+                step.lost = fan.note.is_some();
+                // A tick that stays: it said it was there, and the row keeps saying so until it does not.
+                if fan.state.is_some() && step.done.is_none() {
+                    step.done = Some(Instant::now());
+                }
+            }
+            (None, Some(index)) => {
+                self.steps.remove(index);
+            }
+            (None, None) => {}
         }
     }
 
@@ -430,6 +492,62 @@ impl Connect {
 
 #[cfg(test)]
 mod tests {
+    /// The fan is one more row in the connection list: it appears with what it is doing, it goes red with a
+    /// reason when it cannot be reached, and it disappears again when no fan is assigned. It is **not** part
+    /// of the handshake the other rows are about — a fan never holds a ride up.
+    #[test]
+    fn the_fan_gets_its_own_row_and_never_holds_anything_up() {
+        let mut connect = Connect::new(None, None);
+        assert_eq!(connect.steps.len(), 3, "trainer, strap, shifter");
+
+        let running = FanRow {
+            name: "WoFan2".into(),
+            state: Some(crate::ble::switchbot::State {
+                sequence: 1,
+                running: true,
+                mode: 1,
+                night_light: 0,
+                sideways: false,
+                up_and_down: false,
+                battery: 60,
+                charging: false,
+                speed: 40,
+            }),
+            note: None,
+        };
+        connect.set_fan(Some(&running));
+        assert_eq!(connect.steps.len(), 4, "and the fan");
+        let row = connect
+            .steps
+            .iter()
+            .find(|step| step.role == "Fan")
+            .expect("the fan's row");
+        assert_eq!(row.name.as_deref(), Some("WoFan2 · running at 40 %"));
+        assert!(row.done.is_some(), "a tick once it has answered");
+        assert!(!row.lost);
+
+        // A fan that is switched off at the wall is a row with a reason, not a silent ring.
+        let missing = FanRow {
+            name: "WoFan2".into(),
+            state: None,
+            note: Some("not reachable - it did not answer a 4 s scan".into()),
+        };
+        connect.set_fan(Some(&missing));
+        let row = connect
+            .steps
+            .iter()
+            .find(|step| step.role == "Fan")
+            .expect("still there");
+        assert_eq!(
+            row.name.as_deref(),
+            Some("WoFan2 · not reachable - it did not answer a 4 s scan")
+        );
+        assert!(row.lost, "a cross, not a ring");
+
+        connect.set_fan(None);
+        assert_eq!(connect.steps.len(), 3, "no fan assigned, no row");
+    }
+
     use super::*;
 
     /// What the block says with no session at all — the verdicts a rider sees before the radio has said

@@ -9,6 +9,7 @@ pub mod ble;
 pub mod cli;
 pub mod compare;
 pub mod config;
+pub mod fan;
 pub mod geo;
 pub mod history;
 pub mod input;

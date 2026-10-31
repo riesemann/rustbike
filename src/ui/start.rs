@@ -223,6 +223,9 @@ pub struct StartScreen {
     /// the rider was getting ready, which is exactly how it was reported ("nur z.B. Lauter anstatt
     /// schaltung").
     remote: Option<crate::input::Remote>,
+    /// What the connection column says about the fan. The fan's worker lives in the root — a fan is
+    /// not a thing of the ride: it runs before one and after one — and this is the row it draws there.
+    fan: Option<crate::ui::connect::FanRow>,
     /// `--no-ble`: the ride is driven synthetically, so there is no session to open.
     sim_speed_kmh: Option<f64>,
     /// `--scan`: how long the scan for the trainer and the strap may take.
@@ -284,6 +287,7 @@ impl StartScreen {
             session: None,
             connect: None,
             remote: None,
+            fan: None,
             sim_speed_kmh: None,
             scan_seconds: None,
             settings: None,
@@ -436,6 +440,11 @@ impl StartScreen {
             crate::input::find(&crate::input::read(), &wanted)
                 .map_or(wanted.clone(), |device| device.name.clone()),
         )
+    }
+
+    /// Hand the fan's row to the connection column (or take it away when no fan is assigned).
+    pub fn set_fan(&mut self, fan: Option<crate::ui::connect::FanRow>) {
+        self.fan = fan;
     }
 
     /// Whether a connection is up (or a synthetic ride needs none at all).
@@ -1159,6 +1168,10 @@ impl StartScreen {
         // The connection is driven from here: the scan, the FTMS handshake and every reconnect only
         // move while `poll` is called, and this screen is the one holding the session now.
         self.poll_connection();
+        // …and the fan's row, from wherever its worker has got to.
+        if let Some(connect) = self.connect.as_mut() {
+            connect.set_fan(self.fan.as_ref());
+        }
         if self.connect.as_ref().is_some_and(Connect::animating) {
             // The ticks fade in and out, and nothing else on this screen repaints by itself.
             ui.ctx()

@@ -20,7 +20,10 @@ and the view, start**.
   "this is the one" is one colour on the whole screen. Until something is picked it says so in the weak grey of a field label,
   and *Start ride* is not enabled.
 * **The connection column on the right** — the hardware in a panel of its own, **one row per device**:
-  *Trainer*, *Heart-rate strap*, *Shifter* (the pucks, or your remote, by the name the kernel gives it).
+  *Trainer*, *Heart-rate strap*, *Shifter* (the pucks, or your remote, by the name the kernel gives it),
+  and *Fan* when one is assigned — the row says what it is doing (`WoFan2 · running at 40 %`) or, in red,
+  why it cannot be reached. A fan is a row and never a step of the handshake: it cannot hold a ride up
+  ([Fan](settings-page.md#fan), [Configuration](../configuration.md#fan-a-fan-that-follows-the-watts)).
   Each carries a **mark that stays**: a hollow ring while it is still waiting, a green tick once it is in,
   and a **red cross** for a device that was in and went away — the row then keeps the device's name,
   because which one went is the first thing a rider wants to know.

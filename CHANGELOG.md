@@ -5,6 +5,41 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **The fan has a row in the connection list.** It was driven but nowhere to be seen: the connection column
+  on the home screen carries a `Fan` row beside the trainer, the strap and the shifter — the name it goes by,
+  whether it is running and at what speed, and, when it cannot be reached, the reason in red. It is a row and
+  never a step: a fan is not part of the handshake and cannot hold a ride up. Its worker moved from the ride
+  view into the app's root for this, because a fan has to be visible (and switchable) *before* a ride and
+  after one — one owner, the way the session has one.
+
+- **The fan's levels are editable on the settings page.** A new *Fan* group: follow the watts, the damping in
+  seconds, whether it is switched off when idle, and one row per level (`watts → percent`, `+ level`, `−`).
+  Written as a TOML array through the config's own writer (`Setting::Toml`) — exactly because a curve written
+  as a *string* is a curve the next start would refuse, the same way it once refused a quoted boolean.
+
+- **The Bluetooth device list is ordered by what is nearest.** The radio reports devices in whatever order
+  it happens to hear them, so a rider looking for the thing on his handlebar had to read a dozen rows to
+  find it. Nearest first (strongest signal), then what the scan saw without a reading, and last the
+  assignments the scan did **not** see — those are rows to check, not ones to assign from.
+
+- **A fan that follows the watts.** A SwitchBot fan can be assigned on the settings page (purpose *fan*) and
+  is then driven by the app itself over its own Bluetooth link — no hub, no account, no cloud, and no Home
+  Assistant. The six bands and the rules are the ones the Home Assistant automation in
+  [docs/home-assistant.md](docs/home-assistant.md) uses (10/50/100/150/200/250 W → 15/25/40/60/80/100 %, a
+  band has to hold five seconds, only a change is sent, a pause keeps the airflow) and live in `[fan]`.
+  One owner at a time ([Configuration](docs/configuration.md#fan-a-fan-that-follows-the-watts)).
+
+  Measured on a real SwitchBot fan before any of it was written: its advertisement was read off the air
+  (`0xFD3D` service record `7E 40 41` naming the model, manufacturer record `0x0969` carrying the state),
+  its frames were taken from `pySwitchbot` (the library Home Assistant itself uses) instead of guessed, and
+  the round trip was then carried out against the fan: asked for 55 % it said 55 %, asked for 30 % it said
+  30 %. Its state is read by *asking* the fan, not from the broadcast — a cached advertisement in BlueZ can
+  be minutes old, and two probes here proved it by reporting the speed the fan had before the command.
+
 ## [0.6.0] - 2026-10-31
 
 ### Added

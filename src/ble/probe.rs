@@ -628,6 +628,7 @@ mod tests {
             advertises_wahoo: false,
             advertises_hrs: false,
             manufacturer_data: vec![(crate::ble::zwift::ZWIFT_COMPANY_ID, vec![kind])],
+            service_data: Vec::new(),
         }
     }
 

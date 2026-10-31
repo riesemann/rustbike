@@ -66,6 +66,21 @@ The upload is not built yet (milestone M5). Nothing in the app sends a ride anyw
 dry run that would show what it *would* send is `--check` for a route and `--mqtt` for a
 broker.
 
+## The fan does not move (or will not stop)
+
+Three things, in this order:
+
+1. **Is it assigned?** *Bluetooth devices* on the settings page: scan, then press **fan** under it. A fan
+   nothing is assigned to is a fan this app never speaks to (`[devices.roles] fan`).
+2. **Is something else holding it?** A SwitchBot fan is driven over Bluetooth, and only one controller can
+   hold that link: Home Assistant's own integration polls it (every 30 s by default), and the phone app does
+   while it is open. Pick **one owner** — the automation or this app ([`[fan]`](configuration.md#fan-a-fan-that-follows-the-watts)).
+   A fan that Home Assistant is polling is also a fan whose advertisement this app reads late.
+3. **Are you pedalling?** The fan follows the watts and only a *change* is a command: below the first band
+   (`10 W` by default) it is off, and a ride that is paused leaves it alone. The log says what was asked
+   for and what the fan answered — `fan: on at 40 % - it says running at 40 %` is a fan that obeyed,
+   `fan: not reachable` is a fan that is switched off at the wall or out of range.
+
 ## Home Assistant
 
 Two traps with their own section in the integration page: *unknown* is not *unavailable*, and

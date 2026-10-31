@@ -192,6 +192,12 @@ the automation stays silent in the band you left out. The five seconds in every 
 the damping; raise them if the fan still feels nervous. In the "off" branch a resting level
 (`fan.set_percentage` with, say, 15) is just as good as switching the fan off.
 
+**The same curve is built into rustbike.** For a rider who has no Home Assistant, the app drives a
+SwitchBot fan itself — over its own Bluetooth link, with these bands and these rules ([`[fan]` in the
+config](configuration.md#fan-a-fan-that-follows-the-watts)). **Pick one owner**: if both drive the same
+fan, they will take turns and the fan stutters — and while Home Assistant polls the fan it is also holding
+the Bluetooth link the app needs.
+
 ## Example: a lamp that glows with the watts (a blueprint)
 
 The "Dynamo" the ride invites: a lamp that is barely lit while you spin up and bright at effort, so the room
