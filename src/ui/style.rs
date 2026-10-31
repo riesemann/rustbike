@@ -47,6 +47,14 @@ pub const GREEN: Color32 = Color32::from_rgb(0x39, 0x72, 0x34);
 /// The surface of a text field — [`INK`] at 72 %, i.e. a step darker than the plate it sits on: a field
 /// is somewhere the rider types *into*, unlike a control that sits beside the page.
 pub const FIELD_BG: Color32 = Color32::from_rgb(0x25, 0x2B, 0x3C);
+/// `#EB6E64` — what a fault is written in: something the rider has to notice, without looking like
+/// a control they could press. One owner, so a status line and a page row cannot disagree about
+/// the colour of "wrong".
+pub const FAULT: Color32 = Color32::from_rgb(235, 110, 100);
+
+/// The green of a thing that is **in**: the tick beside a connected device, and the colour the ride's
+/// status line writes `riding` in. One value for one meaning, wherever it is painted.
+pub const OK: Color32 = Color32::from_rgb(90, 210, 110);
 
 /// Bootstrap 5's control radius, `--bs-border-radius: 0.375rem` — 6 px at its 16 px root, and kept
 /// absolute here on purpose: a radius is the one measurement that looks wrong when it scales.
@@ -268,12 +276,51 @@ pub fn status_line(ui: &mut Ui, text: &str, scale: f32) {
     ui.label(egui::RichText::new(text).weak().size(FOOTNOTE_PT * scale));
 }
 
+/// A tick drawn with two strokes — painted, not typed.
+///
+/// egui's default font set has no check mark (a typed one arrives as a box — the app's first
+/// pitfall), so the tick is two lines on a small allocated box. Two callers draw it: the ride's
+/// status line, where it says a device is connected, and the start screen's connection block.
+pub fn tick_marker(ui: &mut Ui, size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter();
+    let a = egui::pos2(rect.min.x + size * 0.10, rect.min.y + size * 0.52);
+    let b = egui::pos2(rect.min.x + size * 0.38, rect.min.y + size * 0.80);
+    let c = egui::pos2(rect.min.x + size * 0.90, rect.min.y + size * 0.16);
+    let stroke = egui::Stroke::new((size * 0.16).max(1.5), color);
+    painter.line_segment([a, b], stroke);
+    painter.line_segment([b, c], stroke);
+}
+
+/// A cross drawn with two strokes: the status line's mark for a device that is not
+/// there. Painted for the same reason as the tick below.
+pub fn cross_marker(ui: &mut egui::Ui, size: f32, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let stroke = egui::Stroke::new((size * 0.16).max(1.5), color);
+    let pad = size * 0.18;
+    let painter = ui.painter();
+    painter.line_segment(
+        [
+            egui::pos2(rect.min.x + pad, rect.min.y + pad),
+            egui::pos2(rect.max.x - pad, rect.max.y - pad),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(rect.max.x - pad, rect.min.y + pad),
+            egui::pos2(rect.min.x + pad, rect.max.y - pad),
+        ],
+        stroke,
+    );
+}
+
 /// The same line, in the colour a fault is written in: a status line a rider has to notice.
 pub fn status_error(ui: &mut Ui, text: &str, scale: f32) {
     ui.label(
         egui::RichText::new(text)
             .size(FOOTNOTE_PT * scale)
-            .color(Color32::from_rgb(235, 110, 100)),
+            .color(FAULT),
     );
 }
 

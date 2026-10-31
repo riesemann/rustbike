@@ -19,6 +19,61 @@ and the view, start**.
   (name, distance, metres climbed). The triangle wears the same blue as the chosen surface chip, so
   "this is the one" is one colour on the whole screen. Until something is picked it says so in the weak grey of a field label,
   and *Start ride* is not enabled.
+* **The connection column on the right** — the hardware in a panel of its own, **one row per device**:
+  *Trainer*, *Heart-rate strap*, *Shifter* (the pucks, or your remote, by the name the kernel gives it).
+  Each carries a **mark that stays**: a hollow ring while it is still waiting, a green tick once it is in,
+  and a **red cross** for a device that was in and went away — the row then keeps the device's name,
+  because which one went is the first thing a rider wants to know.
+  The trainer's tick means **the ride can use it**: the trainer reported in *and* the slope was accepted,
+  so the last leg of the handshake is that tick rather than a row of its own (there used to be a fourth
+  row, *Slope sent to the trainer*). While the trainer is talking but has not handed control over yet, the
+  panel says so in one grey line — the one state that would otherwise be an empty ring with no
+  explanation. The device's name is part of the row (`Trainer: KICKR CORE 3684`), so there is no
+  separate summary line to read, and `READY - GO!` appears when the slope has been accepted.
+  The column is the app's *state* and not part of the form a ride is set up in: it stands there from the
+  first frame, saying *nothing connected yet* until it has something to report.
+  **A trainer with nobody on the bike is allowed to be quiet.** A KICKR stops streaming after a couple of
+  minutes standing still, and that is not a fault while this screen is up (the app tells the radio that no
+  ride is being ridden): waiting after `READY - GO!` used to end the connection after a few minutes
+  (`connection ended - trainer …: no data after 136 packets`). Silence counts again the moment the ride
+  begins — that is when a quiet trainer *is* the fault it looks like — and a link that really goes is
+  reported either way. The same holds for the first moments of a ride: a trainer this ride has not heard
+  from **at all** cannot be called silent, so mounting the bike (and the pedal stroke that wakes the
+  trainer) is not a race against the timeout.
+  **If the connection still ends** — the link goes, the radio says so, the app is closed and reopened —
+  the rows go back to waiting, the fault is written under them (`connection ended: …`), and this screen
+  lets go of the session: the button reads *Connect* again, and no ride can be started on a session that
+  is already over.
+  **After a ride** the connection is handed back to this screen (see *The foot* above), and with it the
+  remote: its row keeps its tick, because a handlebar remote is not a Bluetooth device of the session —
+  without that it read *not connected* after every ride while the remote went on shifting.
+  With `--no-ble` it says *simulated ride at N km/h — no Bluetooth* instead of waiting for devices that
+  never come. The column keeps the same padding as every other panel of the app; while a connection is
+  being set up it shows a **spinner** and *connecting …* — a rider who has just pressed the button is
+  watching this column, and a screen that stands still for the four seconds a scan takes looks like a
+  button that did not work.
+* **The connection survives a ride.** When a finished ride is left (`b` on the end screen), the session
+  and the remote's reader are handed **back** to this screen: the column still names the devices, the
+  trainer stays awake, the handshake is not repeated, and the remote never lets go of its keys — the next
+  route is one press away instead of a second connection. A ride that ended *because* the link went hands
+  back nothing, and the column honestly says *nothing connected yet* again.
+* **Connect** (`o`, and the button beside *Start ride* — a filled `Secondary` plate, because it is an
+  action and not the way out of a screen) — the rider decides **when** the hardware is woken. Picking a
+  route does *not* connect: the trainer may be paired to the Wahoo app and the remote to a phone, so a
+  highlight on a row has no business taking them.
+  It takes the **remote as well**: its reader holds the device exclusively, so from this moment the
+  desktop stops seeing its keys (see [`[devices]`](../configuration.md#devices-the-handlebar-remote)).
+  Starting that reader only with the ride meant the volume keys stayed with the system while the rider
+  was getting ready — *louder* instead of a gear change. Pressed while a session is up, the same button
+  reads *Disconnect* and gives both back.
+  A route given on the command line (`rustbike route.gpx`) connects on its way into the ride, because
+  there is no screen to press it on.
+* **The foot reads in the order a rider acts**: **Connect** first, then the verdict (*ready*, with the
+  green tick, or *waiting for the trainer*), and **Start ride** last — and the Start button **only exists
+  once the hardware is really in**. A button that stands there while the trainer is missing is an
+  invitation to a ride that cannot happen. `Enter` refuses the same way and says why in the log. A rider
+  who knows what they are doing is never blocked by a missing strap: the strap is not the trainer, and
+  the column says which one is missing.
 * **Surface** — which surface the ride is ridden on: **street**, **gravel** or **mtb** (`1`/`2`/`3`; the
   foot line names those keys). It is a setting, not a filter: it decides how much resistance the surface
   costs. Each chip carries a small **pictogram** in front of its name — a road, a scatter of stones, a
@@ -36,11 +91,16 @@ and the view, start**.
   out to its vanishing point with the sun on the horizon** for the arcade, and the **glider's own triangle**
   for the glider.
 * **Difficulty** — `+` and `-` scale the route's gradient before it is sent to the trainer.
-* **The foot**: **Start ride** (the amber button, `enter`) on the left — it begins the ride once a
-  route is picked — and what is about the *app* rather than about this ride at the right end:
-  **Config (c)** and **Quit (esc)**. The page's own controls live down here, as on every other page.
-* The status line at the bottom left (the keys, what the screen last said, and where the two
-  route directories are).
+* **The foot**: reading left to right, **Connect (o)**, then the verdict (*ready* / *waiting for the
+  trainer*), then **Start ride** (the amber button, `enter`) — which exists only while the hardware is
+  in — and at the right end what is about the *app* rather than about this ride: **Config (c)** and
+  **Quit (esc)**. The page's own controls live down here, as on every other page.
+* Under them: **only the status** — the one line that answers what the *app* did (an import that copied
+  three routes, a start that was refused, a connection that ended). *What the rider did* is not repeated
+  there: a picked route is written on the screen already, white with the triangle in front of it, and a line
+  under the buttons that repeats a line above them is noise. The keys line and the paths line are gone from
+  this screen too (a keys line cannot be true any more, and where the library lives is the settings page's
+  business).
 
 **What you can do**
 
@@ -50,7 +110,7 @@ and the view, start**.
 | `v` | the picker for the built-in sessions (virtual routes) |
 | `1` `2` `3` | the surface |
 | `+` / `-` | the difficulty |
-| `enter` | start the ride — it asks first (*start now?*) |
+| `enter` | start the ride — at once, and only when the hardware is in and a route is picked |
 | `h` | the history ([history.md](history.md)) — the third way to a route |
 | `c` | the settings page ([settings-page.md](settings-page.md)) — the only place routes are imported |
 | `esc` / `q` | quit — it asks first |
@@ -76,4 +136,6 @@ the next look. See [Routes](../routes.md).
 
 **Why picking and starting are two steps**: a ride that begins because a row was highlighted is a
 ride nobody chose. Every way to a route — both pickers and the ride list — hands its route back here,
-this screen names it, and only *Start ride* begins it (and asks first).
+this screen names it, and only *Start ride* begins it. That button (and `enter`) begins the ride **at
+once**: the question that used to come first is gone, because what guards the start is the screen itself
+— `Start ride` exists only once a route is picked *and* the hardware is in.

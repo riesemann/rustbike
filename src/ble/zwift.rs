@@ -441,6 +441,49 @@ pub fn gear_number(scaled_ratio: u64) -> Option<usize> {
         })
 }
 
+/// The command byte the trainer answers commands with (`SYNC_TX`).
+pub const ANSWER_COMMAND: u8 = 0x3E;
+
+/// The trainer's verdict on a command, as it arrives on `SYNC_TX`.
+///
+/// This is the **only** evidence that a gear change was applied. No channel reports the gear
+/// back — not the trainer's telemetry, not the shifting channel — so a trainer that answers
+/// "not understood" and one that answers nothing at all look exactly the same from the saddle,
+/// and a rider's report ("the gears count, the resistance never changes") cannot be settled
+/// without it. Measured on this trainer: `3E 08 00 …` = taken, `3E 08 04 …` = not understood.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Answer {
+    /// The result code (key `0x08`), raw — this app does not claim to know them all.
+    pub result: Option<u64>,
+    /// The trailing flag (key `0x10`).
+    pub flag: Option<u64>,
+}
+
+impl Answer {
+    /// Whether the trainer took what it was told.
+    pub fn accepted(&self) -> bool {
+        self.result == Some(0)
+    }
+
+    /// The line the log carries for one answer.
+    pub fn describe(&self) -> String {
+        match self.result {
+            Some(0) => "accepted".to_string(),
+            Some(code) => format!("not accepted (result {code})"),
+            None => "answer without a result code".to_string(),
+        }
+    }
+}
+
+/// Parse a `SYNC_TX` frame: the layout of [`parse_sync`], recognised as the trainer's answer.
+pub fn parse_answer(bytes: &[u8]) -> Option<Answer> {
+    let frame = parse_sync(bytes)?;
+    (frame.command == ANSWER_COMMAND).then(|| Answer {
+        result: frame.value(0x08),
+        flag: frame.value(0x10),
+    })
+}
+
 /// The values the trainer pushes on `ASYNC`: `0x03`, then key/value pairs with
 /// ULEB128 values (0x08 power, 0x10 cadence, the rest unknown).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -449,12 +492,17 @@ pub struct AsyncValues {
     pub cadence_rpm: Option<i64>,
 }
 
-/// Parse an `ASYNC` notification.
-pub fn parse_async(bytes: &[u8]) -> Option<AsyncValues> {
+/// Every key/value pair an `ASYNC` frame carries, in order — **including the keys this app does
+/// not interpret yet**.
+///
+/// The unknown ones are the point: the trainer pushes six pairs (measured: `08 10 18 20 28 30`)
+/// while only two of them have a name here, and a value that changes when the gear changes is a
+/// gear wanting to be found. Reading them by hand out of hex is what makes that a day of guessing.
+pub fn async_pairs(bytes: &[u8]) -> Option<Vec<(u8, u64)>> {
     if bytes.first() != Some(&0x03) {
         return None;
     }
-    let mut result = AsyncValues::default();
+    let mut pairs = Vec::new();
     let mut offset = 1;
     while offset < bytes.len() {
         let key = bytes[offset];
@@ -463,6 +511,16 @@ pub fn parse_async(bytes: &[u8]) -> Option<AsyncValues> {
             break;
         };
         offset += used;
+        pairs.push((key, value));
+    }
+    Some(pairs)
+}
+
+/// Parse an `ASYNC` notification.
+pub fn parse_async(bytes: &[u8]) -> Option<AsyncValues> {
+    let pairs = async_pairs(bytes)?;
+    let mut result = AsyncValues::default();
+    for (key, value) in pairs {
         match key {
             0x08 => result.power_w = Some(value as i64),
             0x10 => result.cadence_rpm = Some(value as i64),
@@ -689,6 +747,31 @@ mod tests {
         );
     }
 
+    /// The answer is what makes a gear change verifiable, so both of its outcomes are pinned
+    /// here: the frame the trainer really sent, and the refused form.
+    #[test]
+    fn the_trainers_verdict_is_readable() {
+        let ok = parse_answer(&[0x3E, 0x08, 0x00, 0x10, 0x01]).unwrap();
+        assert_eq!(ok.result, Some(0));
+        assert_eq!(ok.flag, Some(1));
+        assert!(ok.accepted());
+        assert_eq!(ok.describe(), "accepted");
+
+        let refused = parse_answer(&[0x3E, 0x08, 0x04, 0x10, 0x01]).unwrap();
+        assert!(!refused.accepted());
+        assert_eq!(refused.describe(), "not accepted (result 4)");
+
+        // A frame that is not an answer is not one — the change requests this app writes share
+        // the layout, so the command byte is what tells them apart.
+        assert!(parse_answer(&[0x04, 0x22, 0x03, 0x10, 0x20]).is_none());
+        assert!(parse_answer(&[0x3E]).is_none());
+        // An answer whose result code is missing still parses, and says so instead of lying.
+        assert_eq!(
+            parse_answer(&[0x3E, 0x10, 0x01]).unwrap().describe(),
+            "answer without a result code"
+        );
+    }
+
     /// Every controller kind wants `RideOn` plus its own pair — a bare six-byte
     /// frame is what the Click v2 shells answered with silence.
     #[test]
@@ -724,6 +807,31 @@ mod tests {
             assert_eq!(frame.subtype, None);
             assert!(frame.values.is_empty());
         }
+    }
+
+    /// The unnamed half of the `ASYNC` frame is kept, not dropped: the trainer sends six pairs and
+    /// only two are named here, and the gear is exactly the kind of field that hides in the rest.
+    #[test]
+    fn the_async_frame_keeps_the_pairs_nobody_has_named_yet() {
+        // The frame as this trainer really sent it on 2026-10-31 (captured in a ride): six pairs,
+        // and only the first two have a name here.
+        let raw = [
+            0x03, 0x08, 0x00, 0x10, 0x00, 0x18, 0xB0, 0x02, 0x20, 0x00, 0x28, 0x00, 0x30, 0x95,
+            0x8F, 0x02,
+        ];
+        assert_eq!(
+            async_pairs(&raw),
+            Some(vec![
+                (0x08, 0),
+                (0x10, 0),
+                (0x18, 304),
+                (0x20, 0),
+                (0x28, 0),
+                (0x30, 34709)
+            ])
+        );
+        assert_eq!(parse_async(&raw).unwrap().power_w, Some(0));
+        assert!(async_pairs(&[0x02, 0x08, 0x01]).is_none());
     }
 
     /// The trainer's live values, as SHIFTR emits them

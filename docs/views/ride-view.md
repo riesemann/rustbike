@@ -4,6 +4,25 @@ The ride itself: pick a route on the home screen, or `cargo run -- route.gpx`.
 
 <!-- screenshot: docs/views/screenshots/ride-view.png -->
 
+**The hardware is already in.** The connection is opened on the home screen (the **Connect** button)
+and its start-up rows are shown *there* ([home-screen.md](home-screen.md)). This view therefore has no
+checklist to make room for: it opens on a trainer that has already been handed over, and the whole
+window belongs to the ride. The status line in the foot says the **ride's state** and nothing else about
+the connection — repeating which device the app is talking to was the home screen's job, and a ride view
+that repeats it only costs the space the block was moved out of.
+
+The **state** (`riding`, `paused`, `finished`) is not in that line either: it is the **headline of the
+side column**, right-aligned above everything else and cut off by a line, in the column where the ride's
+own numbers live ([the map](navigation-view.md) view's AHEAD column, BEST TIME under it). One word among
+faults was read as one of them.
+
+What the status line does keep is a **fault**: a role that was connected in *this* ride and went away
+during it is named (red cross), because that is why the resistance or the heart rate stopped meaning
+anything. A role that never arrived is not named at all, so a rider without a strap does not read
+`strap x` for an hour.
+And a ride that ends by **handing its hardware back** — the trainer, the strap and the remote stay
+connected while the next route is chosen — is the normal case, not a fault.
+
 **What is on it**
 
 * **The map** — OSM raster tiles, the route drawn over them, coloured by gradient (green

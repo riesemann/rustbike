@@ -307,7 +307,7 @@ fn summary_line(units: Units, summary: &RideSummary) -> String {
 /// where it can be piped and searched; the line in the window is read at a glance
 /// from the saddle.
 #[derive(Debug, Default, Clone, PartialEq)]
-struct Devices {
+pub(crate) struct Devices {
     trainer: Option<String>,
     strap: Option<String>,
     shifter: Option<String>,
@@ -316,9 +316,45 @@ struct Devices {
     trainer_battery: Option<u8>,
     strap_battery: Option<u8>,
     shifter_battery: Option<u8>,
+    /// Whether a role was ever connected **in this ride**, in [`Role`] order.
+    ///
+    /// It is what separates "not missing, simply not used" (a rider with no strap) from "was there and
+    /// went away" — the second is a fault, and the ride's status line shows it.
+    expected: [bool; 3],
 }
 
 impl Devices {
+    /// The roles the connection on the start screen already reported, so a ride starts knowing what it
+    /// is connected to instead of waiting for events that were drained before it existed.
+    pub(crate) fn from_names(
+        trainer: Option<String>,
+        strap: Option<String>,
+        shifter: Option<String>,
+    ) -> Self {
+        let expected = [trainer.is_some(), strap.is_some(), shifter.is_some()];
+        Self {
+            trainer,
+            strap,
+            shifter,
+            expected,
+            ..Self::default()
+        }
+    }
+
+    /// Where a role sits in the arrays this struct keeps.
+    fn index(role: Role) -> usize {
+        match role {
+            Role::Trainer => 0,
+            Role::Strap => 1,
+            Role::Controller => 2,
+        }
+    }
+
+    /// Whether the ride ever saw this role, so its absence means something.
+    fn expected(&self, role: Role) -> bool {
+        self.expected[Self::index(role)]
+    }
+
     /// Which device role is at which name — `None` while it is missing.
     fn slot(&mut self, role: Role) -> &mut Option<String> {
         match role {
@@ -331,6 +367,7 @@ impl Devices {
     /// A role reported in.
     fn joined(&mut self, role: Role, name: &str) {
         *self.slot(role) = Some(name.to_string());
+        self.expected[Self::index(role)] = true;
     }
 
     /// A role dropped (or never arrived). Its battery goes with it: a reading from a device
@@ -371,18 +408,36 @@ impl Devices {
         }
     }
 
-    /// The whole session is down, so all three are.
+    /// The whole session is down, so all three devices go.
+    ///
+    /// The *expectation* stays, though: they were connected a moment ago, so the ride's status line shows
+    /// three roles gone red rather than going quiet — a session that died must not look like a ride that
+    /// never needed one.
     fn clear(&mut self) {
+        let expected = self.expected;
         *self = Self::default();
+        self.expected = expected;
     }
 
-    /// The three roles in the order the status line shows them.
-    fn roles(&self) -> [(&'static str, &Option<String>); 3] {
+    /// The three roles in the order the status line shows them: the role, its word, and what it talks to.
+    fn roles(&self) -> [(Role, &'static str, &Option<String>); 3] {
         [
-            ("trainer", &self.trainer),
-            ("strap", &self.strap),
-            ("shifter", &self.shifter),
+            (Role::Trainer, "trainer", &self.trainer),
+            (Role::Strap, "strap", &self.strap),
+            (Role::Controller, "shifter", &self.shifter),
         ]
+    }
+
+    /// The three names in the order [`crate::ui::start::HardwareNames`] uses.
+    ///
+    /// Read when a ride hands its hardware back to the home screen: the column there says which devices the
+    /// standing connection is talking to.
+    pub(crate) fn names(&self) -> (Option<String>, Option<String>, Option<String>) {
+        (
+            self.trainer.clone(),
+            self.strap.clone(),
+            self.shifter.clone(),
+        )
     }
 }
 
@@ -391,10 +446,6 @@ impl Devices {
 enum StatusPart {
     /// Text as it stands, separators included.
     Text(String),
-    /// The ride's state — the line's first word. It carries the state itself rather
-    /// than a word plus a flag, so the word (`state_word`) and the colour
-    /// (`state_color`) cannot drift apart.
-    State(RideState),
     /// One BLE role with the device it is talking to — `None` while it is missing.
     ///
     /// The window paints a **green tick** or a **red cross** after it. Painted, not
@@ -453,8 +504,12 @@ pub(crate) fn state_color(state: RideState) -> egui::Color32 {
     }
 }
 
-/// The status line in parts: the ride's state, then what each of the three BLE roles
-/// is connected to, then `scanning` while it is.
+/// The status line in parts: what went wrong with the ride's hardware, and `scanning` while the app is
+/// looking for a shifter again.
+///
+/// The ride's **state** is not here any more: it is the side column's own headline now
+/// ([`RustbikeApp::side_panel`]), where a rider looks for the ride's numbers — one word in a line that is
+/// otherwise the log's line was the wrong place for the one word he glances at.
 ///
 /// Built here rather than in the draw code because it is a line with a shape worth
 /// pinning in a test — a status line that quietly loses a role is worse than none.
@@ -463,17 +518,30 @@ pub(crate) fn state_color(state: RideState) -> egui::Color32 {
 /// the map's own business (it changes with every pan, and a tile that fails to load
 /// shows on the map — `r` retries it), and the climbs are what the AHEAD column is
 /// for; the terminal log has the detail (firmware, battery, rescan counters).
-fn status_parts(state: RideState, devices: &Devices, scanning: bool) -> Vec<StatusPart> {
-    let mut parts = vec![StatusPart::State(state)];
-    for (role, device) in devices.roles() {
-        parts.push(StatusPart::Text(" · ".to_string()));
-        parts.push(StatusPart::Role {
-            role,
-            device: device.clone(),
-        });
+fn status_parts(devices: &Devices, scanning: bool) -> Vec<StatusPart> {
+    let mut parts = Vec::new();
+    // Only a **fault** is left of the connection here. *Which* device the ride is talking to is the start
+    // screen's column now ("im Ride-View sind noch die Verbindungsinfos zu sehen => raus"); repeating the
+    // names costs the ride view exactly the space that moving the block up gave back. A role that was in
+    // and is gone is not information though — it is why the ride has no resistance or no heart rate — so
+    // that one stays: a ride losing its trainer must not look like a ride that never had one.
+    for (role, label, device) in devices.roles() {
+        if device.is_none() && devices.expected(role) {
+            // The separator only **between** two parts: the line starts with the first thing that is wrong.
+            if !parts.is_empty() {
+                parts.push(StatusPart::Text(" · ".to_string()));
+            }
+            parts.push(StatusPart::Role {
+                role: label,
+                device: None,
+            });
+        }
     }
     if scanning {
-        parts.push(StatusPart::Text(" · scanning".to_string()));
+        if !parts.is_empty() {
+            parts.push(StatusPart::Text(" · ".to_string()));
+        }
+        parts.push(StatusPart::Text("scanning".to_string()));
     }
     parts
 }
@@ -486,7 +554,6 @@ fn status_line_text(parts: &[StatusPart]) -> String {
         .iter()
         .map(|part| match part {
             StatusPart::Text(text) => text.clone(),
-            StatusPart::State(state) => state_word(*state).to_string(),
             StatusPart::Role { role, device } => match device {
                 Some(name) => format!("{role} {name} OK"),
                 None => format!("{role} x"),
@@ -555,6 +622,26 @@ fn crank_turn_note(per_turn: f64, bike_m: f64) -> String {
 /// not log a "tuned" line and does not write the config for a keypress that did nothing.
 /// The floor is zero rather than a negative number: a ride can always be *less* hard than
 /// the route itself, but not easier than the road.
+/// The same resistance with the **gear's** term set — `None` when it already is.
+///
+/// Its own function, beside [`tuned_resistance`] and for the same reason: the rule a rider's shifted
+/// gear turns into a number is worth a test that needs no trainer and no session.
+fn with_gear(
+    current: Resistance,
+    gear: usize,
+    neutral: usize,
+    per_step: f64,
+) -> Option<Resistance> {
+    let pct = crate::ride::gear_offset_pct(gear, neutral, per_step);
+    if (pct - current.gear_pct).abs() < 1e-9 {
+        return None;
+    }
+    Some(Resistance {
+        gear_pct: pct,
+        ..current
+    })
+}
+
 fn tuned_resistance(current: Resistance, step: f64) -> Option<Resistance> {
     let pct = (current.surface_pct + step).clamp(0.0, TUNE_MAX_PCT);
     if (pct - current.surface_pct).abs() < 1e-9 {
@@ -563,25 +650,11 @@ fn tuned_resistance(current: Resistance, step: f64) -> Option<Resistance> {
     Some(Resistance {
         difficulty: current.difficulty,
         surface_pct: pct,
+        // The tuned resistance is the *surface* one; the gear's term rides along untouched, or
+        // tuning with `d`/`D` would silently undo the gears.
+        gear_pct: current.gear_pct,
     })
 }
-
-/// How long a ticked step stays visible while it fades out.
-const STEP_FADE_S: f32 = 5.0;
-
-/// How long the "ready" banner shows before it fades.
-const READY_FADE_S: f32 = 10.0;
-
-/// One line of the start-up checklist.
-struct Step {
-    label: &'static str,
-    done: Option<Instant>,
-}
-
-const STEP_TRAINER: usize = 0;
-const STEP_STRAP: usize = 1;
-const STEP_PUCKS: usize = 2;
-const STEP_SLOPE: usize = 3;
 
 /// What a box over a ride is asking for: what its affirmative answer means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -605,6 +678,9 @@ pub struct RustbikeApp {
     session: Option<Session>,
     /// What the session's three roles are connected to, for the status line.
     devices: Devices,
+    /// The handlebar remote the config names, if it is here: a key press beside the pucks and
+    /// the keyboard (`Remote`). `None` is the normal case.
+    remote: Option<crate::input::Remote>,
     /// The MQTT publisher, when the config has it switched on. `None` otherwise, and every
     /// call site checks — an app that talks to a broker unasked is a surprise.
     mqtt: Option<crate::mqtt::Publisher>,
@@ -613,13 +689,15 @@ pub struct RustbikeApp {
     sim_speed_kmh: Option<f64>,
     /// The shifting hint's committed verdict and the running average behind it.
     shift: ShiftMemory,
+    /// The gear the ride started in — the **neutral** point of the gear's resistance.
+    ///
+    /// The gear is sent as an extra gradient ([`RustbikeApp::apply_gear_resistance`]), and this is
+    /// the gear at which that gradient is zero: a ride feels exactly as calibrated until the rider
+    /// shifts, and a rider who never touches the gears gets the ride they configured.
+    gear_neutral: usize,
     /// The last failure, kept visible in red — the informational log is hidden
     /// once the ride is running, but a fault must never be.
     last_error: Option<String>,
-    /// Start-up steps, ticked off as they happen and faded out afterwards.
-    checklist: Vec<Step>,
-    /// When the ride became ready (the slope was accepted).
-    ready_at: Option<Instant>,
     /// Whether the "slope is being held back" line has been said for the current
     /// session. The FTMS handshake takes a few seconds and the slope is withheld
     /// until it is done — a state the log used to be silent about, which is what
@@ -754,7 +832,6 @@ pub struct RustbikeApp {
 /// Every mode flag has to reach the GUI (a flag honoured only by the headless paths
 /// silently does nothing exactly where the rider needs it), so they are threaded
 /// through here rather than read from the config inside the window.
-#[derive(Debug, Clone)]
 pub struct Launch {
     /// What the ride is scaled with: the route's difficulty and the surface's rolling
     /// resistance.
@@ -769,8 +846,15 @@ pub struct Launch {
     /// `--no-ble`: drive the ride synthetically at this speed instead of touching the
     /// radio.
     pub sim_speed_kmh: Option<f64>,
-    /// `--scan`: how long the first scan for devices may take.
-    pub scan_seconds: Option<u64>,
+    /// The session the start screen has been holding open — the connection happened there, so a ride
+    /// never begins by scanning.
+    pub(crate) session: Option<Session>,
+    /// The handlebar remote the connection already opened — its reader, and with it the exclusive grab
+    /// on the device ([`crate::input::Remote`]). `None` when none is configured.
+    pub(crate) remote: Option<crate::input::Remote>,
+    /// What that connection came to (trainer, strap, shifter), so the ride does not have to learn it
+    /// again: the events that carried it were drained on the start screen.
+    pub(crate) devices: Devices,
     /// `--overlay`: start the ride in the compact HUD (small, borderless, transparent).
     pub overlay: bool,
     /// `--overlay-passthrough`: may the HUD take no mouse at all? `None` = `[ui]` decides.
@@ -818,7 +902,9 @@ impl RustbikeApp {
             surface_kind,
             config_path,
             sim_speed_kmh,
-            scan_seconds,
+            session,
+            remote,
+            devices,
             overlay,
             overlay_passthrough,
             profile_ride,
@@ -859,25 +945,9 @@ impl RustbikeApp {
         // window can then be exercised end to end — map, profile, the shifting
         // hint walking through the route — without a trainer and without getting
         // on the bike.
-        let mut session = match sim_speed_kmh {
-            Some(_) => None,
-            None => match Session::start(&config, scan_seconds) {
-                Ok(session) => {
-                    // The window's checklist covers the start-up; the conversation
-                    // itself belongs in the terminal, next to everything else the
-                    // session logs.
-                    println!(
-                        "[00:00] scanning for \"{}\" ({} s) ...",
-                        config.trainer.name_match, session.scan_seconds
-                    );
-                    Some(session)
-                }
-                Err(err) => {
-                    println!("[00:00] Bluetooth unavailable: {err:#}");
-                    None
-                }
-            },
-        };
+        // The session was opened by the start screen, where the connection is now shown; `--no-ble`
+        // hands `None` and the ride drives itself, exactly as before.
+        let mut session = session;
 
         // The surface rides in the frame the trainer's resistance comes from, so it is
         // set before the first grade goes out.
@@ -899,6 +969,14 @@ impl RustbikeApp {
         } else {
             crate::ui::arcade::MiniMap::of(&profile)
         };
+        // The remote comes with the session from the start screen: its reader (and with it the
+        // exclusive grab) is up from the moment the rider pressed Connect, not from the moment the
+        // ride began — otherwise the desktop keeps the keys while the rider is getting ready.
+        // The gear the ride begins in: the neutral point of the gear's resistance. Taken from the
+        // session when there is one (it holds the shifting state), else from the config.
+        let gear_neutral = session
+            .as_ref()
+            .map_or(config.shifting.default_gear, |session| session.gear());
         let mut app = Self {
             arcade_horizon: crate::ui::arcade::Horizon::default(),
             arcade_sun_deg: None,
@@ -913,32 +991,15 @@ impl RustbikeApp {
             tiles,
             engine,
             session,
-            devices: Devices::default(),
+            devices,
+            remote,
             last_error: None,
-            checklist: vec![
-                Step {
-                    label: "Trainer connected",
-                    done: None,
-                },
-                Step {
-                    label: "Heart-rate strap",
-                    done: None,
-                },
-                Step {
-                    label: "Shifter pucks (tap them if they are missing)",
-                    done: None,
-                },
-                Step {
-                    label: "Slope sent to the trainer",
-                    done: None,
-                },
-            ],
-            ready_at: None,
             slope_held_noted: false,
             finish_noted: false,
             leave_to_routes: false,
             resistance,
             surface_kind,
+            gear_neutral,
             config_path,
             profile_ride,
             overlay,
@@ -1047,13 +1108,11 @@ impl RustbikeApp {
             return;
         };
         let mut notes = Vec::new();
-        let mut mark: Vec<usize> = Vec::new();
         for event in session.poll() {
             match event {
                 SessionEvent::Adapter(text) => notes.push(format!("adapter {text}")),
                 SessionEvent::Device(_) | SessionEvent::ScanFinished { .. } => {}
                 SessionEvent::Connected(info) => {
-                    mark.push(STEP_TRAINER);
                     self.devices.joined(Role::Trainer, &info.name);
                     notes.push(format!(
                         "connected: {} (fw {})",
@@ -1070,11 +1129,6 @@ impl RustbikeApp {
                     battery,
                     firmware,
                 } => {
-                    match role {
-                        Role::Strap => mark.push(STEP_STRAP),
-                        Role::Controller => mark.push(STEP_PUCKS),
-                        Role::Trainer => {}
-                    }
                     self.devices.joined(role, &name);
                     self.devices.set_battery(role, battery);
                     // The firmware of the two Click shells is worth seeing: they
@@ -1092,6 +1146,9 @@ impl RustbikeApp {
                 }
                 SessionEvent::Telemetry(_) => {}
                 SessionEvent::Shift { gear, harder, from } => {
+                    // The gear is not a gear to this trainer: it becomes resistance, and that is
+                    // what the rider feels (see `apply_gear_resistance`).
+                    self.apply_gear_resistance();
                     let mut line = format!(
                         "gear {gear}/24 ({}){}",
                         if harder { "harder" } else { "easier" },
@@ -1128,29 +1185,6 @@ impl RustbikeApp {
         for text in notes {
             self.note(text);
         }
-        for step in mark {
-            self.mark_done(step);
-        }
-    }
-
-    /// Tick a start-up step off (once).
-    fn mark_done(&mut self, index: usize) {
-        if let Some(step) = self.checklist.get_mut(index)
-            && step.done.is_none()
-        {
-            step.done = Some(Instant::now());
-        }
-    }
-
-    /// Whether a fade is running, so the window keeps repainting through it.
-    fn animating(&self) -> bool {
-        let now = Instant::now();
-        self.checklist.iter().any(|step| {
-            step.done
-                .is_some_and(|at| now.duration_since(at).as_secs_f32() < STEP_FADE_S)
-        }) || self
-            .ready_at
-            .is_some_and(|at| now.duration_since(at).as_secs_f32() < READY_FADE_S)
     }
 
     /// Centre, rotation, zoom and tilt for the navigation view.
@@ -1282,10 +1316,6 @@ impl RustbikeApp {
                     if let Some(session) = self.session.as_mut() {
                         session.set_grade(grade);
                     }
-                    if self.ready_at.is_none() {
-                        self.ready_at = Some(now);
-                        self.mark_done(STEP_SLOPE);
-                    }
                 } else if self.session.is_some() && !self.slope_held_noted {
                     // Say it once, and say why: on the fifth ride test the
                     // trainer never got a slope and the log said nothing at all
@@ -1353,7 +1383,7 @@ impl RustbikeApp {
         // the fade needs frames to fade, and — just as important — the BLE session
         // is only polled inside `ui()`, so without a repaint the scan would never
         // be read and the trainer never connected.
-        if self.engine.state() == RideState::Running || self.animating() {
+        if self.engine.state() == RideState::Running {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         } else if self.session.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -1493,7 +1523,7 @@ impl RustbikeApp {
                 .session
                 .as_ref()
                 .is_some_and(|session| session.is_scanning());
-        let parts = status_parts(self.engine.state(), &self.devices, scanning);
+        let parts = status_parts(&self.devices, scanning);
         // One wrapped row so a long line (three devices) still breaks where the
         // window is narrow; no item spacing, because the text
         // parts carry their own separators.
@@ -1504,29 +1534,22 @@ impl RustbikeApp {
                     StatusPart::Text(text) => {
                         ui.label(egui::RichText::new(text).size(15.0 * scale));
                     }
-                    StatusPart::State(state) => {
-                        ui.label(
-                            egui::RichText::new(state_word(*state))
-                                .size(15.0 * scale)
-                                .color(state_color(*state)),
-                        );
-                    }
                     StatusPart::Role { role, device } => match device {
                         Some(name) => {
                             ui.label(
                                 egui::RichText::new(format!("{role} {name} ")).size(15.0 * scale),
                             );
-                            tick_marker(ui, 15.0 * scale, STATUS_ONLINE);
+                            crate::ui::style::tick_marker(ui, 15.0 * scale, STATUS_ONLINE);
                         }
                         None => {
                             ui.label(egui::RichText::new(format!("{role} ")).size(15.0 * scale));
-                            cross_marker(ui, 15.0 * scale, STATUS_OFFLINE);
+                            crate::ui::style::cross_marker(ui, 15.0 * scale, STATUS_OFFLINE);
                         }
                     },
                 }
             }
         });
-        self.checklist_ui(ui, scale);
+        self.simulation_ui(ui, scale);
         self.finish_ui(ui, scale);
         // The running commentary lives in the terminal, where it can be piped and
         // searched; the window would only repeat it. A fault is the exception and
@@ -1541,6 +1564,25 @@ impl RustbikeApp {
     fn side_panel(&self, ui: &mut egui::Ui) {
         let scale = self.config.ui.text_scale.clamp(0.6, 4.0);
         let units = Units::from_name(&self.config.ui.units);
+        // What the ride is *doing*, at the top of the column and cut off from the rest by a line: one word a
+        // rider glances at from the saddle, in the column where the ride's own numbers live. It used to be the
+        // first word of the status line, and that line is where the app writes its faults — a state among
+        // faults is read as one of them ("zeige 'riding' (status) im Panel oberhalb von BEST TIME als mit Linie
+        // getrennter Section").
+        //
+        // A plain label, so it starts at the column's left edge like everything under it ("'riding'-Anzeige
+        // bitte linksbündig"). The right-aligned version had to sit in a `ui.horizontal` row — a
+        // `with_layout(right_to_left)` on its own takes all the space that is left in the panel and squeezes
+        // everything below it out.
+        ui.label(
+            egui::RichText::new(state_word(self.engine.state()))
+                .size(22.0 * scale)
+                .strong()
+                .color(state_color(self.engine.state())),
+        );
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(12.0);
         self.shift_hint_ui(ui, scale);
         ui.add_space(16.0);
         ui.separator();
@@ -1877,73 +1919,23 @@ impl RustbikeApp {
             );
         }
     }
-
-    /// The start-up steps: pending ones listed, finished ones ticked and faded
-    /// out, and the banner once the ride is ready to go.
+    /// The one line a synthetic ride needs: there is no hardware at all, and the speed is the app's
+    /// own (`--no-ble`, `--simulate`).
     ///
-    /// The markers are **painted**, not typed: egui's default font set has no
-    /// `✓` (U+2713), so a glyph would come out as a box.
-    fn checklist_ui(&self, ui: &mut egui::Ui, scale: f32) {
-        // In a simulated run there is no trainer to wait for, so the start-up
-        // checklist would sit there forever un-ticked and look broken.
-        if let Some(speed) = self.sim_speed_kmh {
-            ui.label(
-                egui::RichText::new(format!(
-                    "SIMULATION - no Bluetooth, driving the route at {speed:.0} km/h"
-                ))
-                .size(17.0 * scale)
-                .color(egui::Color32::from_rgb(240, 205, 70)),
-            );
+    /// The start-up checklist that used to sit here lives on the **home screen** now
+    /// ([`crate::ui::connect`]): the connection is about the hardware, not about the ride, and it
+    /// belongs where the ride is chosen — which is also the space this gives back to the ride view.
+    fn simulation_ui(&self, ui: &mut egui::Ui, scale: f32) {
+        let Some(speed) = self.sim_speed_kmh else {
             return;
-        }
-        let now = Instant::now();
-        for step in &self.checklist {
-            let marker = 17.0 * scale;
-            match step.done {
-                None => {
-                    ui.horizontal(|ui| {
-                        pending_marker(ui, marker, egui::Color32::from_gray(150));
-                        ui.label(
-                            egui::RichText::new(step.label)
-                                .size(17.0 * scale)
-                                .color(egui::Color32::from_gray(185)),
-                        );
-                    });
-                }
-                Some(at) => {
-                    let age = now.duration_since(at).as_secs_f32();
-                    if age >= STEP_FADE_S {
-                        continue;
-                    }
-                    let alpha = (1.0 - age / STEP_FADE_S).clamp(0.0, 1.0);
-                    let green = egui::Color32::from_rgb(90, 210, 110).gamma_multiply(alpha);
-                    ui.horizontal(|ui| {
-                        tick_marker(ui, marker, green);
-                        ui.label(
-                            egui::RichText::new(step.label)
-                                .size(17.0 * scale)
-                                .color(green),
-                        );
-                    });
-                }
-            }
-        }
-        if let Some(at) = self.ready_at {
-            let age = now.duration_since(at).as_secs_f32();
-            if age < READY_FADE_S {
-                let alpha = if age < 6.0 {
-                    1.0
-                } else {
-                    (1.0 - (age - 6.0) / (READY_FADE_S - 6.0)).clamp(0.0, 1.0)
-                };
-                ui.label(
-                    egui::RichText::new("READY - GO!")
-                        .size(46.0 * scale)
-                        .strong()
-                        .color(egui::Color32::from_rgb(120, 230, 140).gamma_multiply(alpha)),
-                );
-            }
-        }
+        };
+        ui.label(
+            egui::RichText::new(format!(
+                "SIMULATION - no Bluetooth, driving the route at {speed:.0} km/h"
+            ))
+            .size(17.0 * scale)
+            .color(egui::Color32::from_rgb(240, 205, 70)),
+        );
     }
 
     /// The finish banner: the ride reached the end of the route.
@@ -2356,6 +2348,12 @@ impl RustbikeApp {
         let mut to_arcade = false;
         let mut toggle_overlay = false;
         let mut end_ride = false;
+        // The remote's keys do not come through egui: they arrive on their own thread, and this
+        // frame drains whatever it caught.
+        let remote_shift = self
+            .remote
+            .as_mut()
+            .and_then(crate::input::Remote::direction);
         ctx.input(|input| {
             if input.key_pressed(egui::Key::Space) {
                 match self.engine.state() {
@@ -2491,19 +2489,67 @@ impl RustbikeApp {
             }
             self.note("rescanning — tap both pucks now".into());
         }
-        if let Some(direction) = shift
-            && let Some(session) = self.session.as_mut()
-            && let Some(SessionEvent::Shift { gear, harder, .. }) = session.step_gear(direction)
-        {
-            self.note(format!(
-                "gear {gear}/24 ({})  <- keyboard",
-                if harder { "harder" } else { "easier" }
-            ));
+        // The keyboard and the remote are the same request; only the log line says which one
+        // asked, because "the gear changed and I do not know why" is the report this prevents.
+        let from_remote = remote_shift.is_some();
+        if let Some(direction) = shift.or(remote_shift) {
+            let source = if from_remote { "remote" } else { "keyboard" };
+            match self.session.as_mut() {
+                Some(session) => {
+                    if let Some(SessionEvent::Shift { gear, harder, .. }) =
+                        session.step_gear(direction)
+                    {
+                        self.note(format!(
+                            "gear {gear}/24 ({})  <- {source}",
+                            if harder { "harder" } else { "easier" }
+                        ));
+                        self.apply_gear_resistance();
+                    }
+                }
+                // Held back rather than silently dropped: without a session there is no gear to
+                // change, and a key that does nothing has to say so. A remote whose keys are
+                // never mentioned in the log is indistinguishable from one that never sent any —
+                // and `--no-ble` is exactly the run in which that difference is the whole test.
+                None => self.note(format!(
+                    "{source} key seen, but no trainer session - nothing to shift"
+                )),
+            }
         }
     }
 }
 
 impl RustbikeApp {
+    /// Send the gear as resistance — the only way a shift can be felt on this trainer.
+    ///
+    /// **The KICKR CORE 2 does not apply the gear ratios this app sends.** Measured 2026-10-31 from
+    /// the recorded rides: metres per crank turn stayed at ~7.1 m while the app's gear went 10 → 18,
+    /// in rides with the Click pucks as well as with a handlebar remote (the old "the shifting is
+    /// proven" reading was circular — 7.1 m *is* the trainer's constant, and it was read as the gear
+    /// the app happened to be in). What the trainer does obey is the slope, verified over whole rides,
+    /// so a gear is sent as a constant extra gradient here. That is the same route the third-party
+    /// apps take ("shifts the gears and sets the trainer's resistance for each one"), and it is what
+    /// makes a shift audible in the legs instead of only in the log.
+    ///
+    /// The gear the ride started in is neutral, so nothing changes until the rider shifts.
+    fn apply_gear_resistance(&mut self) {
+        let gear = self
+            .session
+            .as_ref()
+            .map_or(self.gear_neutral, |session| session.gear());
+        let step = self.config.shifting.gear_resistance_pct;
+        let Some(resistance) = with_gear(self.resistance, gear, self.gear_neutral, step) else {
+            return;
+        };
+        self.resistance = resistance;
+        self.engine.set_resistance(self.resistance);
+        // Said out loud every time: this is the number the rider actually feels, and it is the only
+        // place the two halves can be seen together (which gear, and what it was sent as).
+        self.note(format!(
+            "gear {gear}/24 is {:+.1} % of gradient ({step:.2} % per gear; gear {}/24 is neutral)",
+            self.resistance.gear_pct, self.gear_neutral
+        ));
+    }
+
     /// Enter or leave the compact HUD.
     ///
     /// Logged, because that is where the window's internals live — and the log line is the
@@ -3238,6 +3284,19 @@ impl RustbikeApp {
     }
 }
 
+impl RustbikeApp {
+    /// Hand the hardware back to the screen that opened it.
+    ///
+    /// Called when a ride ends and the home screen takes over again: the session and the remote's reader go
+    /// **back** instead of dying with the ride ("nach einer beendeten Fahrt muss die Verbindung zu den
+    /// Devices bestehen bleiben, damit man gleich eine andere Strecke fahren kann"). The `Drop` below still
+    /// stops a session the app is closed *with* — it has simply been handed on by then and is no longer
+    /// there to stop.
+    pub(crate) fn take_hardware(&mut self) -> (Option<Session>, Option<crate::input::Remote>) {
+        (self.session.take(), self.remote.take())
+    }
+}
+
 impl Drop for RustbikeApp {
     fn drop(&mut self) {
         // Stop the trainer and end the session on the way out.
@@ -3274,12 +3333,15 @@ impl Root {
     }
 
     pub fn new(config: Config, options: Options) -> Self {
-        let start = crate::ui::start::StartScreen::new(
+        let mut start = crate::ui::start::StartScreen::new(
             &config,
             &options.config_path,
             options.difficulty,
             options.surface,
         );
+        // The flags the connection needs are the start screen's now: it opens the session, the ride
+        // only takes it over.
+        start.with_ble(options.sim_speed_kmh, options.scan_seconds);
         let mut root = Self {
             options: options.clone(),
             start,
@@ -3336,7 +3398,10 @@ impl Root {
             surface_kind: self.start.kind(),
             config_path: self.options.config_path.clone(),
             sim_speed_kmh: self.options.sim_speed_kmh,
-            scan_seconds: self.options.scan_seconds,
+            // Filled in by the start screen, which holds the connection (see `StartScreen::take_hardware`).
+            session: None,
+            remote: None,
+            devices: Devices::default(),
             overlay: self.options.overlay,
             overlay_passthrough: self.options.overlay_passthrough,
             // A route out of a file has a place, so it gets the map; `begin_profile` says otherwise.
@@ -3360,6 +3425,15 @@ impl Root {
             return;
         }
         let climbs = ClimbList::from_profile(&profile, &config.profile);
+        // The connection the start screen has been holding goes with the ride: the session is handed
+        // over (one owner at a time), and so is what it came to, so the ride's status line starts with
+        // the devices it is really talking to and the MQTT battery rows keep a name to publish under.
+        let hardware = self.start.take_hardware();
+        let (trainer, strap, shifter) = hardware.devices;
+        let mut launch = launch;
+        launch.session = hardware.session;
+        launch.remote = hardware.remote;
+        launch.devices = Devices::from_names(trainer, strap, shifter);
         self.ride = Some(RustbikeApp::new(config, route, profile, climbs, launch));
     }
 }
@@ -3383,6 +3457,12 @@ impl eframe::App for Root {
                 // now rather than left to the drop: the files are the ride.
                 ride.finish_recording();
                 ride.save_tuned();
+                // And the connection goes **back** to the screen that owns it, so the next route starts on
+                // the links this ride was already using — the trainer stays awake and the remote never lets
+                // go of its keys.
+                let devices = ride.devices.names();
+                let (session, remote) = ride.take_hardware();
+                self.start.adopt_hardware(session, remote, &devices);
             }
             self.start.reload();
         }
@@ -3503,55 +3583,9 @@ fn lerp_colour(from: egui::Color32, to: egui::Color32, t: f32) -> egui::Color32 
 }
 
 /// Green: this device is connected.
-const STATUS_ONLINE: egui::Color32 = egui::Color32::from_rgb(90, 210, 110);
+const STATUS_ONLINE: egui::Color32 = crate::ui::style::OK;
 /// Red: this device is not (or no longer) connected.
-const STATUS_OFFLINE: egui::Color32 = egui::Color32::from_rgb(235, 110, 100);
-
-/// A cross drawn with two strokes: the status line's mark for a device that is not
-/// there. Painted for the same reason as the tick below.
-fn cross_marker(ui: &mut egui::Ui, size: f32, color: egui::Color32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    let stroke = egui::Stroke::new((size * 0.16).max(1.5), color);
-    let pad = size * 0.18;
-    let painter = ui.painter();
-    painter.line_segment(
-        [
-            egui::pos2(rect.min.x + pad, rect.min.y + pad),
-            egui::pos2(rect.max.x - pad, rect.max.y - pad),
-        ],
-        stroke,
-    );
-    painter.line_segment(
-        [
-            egui::pos2(rect.max.x - pad, rect.min.y + pad),
-            egui::pos2(rect.min.x + pad, rect.max.y - pad),
-        ],
-        stroke,
-    );
-}
-
-/// A tick drawn with two strokes — see [`RustbikeApp::checklist_ui`] for why it
-/// is not a font glyph.
-fn tick_marker(ui: &mut egui::Ui, size: f32, color: egui::Color32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    let painter = ui.painter();
-    let a = egui::pos2(rect.min.x + size * 0.10, rect.min.y + size * 0.52);
-    let b = egui::pos2(rect.min.x + size * 0.38, rect.min.y + size * 0.80);
-    let c = egui::pos2(rect.min.x + size * 0.90, rect.min.y + size * 0.16);
-    let stroke = egui::Stroke::new((size * 0.16).max(1.5), color);
-    painter.line_segment([a, b], stroke);
-    painter.line_segment([b, c], stroke);
-}
-
-/// The marker for a step that is still pending: a small hollow ring.
-fn pending_marker(ui: &mut egui::Ui, size: f32, color: egui::Color32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    ui.painter().circle_stroke(
-        rect.center(),
-        size * 0.26,
-        egui::Stroke::new((size * 0.10).max(1.0), color),
-    );
-}
+const STATUS_OFFLINE: egui::Color32 = crate::ui::style::FAULT;
 
 fn format_duration(seconds: f64) -> String {
     let total = seconds.max(0.0).round() as u64;
@@ -3643,20 +3677,20 @@ mod tests {
     /// The simulated ride is the case with no session at all: all three roles have
     /// to read as missing rather than disappearing.
     #[test]
-    fn the_status_line_names_the_devices_of_the_session() {
-        let mut devices = Devices::default();
-        assert_eq!(
-            status_line_text(&status_parts(RideState::Running, &devices, false)),
-            "riding · trainer x · strap x · shifter x"
-        );
+    fn the_status_line_stays_quiet_about_devices_that_are_in() {
+        // Nothing in, nothing expected: a rider whose ride needs no strap gets no `strap x` all ride.
+        let devices = Devices::default();
+        assert_eq!(status_line_text(&status_parts(&devices, false)), "");
 
+        // All three in: the ride view does not repeat what the start screen's column already says. The
+        // state has its own place in the side column. What is left here is the rescan — the app hunting
+        // for a shifter mid-ride, which is the ride's own hardware talking.
+        let mut devices = Devices::default();
         devices.joined(Role::Trainer, "KICKR CORE 3684");
         devices.joined(Role::Strap, "H6M 23038");
         devices.joined(Role::Controller, "Zwift Click");
-        assert_eq!(
-            status_line_text(&status_parts(RideState::Running, &devices, true)),
-            "riding · trainer KICKR CORE 3684 OK · strap H6M 23038 OK · shifter Zwift Click OK · scanning"
-        );
+        assert_eq!(status_line_text(&status_parts(&devices, false)), "");
+        assert_eq!(status_line_text(&status_parts(&devices, true)), "scanning");
     }
 
     /// Ground per pedal stroke: ratio × the trainer's implied wheel, and nothing at all
@@ -3715,10 +3749,43 @@ mod tests {
         let at_top = Resistance {
             difficulty: 1.0,
             surface_pct: TUNE_MAX_PCT,
+            gear_pct: 0.0,
         };
         assert_eq!(tuned_resistance(at_top, 0.1), None);
         let below = tuned_resistance(at_top, -0.1).expect("down from the top");
         assert!((below.surface_pct - (TUNE_MAX_PCT - 0.1)).abs() < 1e-9);
+    }
+
+    /// A gear becomes a gradient, and nothing else about the ride changes: the surface the rider
+    /// tuned and the route's difficulty survive it. This is the number that makes a shift felt on a
+    /// trainer that ignores our gear ratios — so it is pinned here, not on the bike.
+    #[test]
+    fn a_gear_becomes_resistance_and_leaves_the_rest_alone() {
+        let base = Resistance {
+            difficulty: 1.3,
+            surface_pct: 2.0,
+            gear_pct: 0.0,
+        };
+        let harder = with_gear(base, 14, 11, 0.4).expect("14 is not 11");
+        assert!((harder.gear_pct - 1.2).abs() < 1e-9);
+        assert_eq!(
+            harder.difficulty, 1.3,
+            "the route's difficulty is untouched"
+        );
+        assert_eq!(harder.surface_pct, 2.0, "and the surface the rider tuned");
+        assert!(
+            (harder.sent_pct(5.0) - (5.0 * 1.3 + 2.0 + 1.2)).abs() < 1e-9,
+            "the grade sent is the sum of all three terms"
+        );
+
+        let easier = with_gear(base, 9, 11, 0.4).expect("9 is not 11");
+        assert!((easier.gear_pct + 0.8).abs() < 1e-9, "down is easier");
+
+        // The starting gear changes nothing, and so does a switched-off step.
+        assert!(with_gear(base, 11, 11, 0.4).is_none());
+        assert!(with_gear(base, 20, 11, 0.0).is_none());
+        // Asking twice for the same gear is not a new write.
+        assert!(with_gear(harder, 14, 11, 0.4).is_none());
     }
 
     /// A config whose data directory is in the scratch area: a test must not read or
@@ -3960,9 +4027,9 @@ mod tests {
         assert_eq!(state_word(RideState::Running), "riding");
         assert_eq!(state_word(RideState::Paused), "paused");
         assert_eq!(
-            status_parts(RideState::Running, &devices, false)[0],
-            StatusPart::State(RideState::Running),
-            "the line must open with the state"
+            status_parts(&devices, false),
+            Vec::<StatusPart>::new(),
+            "with nothing wrong and nobody scanning, the line is empty"
         );
 
         // Four states, four colours. Two sharing one would make the colour useless
@@ -3993,6 +4060,95 @@ mod tests {
         assert_eq!(idle.r(), idle.g(), "idle should read neutral: {idle:?}");
     }
 
+    /// The ride's own state is the side column's headline — right-aligned, above everything else, and cut
+    /// off by a line — and it is **not** in the status line any more, which is where the app writes its
+    /// faults ("zeige 'riding' (status) recht im Panel oberhalb von BEST TIME").
+    #[test]
+    fn the_state_is_the_side_columns_headline() {
+        let mut root = Root::new(
+            test_config("state-section"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let app = root.ride.take().expect("the ride is up");
+        let state_now = app.engine.state();
+        let word = state_word(state_now).to_string();
+
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1400.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.side_panel(ui),
+        );
+        output.textures_delta.clear();
+
+        let state = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == word => Some((
+                    text.pos.x,
+                    text.pos.y,
+                    text.galley.job.sections[0].format.color,
+                )),
+                _ => None,
+            })
+            .expect("the column says what the ride is doing");
+
+        // In the state's own colour, and at the **left** edge of the column — the same x the section under it
+        // starts at, which is what makes it read as the column's own headline.
+        assert_eq!(
+            state.2,
+            state_color(state_now),
+            "the state's own colour, so a glance is enough"
+        );
+        let left_of = |wanted: &str| -> Option<f32> {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == wanted => Some(text.pos.x),
+                    _ => None,
+                })
+        };
+        let beneath = left_of("AHEAD").expect("the rest of the column is still drawn");
+        assert!(
+            (state.0 - beneath).abs() < 1.5,
+            "the state starts where the column does: {:.1} against {beneath:.1}",
+            state.0
+        );
+
+        // And it is a **row**, not a claim on the rest of the panel: everything that used to be in the
+        // column is still there, below it. (A `with_layout` without the row around it took all the space
+        // that was left — the state stood alone and the panel was empty.)
+        let line_of = |wanted: &str| -> Option<f32> {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == wanted => Some(text.pos.y),
+                    _ => None,
+                })
+        };
+        for wanted in ["AHEAD", "BEST TIME"] {
+            let y = line_of(wanted)
+                .unwrap_or_else(|| panic!("'{wanted}' is missing: the state took the panel"));
+            assert!(
+                y > state.1,
+                "'{wanted}' has to stand *below* the state ({y:.1} against {:.1})",
+                state.1
+            );
+        }
+    }
+
     /// One role dropping leaves the other two alone — the Click shell drops and
     /// reconnects every few minutes on a real ride, and that is the moment the line
     /// has to be legible.
@@ -4004,15 +4160,17 @@ mod tests {
         devices.joined(Role::Controller, "Zwift Click v2 (right shell)");
         devices.lost(Role::Strap);
         assert_eq!(
-            status_line_text(&status_parts(RideState::Running, &devices, false)),
-            "riding · trainer KICKR CORE 3684 OK · strap x · shifter Zwift Click v2 (right shell) OK"
+            status_line_text(&status_parts(&devices, false)),
+            "strap x",
+            "the one that went away is named; the two that are fine are not"
         );
 
-        // A session that goes down takes all three with it.
+        // A session that goes down takes all three with it — and all three stay expected, so the line
+        // says so instead of going quiet.
         devices.clear();
         assert_eq!(
-            status_line_text(&status_parts(RideState::Running, &devices, false)),
-            "riding · trainer x · strap x · shifter x"
+            status_line_text(&status_parts(&devices, false)),
+            "trainer x · strap x · shifter x"
         );
     }
 

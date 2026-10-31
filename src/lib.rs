@@ -11,6 +11,7 @@ pub mod compare;
 pub mod config;
 pub mod geo;
 pub mod history;
+pub mod input;
 pub mod library;
 pub mod mqtt;
 pub mod record;

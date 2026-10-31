@@ -123,6 +123,8 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
     let mut expected_pucks = 0usize;
     // One per tick second, for the 5 s / 30 s keep-alive rhythm.
     let mut tick_count = 0u64;
+    // Frames of the shifting channel's own stream: the first few are printed, the rest are not.
+    let mut self_shift_async = 0usize;
 
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -199,6 +201,15 @@ pub async fn run(config: &Config, opts: ProbeOptions) -> Result<()> {
                         }
                     }
                     Event::Connecting(id) => println!("connecting to {id} …"),
+                    Event::ShiftAnswer(answer) => {
+                        println!("shifting channel answered: {}", answer.describe())
+                    }
+                    Event::ShiftAsync(raw) => {
+                        if self_shift_async < 3 {
+                            self_shift_async += 1;
+                            println!("shifting channel frame: {} (raw)", hex(&raw));
+                        }
+                    }
                     Event::Connected(info) => {
                         print_session(info.as_ref());
                         println!("→ Request Control");
@@ -609,6 +620,7 @@ mod tests {
     fn puck(id: &str, kind: u8) -> DeviceInfo {
         DeviceInfo {
             id: id.to_string(),
+            address: format!("0A:0B:0C:0D:0E:{}", id.len()),
             name: "Zwift Click".into(),
             rssi: None,
             services: Vec::new(),

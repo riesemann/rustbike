@@ -180,13 +180,15 @@ that read the keyboard behind the box would act on the same `escape` — which w
 and quit the app.
 
 Where they are used: leaving the app is a question rather than a key ("Quit rustbike?", with *Stay* as the
-way out); an import answers with what it did ("3 routes saved", or that there was nothing new); and starting
-a ride asks ("Start now?" with the route named, *OK* / *Cancel*) — a ride should not begin because a list was
-clicked or a row was highlighted, and the answer is the moment the rider gets up. That question lives in one
-place only: the **home screen**. Every way to a route — the two pickers and the ride list — hands its route
-back there and names it, so *Start ride* (or `enter`) asks in exactly the same words whoever produced the
-route. A route that cannot be read is the one case that is not a question: it is a line in the foot with the
-reason. And a
+way out); and an import answers with what it did ("3 routes saved", or that there was nothing new).
+**Starting a ride is the one action that asks nothing**: the ride begins. What guards it is the screen —
+a route has to be picked and the hardware has to be in, so the Start button exists only while both are
+true, and a rider who pressed the button the ride is drawn on has decided. (The box that used to ask
+"Start now?" described its route and then began it; the description is on the screen already, and a
+question whose answer is always yes is a keystroke, not a decision.) Every way to a route — the two
+pickers and the ride list — still hands its route back to the **home screen** and names it, so starting
+is one place whichever page produced the route. A route that cannot be read is the one case that is not
+a ride at all: it is a line in the foot with the reason. And a
 ride that is written out says where it went ("Ride saved", with the file), or why it could not be.
 
 A ride that is over asks whether it should be **kept** ("save ride?", with the distance and the time it is
@@ -404,34 +406,42 @@ blank timeout — recovering it means getting off the bike). The request is take
 when the ride starts and given up when it ends, and can be switched off with
 `[ui] keep_awake = false`; the log says whether the desktop granted it.
 
-### Which gear, in metres per crank turn
+### What a gear is here: effort, not speed
 
-The trainer's reported speed follows **cadence × gear ratio** — like a real drivetrain —
-while the *resistance* follows the gradient. Two separate dials, and this is the one that
-decides whether the app is faster than you are outdoors.
+**The KICKR CORE 2 does not apply the gear ratios this app sends.** Measured on 2026-10-31 from the
+recorded rides — metres of ground per crank turn stayed at **7.1 m** while the app's gear went from 10
+to 18, in rides with the Click pucks *and* in rides with a handlebar remote. That 7.1 m is the
+trainer's own constant, and an earlier reading of the same number as "the gear the app happens to be
+in" was circular; it only looked like confirmation because the app was in gear 13 at the time. Wahoo's
+own FAQ says virtual shifting "only works with Zwift", and in the Zwift Ride bundle it is the *trainer*
+that shifts, told by controllers paired to it — not an app.
 
-The unit that makes it comparable is the one a bike is ridden in: **metres of ground per
-crank turn**. The app logs it at the start of every ride and on every shift, always against the rider's
-own bike (`[shifting] bike_m`, measured the same way from an outdoor file) —
+What this trainer does obey is the **slope**, which is verified over whole rides (1358 accepted writes
+of FTMS opcode `0x11` in one of them). So a gear is sent as resistance:
 
-    start gear 11 - 6.0 m per crank turn (your bike: 5.5)
-    gear 13/24 (harder)  <- Zwift Click v2 (right shell) - 7.1 m per crank turn (your bike: 5.5)
+    sent gradient = route gradient × difficulty + surface + gear
 
-`[shifting] wheel_m` is the trainer's implied wheel (2.72 m, measured here: gear 13/24,
-ratio 2.61, gave 7.11 m per turn at 24 km/h and 58 rpm), so *metres per turn = ratio ×
-wheel_m*. A gravel bike with these tyres is about **5.5 m**: **gear 10/24** (ratio 2.04). Riding in
-gear 13 (ratio 2.61) means 7.1 m per turn — 30 % more ground per stroke than the bike, which
-is what "the app is too fast" looks like in numbers. `+`/`-` on the shell is the adjustment,
-and the log says what each gear is worth.
+`[shifting] gear_resistance_pct` is what one gear step is worth (default **0.4 %** of gradient, `0`
+switches it off), and **the gear the ride starts in is the neutral point** — nothing changes until you
+shift, so a ride feels exactly as calibrated until then. Up is harder, as on the bike:
 
-Shifting up is the natural answer to a ride that feels too easy, and it is also what breaks
-the speed: the gear has to be chosen for the speed it gives, and the effort then set
-separately with `d`/`D` (below). Two dials, each with its own job.
+    gear 14/24 (harder)  <- remote
+    gear 14/24 is +1.2 % of gradient (0.40 % per gear; gear 11/24 is neutral)
 
-Why this is the honest comparison: `speed / cadence` is built from two quantities the
-trainer *measures*, so it does not depend on trusting its power or its resistance model —
-both of which are closed firmware. Set the gear so that number matches your ride outdoors,
-and the speed on screen is the speed you ride.
+This is what the apps that support shifting on this trainer do as well ("shifts the gears and sets the
+trainer's resistance for each one"). The honest consequence: **the gear is the effort dial here, not
+the speed dial.** The trainer keeps its own ratio, so the reported speed does not follow the gear, and
+the log's metres-per-crank-turn line is now a constant of the trainer rather than something a shift
+moves. `d`/`D` still tune the same resistance by hand, for the ride's constant — the two are added.
+
+### Why the log prints metres per crank turn
+
+`speed / cadence` is built from two quantities the trainer *measures*, so it needs no trust in its
+power or resistance model (both closed firmware) — which is exactly why it was able to show that the
+gear ratios never arrive. It is logged at the start of every ride, against the rider's own bike
+(`[shifting] bike_m`, measured the same way from an outdoor file). On a trainer that applies the
+ratios it would move with the gear (`ratio × [shifting] wheel_m`); on this one it stays put, and that
+is the finding, printed rather than assumed.
 
 ### Shifting at the handlebar
 
@@ -444,6 +454,20 @@ frame re-arms it), and the pair's relay of the same press is swallowed.
 
 A `Click` (v1), a `Zwift Play` or a `Ride` works as it always did — direction
 from the button bit, `+` up, `-` down.
+
+**A cheap Bluetooth media remote works too** — the one-button kind sold for
+phones. Your desktop gets it as a *keyboard* and so does this app: it is read
+from the kernel (`/proc/bus/input/devices`), matched by a **substring of the
+device's name** rather than its address, because this class of device advertises
+a random address and its event node moves with every reconnect. `[devices]` names
+the device, the two key codes (out of the box: *volume up* shifts up, *volume
+down* shifts down) and whether to hold the device **exclusively** — with the grab
+on, the desktop stops turning the volume up when you shift. That reader is opened
+by **Connect** on the start screen, so the keys belong to the app from that
+moment, and *Disconnect* hands them back. Which keys the buttons send is learned
+on the settings page; see [Configuration](docs/configuration.md#devices-the-handlebar-remote)
+for the udev rule that lets the app read the device without opening every
+keyboard of the machine to your user.
 
 **A Click v2 drops its link on its own if Zwift never unlocked it** — its LED
 flashes blue ("ready to pair") for the whole ride, and after a while the link
@@ -486,13 +510,38 @@ HISTORY (h)         rides already done     →  the ride list; a row picked ther
 1/2/3               street | gravel | mtb  what the ride costs
 +/-                 difficulty, in steps of 0.05
 MAP/LINE/ARCADE/GLIDER  what the ride looks like — mouse; the map needs a route from a file
-START RIDE (enter)  begins the ride        — asked first, and only once a route is picked
+CONNECT (o)         wakes the hardware     — the right-hand column says what came of it
+READY / WAITING     the verdict             — a green tick, or what is still missing
+START RIDE (enter)  begins the ride        — drawn only when the hardware is in and a route is
+                                           picked; it begins at once, no box
 CONFIG (c)  QUIT (esc)                     the one page this screen edits its constants on, and the way out
 ```
 
 The three ways to a route stand **together in the content** — the ride list is one of them, because a
 route you have already ridden is a route you can pick up again — and the **foot** carries the ride
 itself beside the page's own controls (Config, Quit), as it does on every other page of the app.
+
+The **hardware has a column of its own on the right**: one row per device (trainer, strap, shifter), each
+with a mark that **stays** — a hollow ring while it waits, a green tick once it is in, a red cross for a
+device that went away (the row keeps the name, so a rider sees *which* one) — and `READY - GO!` once the
+slope has been accepted. The device's name is part of its row (`Trainer: KICKR CORE 3684`), which is why
+there is no separate summary line; the trainer's tick means the ride can **use** it, handshake included,
+so there is no row for the slope either. It is the app's *state*
+rather than part of the form a ride is set up in, so it stands beside the centred block, from the first
+frame, saying *nothing connected yet* until it has something to report. While a connection is being set
+up it shows a **spinner**: a rider who has just pressed the button is watching that column, and four
+seconds of a still screen look like a button that did not work. If the connection ends by itself — the
+trainer goes to sleep, the link goes — the rows go back to waiting, the reason is written under them,
+and the screen lets go: no ride can be started on a session that is already over.
+
+**When** the hardware is woken is the rider's decision, not the app's: `o` — or the **Connect** button,
+which is the first thing in the foot — opens the connection, and picking a route deliberately does
+**not**. The trainer may be paired to the Wahoo app and the remote to a phone; a highlight on a row has
+no business taking them away. After it comes the verdict (*ready* / *waiting for the trainer*), and
+**Start ride exists as a button only once the hardware is in** — a ride that cannot happen is not
+offered. The Connect button reads *Disconnect* while a session is up, and gives both devices back. A
+route handed in on the command line (`rustbike route.gpx`) connects on its way into the ride, because
+there is no screen to press it on.
 
 The **surface** and **view** rows carry a **pictogram** in front of each name — a road, a scatter of stones
 and a mountain profile for the three surfaces, a pin, a distance bar, the arcade floor and the glider
@@ -618,6 +667,16 @@ It edits a **draft** and writes **only what you changed**, in place — the same
 feel-tuned resistance uses — so the file keeps its comments, a page nobody touched writes nothing at
 all, and **Esc** leaves with the changes unsaved (the home screen then runs with what the file really
 says). *Save (s)* — the amber button in the page's foot — writes them.
+
+**Bluetooth devices** is the one group there that is not a form: *scan* starts a bounded scan and lists
+what the radio sees — name, address, signal strength. Under each device stand the purposes it can
+actually serve, read from what it advertises (*trainer* for FTMS, *strap* for the Heart Rate service,
+*pucks* for Zwift's controller record); pressing one assigns that device to it, and the assignment is
+saved as the device's **address**, so the app reaches it without searching for it by name. A device that
+serves nothing the app has — a headset, a phone, or the handlebar remote, whose dual-mode chip
+advertises without offering a single GATT service — says so instead of offering a purpose that could
+never work. Nothing here scans by itself, and a device that is switched off keeps its row (*not in
+range*): "is the trainer still assigned?" is the question this page gets opened to answer.
 
 This page is where the **Bootstrap-shaped style** (`src/ui/style.rs`) is being tried out: 6 px corner
 radius, a 1 px hairline, flat controls that do not grow on hover, a 0.15 s colour transition, and

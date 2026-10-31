@@ -31,7 +31,9 @@ Two rules the file follows:
 | `[map]` | the map's scale and how many mouse-wheel notches are one zoom step |
 | `[tiles]` | where the tiles come from (URL template, user agent, cache directory, timeouts, zoom limits). The default source returns blank tiles above zoom 17 |
 | `[ble]` | scan, connect and data timeouts, and how many devices are reconnected |
-| `[shifting]` | `default_gear`, the trainer's implied wheel (`wheel_m`), your bike's (`bike_m`), the RideOn handshake, and which Click shells are used |
+| `[devices]` | the handlebar remote used as a shifter — see below |
+| `[devices.roles]` | which Bluetooth device does which job, by address — see below |
+| `[shifting]` | `default_gear`, the trainer's implied wheel (`wheel_m`), your bike's (`bike_m`), the RideOn handshake, which Click shells are used, and what a gear costs (`gear_resistance_pct`) |
 | `[nav]` | the navigation view: whether it is the default, its zoom, how far ahead the heading is measured, the tilt, and where the rider sits in the view |
 | `[mqtt]` | publishing the ride to a broker, and how Home Assistant finds it — see [Home Assistant](home-assistant.md) |
 
@@ -52,6 +54,64 @@ turn covers, gear ratio 1:1. Everything the app says about a gear — the hint w
 the m-per-crank-turn line in the log — is a multiple of it, and so is the trainer's own speed
 report. The test KICKR works out to 2.72 m; a 700c wheel is closer to 2.10 m. If every gear
 feels about a third harder than it should, that number is the reason, not the ride.
+
+### `[devices.roles]`, which device does which job
+
+One line per job, valued with the device's **Bluetooth address**:
+
+| Key | Meaning |
+| --- | --- |
+| `trainer` | the ride's trainer |
+| `strap` | the heart-rate strap |
+| `controller` | a Zwift Click puck |
+
+Set on the settings page (*Bluetooth devices*: scan, then press the purpose under the device), and
+written one line at a time like every other key. **An assigned device replaces the name search** for
+that job — `[trainer] name_match` and `[heartrate] name_match` still decide when nothing is assigned,
+which is why every line is empty in the template. An assignment is exclusive: if the assigned device is
+not in the scan, that job stays **empty** and the log says which address it is waiting for, rather than
+connecting a different device than the one you named. An empty value (or no line at all) means "find it
+by name", so a config written before this section existed keeps working untouched.
+
+The address is the thing BlueZ needs to reach a device without searching for it — and it is stable,
+while a name is neither unique nor always present (a device that is switched off still has its address,
+and the settings page shows it as *not in range*).
+
+### `[devices]`, the handlebar remote
+
+A cheap Bluetooth media remote makes a good shifter: the desktop sees it as a **keyboard**, and the app
+reads the same keys out of the kernel.
+
+| Key | Meaning |
+| --- | --- |
+| `shifter_name` | part of the device name to look for, e.g. `QXS-001`. Empty (the default) = no remote |
+| `shifter_up_key` | key code of the harder gear — default `115`, the remote's *volume up* |
+| `shifter_down_key` | key code of the easier gear — default `114`, *volume down* |
+| `shifter_grab` | hold the device **exclusively** (`EVIOCGRAB`), so the desktop does not turn the volume up at the same time |
+
+The name, not a Bluetooth address: this class of device advertises a **random** address, and its event
+node changes with every reconnect, so the app matches a substring of the kernel's name
+(`grep -A2 -i qxs /proc/bus/input/devices`) and re-finds it as often as it has to. The settings page's
+*Devices* section lists what the kernel offers, learns the two key codes when you press the buttons, and
+says whether the device is **ready** — that is, whether the app may read it at all.
+
+Which needs permission, and the rule that grants it should not open every keyboard of the machine:
+
+```sh
+echo 'KERNEL=="event*", ATTRS{name}=="QXS-001 Keyboard", TAG+="uaccess"' | \
+  sudo tee /etc/udev/rules.d/70-rustbike-remote.rules
+sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=input
+getfacl -p /dev/input/event20   # must show user:<you>:rw-
+```
+
+The event number in `/dev/input/eventNN` changes; the `ATTRS{name}` in the rule is the thing to get
+right. Without the rule the app says *not allowed to read …* and nothing shifts — the app never asks for
+root.
+
+While the remote is read, and only then, its keys belong to the app: the reader is opened by **Connect**
+on the home screen and lives through the whole ride, so the desktop stops seeing them from that moment
+(and gets them back on *Disconnect*). A key the config does not name is reported in the log — *pressed
+key 163 - no gear is on that key* — which is how the buttons are learned in the first place.
 
 ## Editing it by hand
 

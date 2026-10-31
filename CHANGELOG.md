@@ -5,6 +5,86 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **A handlebar media remote as a shifter.** A cheap Bluetooth remote of the kind sold for phones is a
+  *keyboard* to the desktop, and this app reads the same keys out of the kernel (`/proc/bus/input/devices`,
+  `/dev/input/event*`): `[devices] shifter_name` matches a substring of the kernel's device name (not a
+  Bluetooth address, and not the event node, which moves with every reconnect), `shifter_up_key` /
+  `shifter_down_key` are the two codes (out of the box volume up / volume down), and `shifter_grab` holds the
+  device **exclusively** (`EVIOCGRAB`) so the desktop does not turn the volume up while you shift. The
+  settings page's *Handlebar remote* group lists what the kernel offers, learns the two codes from the
+  buttons themselves and says whether the device is readable — and if it is not, it says which of the three
+  reasons applies (no such device, no permission, held by another process). The reading needs permission: a
+  udev rule grants it to this one device instead of opening every keyboard of the machine
+  ([Configuration](docs/configuration.md#devices-the-handlebar-remote)).
+- **Bluetooth devices: scan, assign, done.** A new *Bluetooth devices* group on the settings page starts a
+  bounded scan and lists what the radio sees — name, address, signal strength. Under each device stand the
+  purposes it can actually serve, read from what it advertises (*trainer* for FTMS, *strap* for the Heart
+  Rate service, *pucks* for Zwift's controller record); a device that serves none of them says so rather than
+  offering a purpose that could never work. An assignment is stored as the device's **address** in
+  `[devices.roles]` and **replaces** the name search for that role: if the assigned device is not in the
+  scan, the role stays empty and the log says which address is being waited for, instead of connecting a
+  different device than the one that was named. A device that is switched off keeps its row (*not in range*),
+  and nothing scans by itself — a press, one window, done.
+- **A gear is resistance, not a ratio.** The trainer ignores the gear ratios the app sends (measured: the
+  same metres per crank turn at every gear, with pucks and with a remote alike), so a gear is now sent as a
+  **constant grade** beside the surface term — `[shifting] gear_resistance_pct`, 0.4 % per step by default,
+  `0` switches it off. The start gear of a ride is the neutral point, which makes the numbers on the screen
+  mean something at the trainer. [What a gear is here](README.md#what-a-gear-is-here-effort-not-speed).
+- **Connect: the rider decides when the hardware is woken.** The connection lives on the home screen, in a
+  column of its own on the right, and the session is opened by a button (`o`) rather than by picking a
+  route. Picking a route deliberately does **not** connect: the trainer may be paired to the Wahoo app and
+  the remote to a phone. The column shows one row per device with a mark that **stays** — a hollow ring while
+  it waits, a green tick once it is in, a red cross for a device that was in and went away (the row keeps the
+  name, so a rider sees which one) — and the trainer's tick means the ride can *use* it, handshake included.
+  While a connection is being set up the column shows a spinner, because four seconds of a still screen look
+  like a button that did not work. The same reader that shifts is opened here and handed to the ride, so the
+  remote's grab never lapses between the two.
+- **The connection outlives the ride.** A ride that ends hands the session and the remote back to the home
+  screen: the next route starts on the same links, without a second handshake, with the trainer still awake
+  and the remote still holding its keys. A ride that ended *because* the link went hands back nothing, and the
+  column honestly goes back to *nothing connected yet*.
+- **`cargo run --example scan_devices`** — the settings page's own scan, headless: what the radio sees, with
+  each device's address, signal strength and advertised services.
+
+### Changed
+
+- **The ride view says nothing about the hardware except when it matters.** The status line used to name the
+  trainer, the strap and the shifter; that is the home screen's column now. What is left in the line is a
+  **fault** — a role that was connected in *this* ride and went away (red cross) — or a rescan. A role that
+  never arrived is not named at all, so a rider without a strap does not read `strap x` for an hour.
+- **The ride's state is the side column's headline.** `riding`, `paused` and `finished` stand at the top of
+  the right-hand column, in their own colour and cut off by a line, instead of being the first word of the
+  status line.
+- **The foot of a page says what is true now.** The settings page's answer (what was saved, what a key
+  capture heard) sits in the foot **under the buttons that produced it**, and a success notice is displaced by
+  the unsaved reminder the moment the draft moves again — while a fault stays until an action replaces it.
+  The saved line names the keys it wrote, not the file. On the home screen the foot carries **only** the
+  status: the keys line and the paths line are gone from it, because a keys line cannot be true any more (it
+  named a Start button that exists only while the hardware is in) and where the library lives is the settings
+  page's business. Picking a route no longer writes a line either — the route is on the screen already.
+- **The foot reads in the order a rider acts**: `Connect`, then the verdict (*ready* / *waiting for the
+  trainer*), then **Start ride** — which is drawn only while the hardware is really in, and refusing (`enter`)
+  says why in the log.
+
+### Fixed
+
+- **A trainer with nobody on the bike is allowed to be quiet.** A KICKR stops streaming after a couple of
+  minutes standing still, and the app used to end the connection for it — while the rider was still choosing
+  a route, or standing on the start screen after `READY - GO!`. Silence is only a fault **while a ride is
+  being ridden**, and only for a device that ride has heard from at all (so mounting the bike is not a race
+  against the timeout). A link that really goes is still reported either way.
+- **A session that ends by itself is let go of.** The trainer goes to sleep, the link goes: the home screen
+  used to keep the dead session in its column (ticks, names, *Disconnect* on the button) and hand it to the
+  next ride, which then had no resistance at all. Now the rows go back to waiting, the reason is written under
+  them, the button reads *Connect* again, and a start is refused while the hardware is not in.
+- **The remote's row keeps its tick after a ride.** A handlebar remote is not a Bluetooth device of the
+  session, so it is not part of what the session reports — the row read *not connected* after every ride
+  while the remote went on shifting.
+
 ## [0.5.1] - 2026-10-29
 
 ### Fixed

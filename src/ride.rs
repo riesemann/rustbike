@@ -84,6 +84,23 @@ pub struct Resistance {
     pub difficulty: f64,
     /// Constant extra gradient in percent — the surface's rolling resistance.
     pub surface_pct: f64,
+    /// Constant extra gradient in percent from the **gear**.
+    ///
+    /// A gear is not a gear on this trainer: the KICKR CORE 2 does not apply the ratios this app
+    /// sends over Zwift's shifting channel (measured 2026-10-31 — metres per crank turn stayed at
+    /// 7.1 while the app's gear went 10 → 18, in rides with the Click pucks *and* with a handlebar
+    /// remote). What it does obey is the slope, which is verified over whole rides, so a shift is
+    /// sent as a constant gradient here — the same thing the third-party apps do ("sets the
+    /// trainer's resistance for each gear"). `0` leaves the gear as a number in the log only.
+    pub gear_pct: f64,
+}
+
+/// The extra gradient a gear is worth, relative to the gear the ride started in.
+///
+/// Up is harder, as on the bike: one step is `per_step` percent, and the starting gear is the
+/// neutral point, so a ride feels exactly as calibrated until the rider shifts.
+pub fn gear_offset_pct(gear: usize, neutral: usize, per_step: f64) -> f64 {
+    (gear as f64 - neutral as f64) * per_step
 }
 
 impl Resistance {
@@ -91,6 +108,7 @@ impl Resistance {
     pub const NONE: Self = Self {
         difficulty: 1.0,
         surface_pct: 0.0,
+        gear_pct: 0.0,
     };
 
     /// Just a difficulty, no surface term (`--difficulty` on its own).
@@ -98,12 +116,13 @@ impl Resistance {
         Self {
             difficulty,
             surface_pct: 0.0,
+            gear_pct: 0.0,
         }
     }
 
     /// The gradient to send for a route gradient of `route_pct`.
     pub fn sent_pct(&self, route_pct: f64) -> f64 {
-        route_pct * self.difficulty + self.surface_pct
+        route_pct * self.difficulty + self.surface_pct + self.gear_pct
     }
 }
 
@@ -455,7 +474,33 @@ mod tests {
         let gravel = Resistance {
             difficulty: 1.0,
             surface_pct: 100.0 * 0.012,
+            gear_pct: 0.0,
         };
+        // A gear is a constant gradient like the surface's, on top of everything else.
+        let with_gear = Resistance {
+            gear_pct: 1.5,
+            ..gravel
+        };
+        assert!(
+            (with_gear.sent_pct(5.0) - 7.7).abs() < 1e-9,
+            "gear adds its own constant"
+        );
+        assert!(
+            (gear_offset_pct(14, 11, 0.4) - 1.2).abs() < 1e-9,
+            "up is harder"
+        );
+        assert!(
+            (gear_offset_pct(9, 11, 0.4) + 0.8).abs() < 1e-9,
+            "down is easier"
+        );
+        assert!(
+            gear_offset_pct(11, 11, 0.4).abs() < 1e-9,
+            "the starting gear is neutral"
+        );
+        assert!(
+            gear_offset_pct(24, 11, 0.0).abs() < 1e-9,
+            "0 per gear switches it off"
+        );
         let mut engine = RideEngine::new(profile, &RideConfig::default(), gravel, true);
         engine.start();
         for _ in 0..60 {
@@ -490,6 +535,7 @@ mod tests {
         engine.set_resistance(Resistance {
             difficulty: 1.0,
             surface_pct: 1.5,
+            gear_pct: 0.0,
         });
         for _ in 0..60 {
             engine.tick(1.0, inputs(25.0));

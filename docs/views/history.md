@@ -30,7 +30,7 @@ from the built-in profile when the ride was one, otherwise from the ride's own r
 | `esc` | back where you came from |
 
 **A picked row is a route, not a ride.** It hands the route over to the home screen, which names it —
-`Start ride` there is what begins it, and it asks first (*start now?*). So the ride list is the third
+`Start ride` there is what begins it — at once, and only while the hardware is in. So the ride list is the third
 way to a route, beside the two pickers, and picking a route and starting one are the same two steps
 wherever the route came from. A row picks the same route, not the same day: the ride starts from the
 beginning.

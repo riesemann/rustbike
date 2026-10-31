@@ -33,6 +33,42 @@ pub enum SettingsAction {
     Import,
 }
 
+/// How long a key capture waits for a press. Generous on purpose: the rider reads the button's
+/// name on the screen and then reaches for the handlebar.
+const LEARN_WINDOW: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Which of the two codes a capture is teaching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LearnDirection {
+    Up,
+    Down,
+}
+
+impl LearnDirection {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Up => "up",
+            Self::Down => "down",
+        }
+    }
+}
+
+/// A key capture in progress: the next press on the remote's node becomes the code.
+///
+/// The page cannot lean on a ride's reader — there is no ride here — so it opens the device
+/// itself, and **exclusively** for the same reason a ride does: teaching the app a button must
+/// not also turn the system's volume down. The grab lasts exactly as long as the capture: the
+/// reader thread owns the open device and ends when the receiver is dropped, which happens when
+/// this struct goes away.
+///
+/// A media remote sends the same codes a keyboard does, so there is no way to tell a rider
+/// "press the button whose code is 163" — they press it and the app takes the number.
+struct Learn {
+    direction: LearnDirection,
+    events: std::sync::mpsc::Receiver<crate::input::KeyEvent>,
+    started: std::time::Instant,
+}
+
 /// The page's state: the config as opened, the rider's edits, and what the last save said.
 pub struct SettingsScreen {
     /// The rider's edits. Everything the page writes comes from here.
@@ -41,9 +77,39 @@ pub struct SettingsScreen {
     original: Config,
     path: PathBuf,
     status: Option<String>,
+    /// Whether that status is a **fault**.
+    ///
+    /// The difference keeps the foot honest: a fault stays until the rider does something about it, while
+    /// a "saved …" is about a moment the next edit has already overtaken — so the unsaved reminder takes
+    /// its place as soon as the draft moves again ("ändere ich wieder was bleibt der text aber so stehen
+    /// => bitte den Status immer korrekt anzeigen").
+    status_fault: bool,
     /// How tall the foot of the page was last time it was drawn — the shared settle check
     /// ([`crate::ui::style::foot_panel`]) reads it.
     foot_height: f32,
+    /// The machine's own input devices, as the DEVICES section offers them.
+    ///
+    /// Read when the page is opened and on `rescan`, not per frame: the list is a file of its own
+    /// (`/proc/bus/input/devices`) and a form redraws sixty times a second.
+    input_devices: Vec<crate::input::InputDevice>,
+    /// A key capture, while one is running (`Learn`).
+    learn: Option<Learn>,
+    /// What the chosen remote would do right now, and the name it was decided for.
+    ///
+    /// Kept with its name so the page recomputes it when the *choice* changes rather than on every
+    /// frame: the verdict costs an `open` with an exclusive grab ([`crate::input::readiness`]), and
+    /// sixty of those a second are not a display, they are a fight over the device.
+    shifter_state: (String, crate::input::Readiness),
+    /// The Bluetooth scan the rider asked for on this page.
+    ///
+    /// One bounded run per press of *scan* (`crate::ble::scan`), started here because this page has no
+    /// session: the session's worker owns the adapter for the length of a ride, and a settings page that
+    /// borrowed it would fight the ride for the radio. `None` = nothing is running.
+    scan: Option<crate::ble::scan::Scan>,
+    /// What that scan has found, in the order the devices appeared.
+    found: Vec<crate::ble::DeviceInfo>,
+    /// What the last scan came to, as the page says it.
+    scan_note: Option<String>,
 }
 
 impl SettingsScreen {
@@ -53,7 +119,17 @@ impl SettingsScreen {
             original: config.clone(),
             path: path.to_path_buf(),
             status: None,
+            status_fault: false,
             foot_height: 0.0,
+            input_devices: crate::input::read(),
+            learn: None,
+            shifter_state: (
+                config.devices.shifter_name.clone(),
+                crate::input::readiness(&crate::input::read(), &config.devices.shifter_name),
+            ),
+            scan: None,
+            found: Vec::new(),
+            scan_note: None,
         }
     }
 
@@ -65,6 +141,198 @@ impl SettingsScreen {
     /// Whether anything was changed but not saved yet.
     pub fn unsaved(&self) -> bool {
         !self.changed().is_empty()
+    }
+
+    /// Start a scan for the Bluetooth list.
+    ///
+    /// The list is cleared first: what a rider sees after pressing *scan* has to be what is in range
+    /// **now**, not what was in range five minutes ago — a device that went away would otherwise stay
+    /// on the page looking connectable.
+    fn start_scan(&mut self) {
+        self.found.clear();
+        self.scan_note = None;
+        let config = crate::ble::ble_config(&self.draft);
+        let seconds = config.scan_timeout.as_secs();
+        self.scan = Some(crate::ble::scan::Scan::start(&config));
+        println!("scanning for Bluetooth devices ({seconds} s) …");
+    }
+
+    /// Follow the scan the rider started: this is where its devices arrive.
+    fn poll_scan(&mut self) {
+        let Some(scan) = self.scan.as_mut() else {
+            return;
+        };
+        let mut finished = false;
+        for said in scan.poll() {
+            match said {
+                crate::ble::scan::Found::Device(device) => {
+                    // A device announces itself again and again; the list is by address, so a second
+                    // appearance updates the row it is about instead of adding one.
+                    match self
+                        .found
+                        .iter_mut()
+                        .find(|seen| seen.address == device.address)
+                    {
+                        Some(seen) => *seen = *device,
+                        None => self.found.push(*device),
+                    }
+                }
+                crate::ble::scan::Found::Finished { count } => {
+                    self.scan_note = Some(match count {
+                        0 => "nothing in range".to_string(),
+                        1 => "1 device in range".to_string(),
+                        many => format!("{many} devices in range"),
+                    });
+                    finished = true;
+                }
+                crate::ble::scan::Found::Failed(message) => {
+                    // No adapter, no permission, no bluetoothd: said on the page, because "the button
+                    // did nothing" is the one report this page must never produce.
+                    self.scan_note = Some(message);
+                    finished = true;
+                }
+            }
+        }
+        if finished {
+            self.scan = None;
+        }
+    }
+
+    /// Give a device a purpose, or take its purpose away again (`None`).
+    ///
+    /// One device serves one purpose: an address is removed from every other purpose's line first, so
+    /// the file can never say that the trainer and the strap are the same device.
+    fn assign(&mut self, address: &str, role: Option<crate::ble::Role>) {
+        for (other, _) in PURPOSES {
+            let key = other.as_str();
+            let already = self
+                .draft
+                .devices
+                .roles
+                .get(key)
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case(address));
+            if already {
+                self.draft.devices.roles.remove(key);
+            }
+        }
+        if let Some(role) = role {
+            self.draft
+                .devices
+                .roles
+                .insert(role.as_str().to_string(), address.to_string());
+        }
+    }
+
+    /// Say something in the foot, and say whether it is a fault.
+    fn note(&mut self, text: String, fault: bool) {
+        self.status = Some(text);
+        self.status_fault = fault;
+    }
+
+    /// What the foot says under the page's buttons.
+    ///
+    /// The order is the point: while something is unsaved, *that* is the truth about the page — a "saved
+    /// …" from before the last edit would be a line about a state the page is not in any more. A fault is
+    /// the exception: the rider has not undone it by typing, so it stays until an action replaces it.
+    fn foot_note(&self) -> Option<String> {
+        if self.unsaved() && !self.status_fault {
+            return Some("unsaved changes - s writes them, esc leaves them alone".to_string());
+        }
+        self.status.clone()
+    }
+
+    /// Decide the chosen device's state again, and remember which name it was decided for.
+    fn refresh_shifter_state(&mut self) {
+        self.shifter_state = (
+            self.draft.devices.shifter_name.clone(),
+            crate::input::readiness(&self.input_devices, &self.draft.devices.shifter_name),
+        );
+    }
+
+    /// Start teaching one of the two codes: the next key the remote sends becomes it.
+    ///
+    /// Everything that can go wrong here is said on the page rather than swallowed: no device
+    /// chosen, a chosen device that is not in the kernel's list, or a node that cannot be
+    /// opened (`root:input 0660`). A capture button that silently does nothing is
+    /// indistinguishable from a dead remote — the same rule the ride's held-back slope follows.
+    fn start_learn(&mut self, direction: LearnDirection) {
+        self.learn = None;
+        let devices = crate::input::read();
+        let Some(device) = crate::input::find(&devices, &self.draft.devices.shifter_name) else {
+            self.status =
+                Some("choose a shifter device first - it is the name the kernel gives it".into());
+            return;
+        };
+        let (label, node) = (device.name.clone(), device.node());
+        let Some(node) = node else {
+            self.note(format!("{label} has no event node to read"), true);
+            return;
+        };
+        match crate::input::open(&node, true) {
+            Ok(file) => {
+                let (sender, events) = std::sync::mpsc::channel();
+                std::thread::spawn(move || crate::input::follow(file, sender));
+                self.learn = Some(Learn {
+                    direction,
+                    events,
+                    started: std::time::Instant::now(),
+                });
+                self.note(
+                    format!(
+                        "press the {} button on {label} now - the code is taken as it arrives",
+                        direction.word()
+                    ),
+                    false,
+                );
+            }
+            Err(err) => {
+                self.note(crate::input::classify(&err, &node).text(), true);
+            }
+        }
+    }
+
+    /// Take whatever the running capture caught, and end it in time.
+    fn poll_learn(&mut self) {
+        let Some(learn) = self.learn.take() else {
+            return;
+        };
+        let mut taken = None;
+        while let Ok(event) = learn.events.try_recv() {
+            // Only a press: the kernel repeats a held key, and a release is not a button.
+            if event.state == crate::input::KeyState::Pressed {
+                taken = Some(event.code);
+                break;
+            }
+        }
+        if taken.is_some() || learn.started.elapsed() >= LEARN_WINDOW {
+            // The capture is over either way: the grab goes with the dropped reader, and the row
+            // has to stop claiming the device is busy.
+            self.refresh_shifter_state();
+        }
+        match taken {
+            Some(code) => {
+                match learn.direction {
+                    LearnDirection::Up => self.draft.devices.shifter_up_key = code,
+                    LearnDirection::Down => self.draft.devices.shifter_down_key = code,
+                }
+                self.note(
+                    format!(
+                        "key {code} is now the {} gear - save with s",
+                        learn.direction.word()
+                    ),
+                    false,
+                );
+            }
+            None if learn.started.elapsed() >= LEARN_WINDOW => {
+                self.note(
+                    "no key arrived - is the remote awake and connected? (the app took it \
+                     exclusively for those seconds)"
+                        .into(),
+                    true,
+                );
+            }
+            None => self.learn = Some(learn),
+        }
     }
 
     /// The keys that differ from the config the page opened with — the whole of what a save writes.
@@ -218,6 +486,57 @@ impl SettingsScreen {
             now.shifting.bike_m,
             before.shifting.bike_m,
         );
+        number(
+            &mut out,
+            "shifting",
+            "gear_resistance_pct",
+            now.shifting.gear_resistance_pct,
+            before.shifting.gear_resistance_pct,
+        );
+
+        // The rider's own hardware. An empty name is how the section says "the Click pucks are the
+        // only shifter", so the key is written as soon as a device is picked — and a name that came
+        // back out of the file is what the ride later matches against the kernel's device list.
+        text(
+            &mut out,
+            "devices",
+            "shifter_name",
+            &now.devices.shifter_name,
+            &before.devices.shifter_name,
+        );
+        number(
+            &mut out,
+            "devices",
+            "shifter_up_key",
+            now.devices.shifter_up_key as f64,
+            before.devices.shifter_up_key as f64,
+        );
+        number(
+            &mut out,
+            "devices",
+            "shifter_down_key",
+            now.devices.shifter_down_key as f64,
+            before.devices.shifter_down_key as f64,
+        );
+        if now.devices.shifter_grab != before.devices.shifter_grab {
+            out.push((
+                "devices",
+                "shifter_grab",
+                Setting::Bool(now.devices.shifter_grab),
+            ));
+        }
+
+        // Which Bluetooth device does which job. A purpose that was taken away is written as an empty
+        // value rather than deleted: the file keeps its shape, and "empty" is what "not assigned"
+        // means everywhere else in it.
+        for (role, _) in PURPOSES {
+            let key = role.as_str();
+            let now_value = now.devices.roles.get(key).cloned().unwrap_or_default();
+            let before_value = before.devices.roles.get(key).cloned().unwrap_or_default();
+            if now_value != before_value {
+                out.push(("devices.roles", key, Setting::Text(now_value)));
+            }
+        }
 
         // Where routes come from.
         text(
@@ -234,7 +553,7 @@ impl SettingsScreen {
     pub fn save(&mut self) -> Option<String> {
         let values = self.changed();
         if values.is_empty() {
-            self.status = Some("nothing changed - the file was left alone".into());
+            self.note("nothing changed - the file was left alone".into(), false);
             return None;
         }
         match Config::set_values(&self.path, &values) {
@@ -244,16 +563,18 @@ impl SettingsScreen {
                     .map(|(section, key, _)| format!("{section}.{key}"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                let line = format!("saved {what} in {}", self.path.display());
-                println!("{line}");
-                self.status = Some(line.clone());
+                // The file is named in the foot already, and the README says where it lives: repeating
+                // the path in the answer about *one key* is a line about the file, not about the save.
+                let line = format!("saved {what}");
+                println!("saved {what} in {}", self.path.display());
+                self.note(line.clone(), false);
                 self.original = self.draft.clone();
                 Some(line)
             }
             Err(err) => {
                 let line = format!("could not save the settings: {err:#}");
                 println!("{line}");
-                self.status = Some(line.clone());
+                self.note(line.clone(), true);
                 Some(line)
             }
         }
@@ -270,6 +591,23 @@ impl SettingsScreen {
 
     fn body(&mut self, ui: &mut Ui) -> SettingsAction {
         let mut action = SettingsAction::None;
+        self.poll_learn();
+        self.poll_scan();
+        // A scan is a radio and a channel: without this the devices that arrive would sit in the
+        // channel until the rider happens to move the mouse.
+        if self.scan.is_some() {
+            ui.ctx().request_repaint();
+        }
+        // A capture reads a channel, and nothing on this page changes by itself: without a repaint
+        // the code that arrives would sit in the draft until the rider happens to move the mouse
+        // — the same repaint duty the ride's BLE poll has.
+        if self.learn.is_some() {
+            ui.ctx().request_repaint();
+        }
+        // The verdict follows the choice: picking another device in the picker has to re-ask.
+        if self.shifter_state.0 != self.draft.devices.shifter_name {
+            self.refresh_shifter_state();
+        }
         let scale = self.draft.ui.text_scale.clamp(0.6, 4.0);
 
         // The page's controls live in its foot, in the same corner as every other page's: what the page
@@ -277,9 +615,13 @@ impl SettingsScreen {
         // is the scroll area above that gives way, not the corner that moves — the same shape the home
         // screen and a picker keep, through the same helper.
         let path = self.path.display().to_string();
+        // What the foot has to say this frame. The foot is laid out **before** the form (so the form gives
+        // way to it, not the other way round), which means this is the state from before the page handled
+        // the keystroke that is being handled right now — hence the repaint request below.
+        let note = self.foot_note();
         let (save, import, back) =
             crate::ui::style::foot_panel(ui, "settings-footnote", &mut self.foot_height, |ui| {
-                foot(ui, &path, scale)
+                foot(ui, &path, scale, note.as_deref())
             });
         if save {
             self.save();
@@ -304,6 +646,13 @@ impl SettingsScreen {
         // `egui::Grid`, because the block's width has to be *known* to centre it and a grid sizes
         // itself to its widest cell.
         ui.spacing_mut().slider_width = FORM_SLIDER_W;
+        // The Bluetooth section's two decisions are collected and applied *after* the form is drawn:
+        // laying out a row borrows the draft, so assigning a device in the middle of one would borrow
+        // it twice.
+        let mut start_scan = false;
+        let mut pick: Option<(String, Option<crate::ble::Role>)> = None;
+        let window = self.draft.ble.scan_timeout_secs.clamp(1, 60);
+
         egui::ScrollArea::vertical().show(ui, |ui| {
             let pad = ((ui.available_width() - FORM_W) / 2.0).max(0.0);
             ui.horizontal(|ui| {
@@ -406,6 +755,15 @@ impl SettingsScreen {
                         );
                         help(ui, "m per crank turn / gear ratio", scale);
                     });
+                    row(ui, "Gear resistance", |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.draft.shifting.gear_resistance_pct)
+                                .range(0.0..=1.5)
+                                .speed(0.05)
+                                .max_decimals(2),
+                        );
+                        help(ui, "% gradient per gear (0 = off)", scale);
+                    });
                     row(ui, "Your bike", |ui| {
                         ui.add(
                             egui::DragValue::new(&mut self.draft.shifting.bike_m)
@@ -414,6 +772,158 @@ impl SettingsScreen {
                                 .max_decimals(2),
                         );
                         help(ui, "m per crank turn, 0 = no hint", scale);
+                    });
+
+                    section(ui, "BLUETOOTH DEVICES", scale);
+                    row(ui, "Scan", |ui| {
+                        // A scan is the bounded, explicit operation a rider asked for — never a hum in the
+                        // background, and never one running while a ride is being ridden. A device that is
+                        // switched on while this page is open shows up on the next press.
+                        if ui
+                            .add_enabled(self.scan.is_none(), egui::Button::new("scan"))
+                            .clicked()
+                        {
+                            start_scan = true;
+                        }
+                        match (&self.scan, &self.scan_note) {
+                            (Some(_), _) => {
+                                ui.spinner();
+                                help(ui, &format!("listening for {} s …", window), scale);
+                            }
+                            (None, Some(note)) => help(ui, note, scale),
+                            (None, None) => help(ui, "what can the radio see?", scale),
+                        }
+                    });
+                    for listed in listed_devices(&self.found, &self.draft.devices.roles) {
+                        let current = assigned_role(&self.draft.devices.roles, &listed.address);
+                        // Two lines per device: the name over the row that assigns it, its address
+                        // under it. The address is what a config holds and what a rider checks when a
+                        // device is switched off — the name is what he recognises.
+                        row(ui, &listed.name, |ui| {
+                            let offered = PURPOSES
+                                .iter()
+                                .filter(|(role, _)| {
+                                    listed.serves.contains(role) || current == Some(*role)
+                                })
+                                .copied();
+                            let mut any = false;
+                            for (role, name) in offered {
+                                any = true;
+                                let chosen = current == Some(role);
+                                if ui.selectable_label(chosen, name).clicked() {
+                                    // The purpose a device already has, pressed again, takes it away:
+                                    // one control, and no second way of saying "none".
+                                    pick = Some((
+                                        listed.address.clone(),
+                                        if chosen { None } else { Some(role) },
+                                    ));
+                                }
+                            }
+                            if !any {
+                                // Honest rather than tidy: a phone, a headset and the handlebar remote
+                                // all show up in a Bluetooth scan and none of them can do a job here.
+                                help(ui, "no purpose this app can use", scale);
+                            }
+                        });
+                        row(ui, "", |ui| {
+                            let mut said = listed.address.clone();
+                            if let Some(rssi) = listed.rssi {
+                                said.push_str(&format!("   {rssi} dBm"));
+                            }
+                            if !listed.in_range {
+                                said.push_str("   not in range");
+                            }
+                            help(ui, &said, scale);
+                        });
+                    }
+
+                    section(ui, "HANDLEBAR REMOTE", scale);
+                    row(ui, "Shifter", |ui| {
+                        // The rider's own hardware, named the way the *kernel* names it: a remote
+                        // that is not a BLE peripheral (this one is a Classic-Bluetooth keyboard)
+                        // arrives as an ordinary input device, and the event node (`event20`) moves
+                        // with every reconnect while the name stays.
+                        let chosen = self.draft.devices.shifter_name.clone();
+                        egui::ComboBox::from_id_salt("devices-shifter")
+                            // Pinned, because the form's control column is a fixed width: a combo
+                            // that sizes itself to whatever its selected text happens to say makes
+                            // the row's geometry depend on the device's name.
+                            .width(250.0)
+                            .selected_text(if chosen.is_empty() {
+                                "(the Click pucks only)".to_string()
+                            } else {
+                                chosen.clone()
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.draft.devices.shifter_name,
+                                    String::new(),
+                                    "(none)",
+                                );
+                                for device in &self.input_devices {
+                                    let label = match &device.event {
+                                        Some(event) => format!("{}  -  {event}", device.name),
+                                        None => device.name.clone(),
+                                    };
+                                    ui.selectable_value(
+                                        &mut self.draft.devices.shifter_name,
+                                        device.name.clone(),
+                                        label,
+                                    );
+                                }
+                            });
+                        if ui.button("rescan").clicked() {
+                            self.input_devices = crate::input::read();
+                            self.refresh_shifter_state();
+                        }
+                    });
+                    row(ui, "Ready?", |ui| {
+                        // The one thing a rider cannot see otherwise: whether the device they
+                        // picked is there, readable, and not held by something else. Without it,
+                        // "the buttons do nothing" has three different causes and no symptom.
+                        let state = &self.shifter_state.1;
+                        let colour = if state.usable() {
+                            crate::ui::style::GREEN
+                        } else if matches!(state, crate::input::Readiness::Off | crate::input::Readiness::Missing) {
+                            crate::ui::style::GREY
+                        } else {
+                            crate::ui::style::FAULT
+                        };
+                        ui.label(RichText::new(state.text()).size(12.0 * scale).color(colour));
+                    });
+                    row(ui, "Its keys", |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.draft.devices.shifter_up_key)
+                                .range(0..=767)
+                                .speed(1.0),
+                        );
+                        ui.label("up /");
+                        ui.add(
+                            egui::DragValue::new(&mut self.draft.devices.shifter_down_key)
+                                .range(0..=767)
+                                .speed(1.0),
+                        );
+                        ui.label("down");
+                    });
+                    row(ui, "Learn the keys", |ui| {
+                        if ui.button("learn up").clicked() {
+                            self.start_learn(LearnDirection::Up);
+                        }
+                        if ui.button("learn down").clicked() {
+                            self.start_learn(LearnDirection::Down);
+                        }
+                        help(ui, "then press that button", scale);
+                    });
+                    row(ui, "Exclusive", |ui| {
+                        ui.selectable_value(&mut self.draft.devices.shifter_grab, false, "no");
+                        ui.selectable_value(&mut self.draft.devices.shifter_grab, true, "yes");
+                        help(ui, "so the desktop does not also see its keys", scale);
+                    });
+                    // Short on purpose: the form's control column is 404 px, and a help line
+                    // that runs past it takes the whole page past the window's edge (measured:
+                    // this sentence at full length reached x=1437 in a 1200 px window).
+                    row(ui, "Buttons here", |ui| {
+                        help(ui, "115/114 volume, 163/165 track; not BLE", scale);
                     });
 
                     section(ui, "ROUTES", scale);
@@ -491,15 +1001,17 @@ impl SettingsScreen {
             });
         });
 
-        if let Some(status) = &self.status {
-            ui.add_space(4.0);
-            ui.label(RichText::new(status).size(14.0 * scale));
-        } else if self.unsaved() {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("unsaved changes - s writes them, esc leaves them alone")
-                    .size(14.0 * scale),
-            );
+        if start_scan {
+            self.start_scan();
+        }
+        if let Some((address, role)) = pick {
+            self.assign(&address, role);
+        }
+        // The foot drew the state from before this frame's save/import, so one more frame is drawn at once
+        // when it changed: the line under the buttons is the page's answer to the keystroke being handled
+        // now, and an answer that arrives only on the next mouse move is not an answer.
+        if note != self.foot_note() {
+            ui.ctx().request_repaint();
         }
         action
     }
@@ -511,7 +1023,7 @@ impl SettingsScreen {
 /// Drawn inside the shared [`crate::ui::style::foot_panel`], in the same corner as every other page's
 /// controls, at the same size; the small print is smaller than everything else on purpose — it is the one
 /// line a rider looks for once. The three bools are `true` when the rider pressed that button this frame.
-fn foot(ui: &mut Ui, path: &str, scale: f32) -> (bool, bool, bool) {
+fn foot(ui: &mut Ui, path: &str, scale: f32, note: Option<&str>) -> (bool, bool, bool) {
     ui.add_space(6.0);
     let mut save = false;
     let mut import = false;
@@ -541,12 +1053,123 @@ fn foot(ui: &mut Ui, path: &str, scale: f32) -> (bool, bool, bool) {
         &format!("{path}  -  only what you change is written, in place"),
         scale,
     );
+    // The page's own answer — what it saved, what went wrong, and the reminder that something is still
+    // unsaved — sits **here**, in the foot with the controls that produced it, small. It used to sit in the
+    // form just above the Save button, which is where a status line reads as another field of the form.
+    if let Some(note) = note {
+        crate::ui::style::status_line(ui, note, scale);
+    }
     (save, import, back)
 }
 
 /// A group heading on the page. The air around it comes from [`crate::ui::style::section_label`], which
 /// every page uses — one number for every heading in the app, so the form's groups breathe like the home
 /// screen's sections.
+/// The purposes a Bluetooth device can be assigned to, and what the page calls them.
+///
+/// Only purposes the app **acts on** are offered: an assignment nothing reads is a knob with no wire,
+/// and the rider is then right when he says the app ignores him. The fan (SwitchBot) joins this list
+/// when there is a decoder that can drive it — not before.
+const PURPOSES: [(crate::ble::Role, &str); 3] = [
+    (crate::ble::Role::Trainer, "trainer"),
+    (crate::ble::Role::Strap, "strap"),
+    (crate::ble::Role::Controller, "pucks"),
+];
+
+/// One row of the Bluetooth section.
+#[derive(Debug, Clone, PartialEq)]
+struct ListedDevice {
+    /// The Bluetooth address — the thing an assignment stores.
+    address: String,
+    /// What the device is called, or its address when nothing ever gave a name.
+    name: String,
+    rssi: Option<i16>,
+    /// Whether the scan saw it. An assignment whose device is switched off stays listed without it.
+    in_range: bool,
+    /// The purposes this device could actually serve, from what it advertises.
+    ///
+    /// A row that offered every purpose regardless would let a rider assign his headphones as the
+    /// trainer, and the app would then try and fail to connect to them. An assignment that cannot work
+    /// has no business being offered — and a device the scan did not see serves *nothing* as far as this
+    /// page knows, which is why its own assignment is still offered separately.
+    serves: Vec<crate::ble::Role>,
+}
+
+/// The rows the Bluetooth section shows: every device the scan found, plus every device the file
+/// remembers but the scan did not see.
+///
+/// An assignment whose device is asleep has to stay on the page: "is the trainer properly assigned?"
+/// is a question a rider opens this page to answer, and a row that disappears with the device answers
+/// it with silence.
+fn listed_devices(
+    found: &[crate::ble::DeviceInfo],
+    roles: &crate::config::Roles,
+) -> Vec<ListedDevice> {
+    let mut listed: Vec<ListedDevice> = found
+        .iter()
+        .map(|device| ListedDevice {
+            address: device.address.clone(),
+            name: if device.name.trim().is_empty() {
+                device.address.clone()
+            } else {
+                device.name.clone()
+            },
+            rssi: device.rssi,
+            in_range: true,
+            serves: served_by(device),
+        })
+        .collect();
+    for address in roles.values() {
+        let address = address.trim();
+        if address.is_empty()
+            || listed
+                .iter()
+                .any(|row| row.address.eq_ignore_ascii_case(address))
+        {
+            continue;
+        }
+        listed.push(ListedDevice {
+            address: address.to_string(),
+            name: address.to_string(),
+            rssi: None,
+            in_range: false,
+            // Nothing was advertised to us: the device is asleep, so all this page can say is which
+            // address the file remembers.
+            serves: Vec::new(),
+        });
+    }
+    listed
+}
+
+/// The purposes a device advertises it could serve.
+///
+/// Read from the advertisement rather than guessed: FTMS says trainer, the Heart Rate service says
+/// strap, Zwift's manufacturer record says puck. Everything else — a headset, a phone, a handlebar
+/// remote whose dual-mode chip advertises without offering a GATT service at all — serves no purpose
+/// this app has, and the page says so instead of offering one that cannot work.
+fn served_by(device: &crate::ble::DeviceInfo) -> Vec<crate::ble::Role> {
+    let mut serves = Vec::new();
+    if device.advertises_ftms {
+        serves.push(crate::ble::Role::Trainer);
+    }
+    if device.advertises_hrs {
+        serves.push(crate::ble::Role::Strap);
+    }
+    if device.zwift_controller().is_some() {
+        serves.push(crate::ble::Role::Controller);
+    }
+    serves
+}
+
+/// Which purpose a device is assigned to, if any.
+fn assigned_role(roles: &crate::config::Roles, address: &str) -> Option<crate::ble::Role> {
+    PURPOSES.iter().map(|(role, _)| *role).find(|role| {
+        roles
+            .get(role.as_str())
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case(address.trim()))
+    })
+}
+
 fn section(ui: &mut Ui, title: &str, scale: f32) {
     crate::ui::style::section_label(ui, title, scale);
 }
@@ -975,6 +1598,11 @@ mod tests {
         page.draft.shifting.default_gear = 7;
         page.draft.shifting.wheel_m = 2.15;
         page.draft.shifting.bike_m = 6.4;
+        page.draft.shifting.gear_resistance_pct = 0.6;
+        page.draft.devices.shifter_name = "QXS-001 Keyboard".into();
+        page.draft.devices.shifter_up_key = 163;
+        page.draft.devices.shifter_down_key = 165;
+        page.draft.devices.shifter_grab = false;
         page.draft.paths.import_dir = "/tmp/gpx".into();
         page.draft.mqtt.enabled = true;
         page.draft.mqtt.broker = "192.168.1.44".into();
@@ -990,7 +1618,7 @@ mod tests {
         let written = page.changed();
         assert_eq!(
             written.len(),
-            21,
+            26,
             "a field was added to the page without being added here: {written:?}"
         );
         page.save().expect("a line about the save");
@@ -1015,7 +1643,11 @@ mod tests {
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::pos2(0.0, 0.0),
-                    egui::vec2(1200.0, 1200.0),
+                    // Far taller than the page, and on purpose: the form scrolls, and a group
+                    // below the fold is not drawn *at all*, so a frame that is merely tall enough
+                    // today turns every new section into a failure of this test rather than of
+                    // what it checks. (That has happened three times while this page grew.)
+                    egui::vec2(1200.0, 4000.0),
                 )),
                 ..Default::default()
             },
@@ -1030,7 +1662,10 @@ mod tests {
             "WHAT THE RIDE COSTS",
             "DISPLAY",
             "GEARING",
+            "BLUETOOTH DEVICES",
+            "HANDLEBAR REMOTE",
             "ROUTES",
+            "MQTT (HOME ASSISTANT)",
         ] {
             let colour = output
                 .shapes
@@ -1222,5 +1857,377 @@ mod tests {
         assert_eq!(page.config().ui.units, "imperial");
         assert_eq!(page.config().surface.kind, crate::config::SurfaceKind::Mtb);
         assert!(!page.unsaved());
+    }
+
+    /// The capture takes the code of the button that was actually pressed — the whole point of it:
+    /// a media remote sends keyboard codes, and nobody can read "163" off a handlebar.
+    #[test]
+    fn a_captured_key_lands_in_the_field_it_was_asked_for() {
+        let (config, path) = scratch("learn-up");
+        let mut page = SettingsScreen::new(&config, &path);
+        let (sender, events) = std::sync::mpsc::channel();
+        page.learn = Some(Learn {
+            direction: LearnDirection::Up,
+            events,
+            started: std::time::Instant::now(),
+        });
+
+        // A held key repeats and a release is not a button: only the press counts, and the repeat
+        // that follows it is *after* the capture already took the code.
+        sender
+            .send(crate::input::KeyEvent {
+                code: 164,
+                state: crate::input::KeyState::Repeat,
+            })
+            .unwrap();
+        page.poll_learn();
+        assert!(page.learn.is_some(), "a repeat is not a press");
+        assert_eq!(page.draft.devices.shifter_up_key, 115, "nothing taken yet");
+
+        sender
+            .send(crate::input::KeyEvent {
+                code: 163,
+                state: crate::input::KeyState::Pressed,
+            })
+            .unwrap();
+        page.poll_learn();
+        assert_eq!(page.draft.devices.shifter_up_key, 163);
+        assert_eq!(
+            page.draft.devices.shifter_down_key, 114,
+            "the other one is untouched"
+        );
+        assert!(page.learn.is_none(), "the capture is over");
+        assert!(
+            page.status
+                .as_deref()
+                .is_some_and(|text| text.contains("163")),
+            "the page has to say which code it took: {:?}",
+            page.status
+        );
+        assert!(
+            page.unsaved(),
+            "and the value is a change the rider can save"
+        );
+    }
+
+    #[test]
+    fn a_capture_that_hears_nothing_gives_up_and_says_so() {
+        let (config, path) = scratch("learn-timeout");
+        let mut page = SettingsScreen::new(&config, &path);
+        let (_sender, events) = std::sync::mpsc::channel();
+        page.learn = Some(Learn {
+            direction: LearnDirection::Down,
+            events,
+            started: std::time::Instant::now() - LEARN_WINDOW,
+        });
+        page.poll_learn();
+        assert!(page.learn.is_none(), "the capture ends itself");
+        assert_eq!(
+            page.draft.devices.shifter_down_key, 114,
+            "and nothing was taken"
+        );
+        assert!(
+            page.status
+                .as_deref()
+                .is_some_and(|text| text.contains("no key")),
+            "silence has to be explained: {:?}",
+            page.status
+        );
+    }
+
+    /// Without a device there is nothing to listen to, and the page says that instead of offering
+    /// two buttons that do nothing.
+    #[test]
+    fn a_capture_without_a_device_says_what_is_missing() {
+        let (config, path) = scratch("learn-no-device");
+        let mut page = SettingsScreen::new(&config, &path);
+        assert!(page.draft.devices.shifter_name.is_empty());
+        page.start_learn(LearnDirection::Up);
+        assert!(page.learn.is_none());
+        assert!(
+            page.status
+                .as_deref()
+                .is_some_and(|text| text.contains("choose a shifter device")),
+            "{:?}",
+            page.status
+        );
+    }
+
+    /// What the page has to say sits in its **foot**, under the buttons that produced it — not in the form
+    /// above the Save button ("unsaved changes ... steht über dem Save button"). And it always says what is
+    /// true *now*: after an edit, the reminder is the line again, not the "saved …" of the save before it.
+    #[test]
+    fn the_pages_own_answer_is_written_in_its_foot() {
+        let (config, path) = scratch("foot-note");
+        Config::ensure_file(&path).expect("the template");
+        let mut page = SettingsScreen::new(&config, &path);
+        let ctx = egui::Context::default();
+        let screen = egui::vec2(1200.0, 900.0);
+        let frame = |page: &mut SettingsScreen| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen)),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = page.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        // `text.pos` is where a galley landed on the screen — its own rect starts at zero, so the position
+        // is the thing that can be compared.
+        let line_of = |output: &egui::FullOutput, wanted: &str| -> Option<f32> {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == wanted => Some(text.pos.y),
+                    _ => None,
+                })
+        };
+        let unsaved = "unsaved changes - s writes them, esc leaves them alone";
+        // The foot is a panel and egui clips it to last frame's height, so the settled frame is the third
+        // one — the same three frames the footnote test walks through.
+        page.draft.rider.weight_kg = 79.5;
+        for _ in 0..3 {
+            let _ = frame(&mut page);
+        }
+        let output = frame(&mut page);
+        let save = line_of(&output, "Save (s)").expect("the Save button is drawn");
+        let note = line_of(&output, unsaved).expect("the page says that something is unsaved");
+        assert!(
+            note > save,
+            "the note belongs under the button, not above it ({note} vs {save})"
+        );
+
+        // A save answers with what it wrote — and the file's own path is *not* part of it: the foot names
+        // the file already, and the status is about the keys.
+        page.save().expect("a line about the save");
+        assert_eq!(
+            page.status.as_deref(),
+            Some("saved rider.weight_kg"),
+            "the answer names the key it wrote, not the file"
+        );
+        for _ in 0..3 {
+            let _ = frame(&mut page);
+        }
+        let output = frame(&mut page);
+        assert!(
+            line_of(&output, "saved rider.weight_kg").is_some(),
+            "the status is in the foot too"
+        );
+        assert!(
+            line_of(&output, unsaved).is_none(),
+            "and it takes the reminder's place once the file is what the page says"
+        );
+
+        // The next edit takes it back: a line about a save is stale the moment the draft moves on.
+        page.draft.rider.weight_kg = 80.5;
+        for _ in 0..3 {
+            let _ = frame(&mut page);
+        }
+        let output = frame(&mut page);
+        assert!(
+            line_of(&output, unsaved).is_some(),
+            "the reminder is the truth again after an edit"
+        );
+        assert!(
+            line_of(&output, "saved rider.weight_kg").is_none(),
+            "and the 'saved ...' of the save before it is gone"
+        );
+    }
+
+    /// The Bluetooth list is what the scan found **plus** every device the file remembers: an assignment
+    /// whose device is switched off has to stay visible, because "is the trainer properly assigned?" is
+    /// the question a rider opens this page to answer.
+    #[test]
+    fn a_remembered_device_stays_on_the_list_when_the_radio_does_not_see_it() {
+        let mut roles = crate::config::Roles::new();
+        roles.insert("trainer".to_string(), "D7:20:12:61:93:7A".to_string());
+        let found = vec![crate::ble::DeviceInfo {
+            name: "H6M 23038".to_string(),
+            address: "AA:BB:CC:DD:EE:FF".to_string(),
+            rssi: Some(-57),
+            advertises_hrs: true,
+            ..Default::default()
+        }];
+
+        let rows = listed_devices(&found, &roles);
+        assert_eq!(rows.len(), 2, "the scan's device and the remembered one");
+        assert!(rows[0].in_range, "the scan saw this one");
+        assert_eq!(rows[0].rssi, Some(-57));
+        assert_eq!(
+            rows[0].serves,
+            vec![crate::ble::Role::Strap],
+            "a strap advertises the Heart Rate service, and nothing else"
+        );
+        assert!(!rows[1].in_range, "nothing saw the assigned trainer");
+        assert_eq!(
+            rows[1].name, "D7:20:12:61:93:7A",
+            "no name ever came with it"
+        );
+        assert!(
+            rows[1].serves.is_empty(),
+            "of a device that is switched off, nothing is known to serve"
+        );
+
+        // Which purpose a row carries is read off the file, and the case it was written in is nobody's
+        // business.
+        assert_eq!(
+            assigned_role(&roles, "d7:20:12:61:93:7a"),
+            Some(crate::ble::Role::Trainer)
+        );
+        assert_eq!(assigned_role(&roles, "AA:BB:CC:DD:EE:FF"), None);
+    }
+
+    /// Assigning a device is one line per purpose; moving it takes the old line away with it; clearing it
+    /// writes the empty value the file uses for "not assigned" — and the file, read back, is the proof.
+    #[test]
+    fn assigning_a_device_writes_the_address_and_clearing_it_blanks_the_line() {
+        // The page opens on a config that already has an assignment, because that is the case that
+        // matters: moving a device has to blank the line it leaves.
+        let (mut config, path) = scratch("assign");
+        config
+            .devices
+            .roles
+            .insert("trainer".to_string(), "D7:20:12:61:93:7A".to_string());
+        Config::ensure_file(&path).expect("the template");
+        let mut page = SettingsScreen::new(&config, &path);
+        let roles_of = |page: &SettingsScreen| -> Vec<(String, String)> {
+            page.changed()
+                .iter()
+                .filter(|(section, _, _)| *section == "devices.roles")
+                .map(|(_, key, value)| (key.to_string(), value.toml()))
+                .collect()
+        };
+
+        assert!(
+            roles_of(&page).is_empty(),
+            "a page nobody touched writes nothing, assignments included"
+        );
+
+        page.assign("D7:20:12:61:93:7A", Some(crate::ble::Role::Strap));
+        assert_eq!(
+            roles_of(&page),
+            vec![
+                // In the order the page offers the purposes, which is also the order the lines land in.
+                ("trainer".to_string(), "\"\"".to_string()),
+                ("strap".to_string(), "\"D7:20:12:61:93:7A\"".to_string()),
+            ],
+            "the device moved, and the purpose it left is blanked rather than deleted"
+        );
+
+        page.save().expect("a line about the save");
+        let back = Config::load(&path).expect("the file the page wrote parses");
+        assert_eq!(
+            back.devices.roles.get("strap").map(String::as_str),
+            Some("D7:20:12:61:93:7A")
+        );
+        assert_eq!(
+            back.devices.roles.get("trainer").map(String::as_str),
+            Some("")
+        );
+
+        // Taking the purpose away leaves the address nowhere in the file.
+        page.assign("D7:20:12:61:93:7A", None);
+        page.save();
+        let back = Config::load(&path).expect("parses");
+        assert_eq!(
+            back.devices.roles.get("strap").map(String::as_str),
+            Some("")
+        );
+    }
+
+    /// A device the scan found stands on the page with its address, what the scan came to, and every
+    /// purpose one click away — the whole feature, without a radio in the room.
+    #[test]
+    fn a_scanned_device_is_listed_with_its_address_and_its_purposes() {
+        let (config, path) = scratch("scan-list");
+        let mut page = SettingsScreen::new(&config, &path);
+        // A strap (the Heart Rate service is advertised) and a device that serves no purpose this app
+        // has — a headset, a phone, or the handlebar remote, whose dual-mode chip advertises without
+        // offering a single GATT service.
+        page.found.push(crate::ble::DeviceInfo {
+            name: "H6M 23038".to_string(),
+            address: "AA:BB:CC:DD:EE:FF".to_string(),
+            rssi: Some(-61),
+            advertises_hrs: true,
+            ..Default::default()
+        });
+        page.found.push(crate::ble::DeviceInfo {
+            name: "Jabra Evolve2 65 Flex".to_string(),
+            address: "11:22:33:44:55:66".to_string(),
+            ..Default::default()
+        });
+        // And a Zwift Click shell, whose only purpose is the one it advertises through Zwift's own
+        // manufacturer record.
+        page.found.push(crate::ble::DeviceInfo {
+            name: "Zwift Click".to_string(),
+            address: "22:33:44:55:66:77".to_string(),
+            manufacturer_data: vec![(crate::ble::zwift::ZWIFT_COMPANY_ID, vec![0x0A])],
+            ..Default::default()
+        });
+        page.scan_note = Some("1 device in range".to_string());
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1200.0, 4000.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = page.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        let texts: Vec<&str> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+
+        for wanted in [
+            "BLUETOOTH DEVICES",
+            "H6M 23038",
+            "Jabra Evolve2 65 Flex",
+            "Zwift Click",
+        ] {
+            assert!(texts.contains(&wanted), "'{wanted}' is missing: {texts:?}");
+        }
+        assert!(
+            texts.iter().any(|text| text.contains("AA:BB:CC:DD:EE:FF")),
+            "the address is what an assignment stores: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text.contains("-61 dBm")),
+            "how loud the device is tells a rider which of two is the near one: {texts:?}"
+        );
+        // Only the purpose that fits: a strap can be the strap, and offering it as the trainer would
+        // let a rider assign a device the app cannot connect to.
+        assert!(
+            texts.contains(&"strap"),
+            "the strap's own purpose: {texts:?}"
+        );
+        assert!(
+            !texts.contains(&"trainer"),
+            "a heart-rate strap is not a trainer: {texts:?}"
+        );
+        assert!(
+            texts.contains(&"pucks"),
+            "the pucks are a purpose of their own"
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains("no purpose this app can use")),
+            "a device the app cannot speak to has to say so: {texts:?}"
+        );
     }
 }

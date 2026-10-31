@@ -24,10 +24,12 @@ use std::path::PathBuf;
 
 use egui::{Color32, RichText, Ui};
 
+use crate::ble::session::Session;
 use crate::config::{Config, Profile as ProfileConfig, Surface, SurfaceKind, SurfaceMode, View};
 use crate::library::Library;
 use crate::ride::Resistance;
 use crate::training::{self, TrainingProfile};
+use crate::ui::connect::Connect;
 use crate::ui::dialog::{Dialog, DialogAction};
 use crate::ui::history::{HistoryAction, HistoryScreen, Picked};
 use crate::ui::settings::{SettingsAction, SettingsScreen};
@@ -103,6 +105,16 @@ const VIRTUAL_COLUMNS: [crate::ui::table::Column; 3] = [
     crate::ui::table::number("up"),
 ];
 
+/// The trainer, strap and shifter the connection reported, in the order the ride's status line uses.
+pub type HardwareNames = (Option<String>, Option<String>, Option<String>);
+
+/// Everything a ride takes over from the start screen.
+pub struct Hardware {
+    pub session: Option<Session>,
+    pub devices: HardwareNames,
+    pub remote: Option<crate::input::Remote>,
+}
+
 /// What the rider picked: what the home screen names and what "Start ride" rides.
 ///
 /// Every way to a route ends here — the two pickers and the ride list — and none of them starts
@@ -169,9 +181,6 @@ fn file_line(route: &crate::library::RouteFile) -> String {
 enum Ask {
     /// Leaving the app.
     Quit,
-    /// Starting the ride the list handed back: the route is already known, and this is the last word on
-    /// whether it happens now.
-    Start(StartAction),
     /// Nothing: a box that only has to be read.
     Nothing,
 }
@@ -197,6 +206,27 @@ pub struct StartScreen {
     history: Option<HistoryScreen>,
     /// A box over the screen, and what its affirmative answer means.
     dialog: Option<(Dialog, Ask)>,
+    /// The Bluetooth session, while the rider is on the way to a ride.
+    ///
+    /// The connection moved here from the ride view (2026-07): the scan now runs while the route is
+    /// being picked and the rider is still clipping in, the start-up rows are shown *here* instead of
+    /// on the ride's screen, and the ride takes the session over when it begins — so the ride view
+    /// has the whole window for the ride and never opens with a scan.
+    session: Option<Session>,
+    /// What the connection came to, drawn in the column on the right.
+    connect: Option<Connect>,
+    /// The handlebar remote, while the rider has it connected to the app.
+    ///
+    /// It belongs here for the same reason the session does — and for one more: its reader holds the
+    /// device **exclusively**, so from the moment Connect is pressed the desktop stops seeing the
+    /// remote's keys. A reader that only started with the ride left the volume keys to the system while
+    /// the rider was getting ready, which is exactly how it was reported ("nur z.B. Lauter anstatt
+    /// schaltung").
+    remote: Option<crate::input::Remote>,
+    /// `--no-ble`: the ride is driven synthetically, so there is no session to open.
+    sim_speed_kmh: Option<f64>,
+    /// `--scan`: how long the scan for the trainer and the strap may take.
+    scan_seconds: Option<u64>,
     /// The config as the screen has it: kept so the settings page can be opened from the list, and
     /// so what it saved can be picked up again. The fields below mirror the parts the list needs.
     config: Config,
@@ -251,6 +281,11 @@ impl StartScreen {
         // the picker, so a fresh screen never lands on a row it cannot ride.
         let file_cursor = library.first_usable().unwrap_or(0);
         Self {
+            session: None,
+            connect: None,
+            remote: None,
+            sim_speed_kmh: None,
+            scan_seconds: None,
             settings: None,
             history: None,
             dialog: None,
@@ -330,6 +365,189 @@ impl StartScreen {
         self.library = Library::load(&self.library.dir.clone(), &self.profile_cfg);
         self.file_cursor = self.library.first_usable().unwrap_or(0);
         self.status = None;
+        // The connection is **not** touched here. It used to be dropped with the words "the ride took the
+        // session with it" — a ride hands it back now ([`StartScreen::adopt_hardware`]), and the connection is a
+        // property of the app rather than of one ride: a rider who has finished a route wants the next one
+        // on the same links, without a second handshake.
+    }
+
+    /// Take the hardware back from a ride that just ended, with what it came to.
+    ///
+    /// Called from the one place a ride ends. The session and the remote reader go back to the screen that
+    /// opened them, so the trainer stays awake, the handshake is not repeated, and the remote's exclusive
+    /// grab never lapses in between — otherwise the desktop gets the volume keys back for as long as the
+    /// rider is looking at the route list.
+    ///
+    /// A ride that ended *because* the link went hands back nothing (`session` is `None` by then), and the
+    /// column honestly goes back to "nothing connected yet".
+    pub fn adopt_hardware(
+        &mut self,
+        mut session: Option<Session>,
+        remote: Option<crate::input::Remote>,
+        devices: &HardwareNames,
+    ) {
+        if let Some(session) = session.as_mut() {
+            // Back on the start screen: nobody is riding, so the trainer's silence is not a fault.
+            session.set_riding(false);
+        }
+        self.session = session;
+        self.remote = remote;
+        if self.connect.is_none() {
+            self.connect = Some(Connect::new(
+                self.sim_speed_kmh,
+                self.remote_label().as_deref(),
+            ));
+        }
+        if let Some(connect) = self.connect.as_mut() {
+            // The rows are the *result* of a connection: this one is still standing, so it is filled in
+            // rather than left as the empty rings of an attempt that has not started.
+            connect.restart();
+            connect.set_devices(devices);
+            // The handlebar remote is not a BLE device and is therefore not in `devices` (that triple is
+            // the session's): its row comes from the reader, which is handed back with the session — and
+            // without this the shifter row read "not connected" after every ride while the remote went on
+            // shifting happily.
+            let label = self.remote.as_ref().map(|remote| remote.label.clone());
+            connect.set_remote(label);
+        }
+    }
+
+    /// Tell the screen how a ride is launched: `--no-ble` at a synthetic speed, and the scan window.
+    ///
+    /// A builder rather than two more arguments, because this screen is constructed in a dozen tests
+    /// that care about the form and not about the radio.
+    pub fn with_ble(&mut self, sim_speed_kmh: Option<f64>, scan_seconds: Option<u64>) -> &mut Self {
+        self.sim_speed_kmh = sim_speed_kmh;
+        self.scan_seconds = scan_seconds;
+        // The block is built here rather than when something is connected: it is the **panel** that
+        // tells the rider there is nothing connected yet, so it has to exist before there is anything
+        // to say ("damit ich bestimmen kann, wann die Geräte verbunden werden sollen").
+        self.connect = Some(Connect::new(sim_speed_kmh, self.remote_label().as_deref()));
+        self
+    }
+
+    /// The handlebar remote as the kernel names it, when the config names one.
+    fn remote_label(&self) -> Option<String> {
+        let wanted = self.config.devices.shifter_name.trim().to_string();
+        if wanted.is_empty() {
+            return None;
+        }
+        Some(
+            crate::input::find(&crate::input::read(), &wanted)
+                .map_or(wanted.clone(), |device| device.name.clone()),
+        )
+    }
+
+    /// Whether a connection is up (or a synthetic ride needs none at all).
+    fn connected(&self) -> bool {
+        self.session.is_some() || self.sim_speed_kmh.is_some()
+    }
+
+    /// The Connect button: open the connection, or give it up again.
+    ///
+    /// The button decides *when* the hardware is woken — a screen that connected the trainer because a
+    /// route was highlighted would take the device away from whatever else the rider has it paired to.
+    fn toggle_connection(&mut self) {
+        if self.session.is_some() {
+            if let Some(mut session) = self.session.take() {
+                session.stop();
+            }
+            // Giving the remote back is part of disconnecting: the grab goes with the reader, and the
+            // desktop gets its keys again.
+            self.remote = None;
+            self.connect = Some(Connect::new(
+                self.sim_speed_kmh,
+                self.remote_label().as_deref(),
+            ));
+            self.say("disconnected".into());
+            return;
+        }
+        if let Some(connect) = self.connect.as_mut() {
+            connect.restart();
+        }
+        self.connect_now();
+    }
+
+    /// Keep the connection moving, and print its conversation where every other line goes.
+    fn poll_connection(&mut self) {
+        // A press from the remote while the rider is still on this screen is read and dropped: the queue
+        // has to be empty when the ride takes the very same reader over, or a key pressed while choosing a
+        // route would shift a gear inside the ride.
+        if let Some(remote) = self.remote.as_mut() {
+            while remote.direction().is_some() {}
+        }
+        let (Some(session), Some(connect)) = (self.session.as_mut(), self.connect.as_mut()) else {
+            return;
+        };
+        for line in connect.poll(Some(session)) {
+            println!("{line}");
+        }
+        // A session that ended by itself — the trainer went to sleep, the link went, the radio said so.
+        // The screen lets go of it: a dead session would otherwise stay in the column as a full set of
+        // ticks, keep the button reading "Disconnect", and be handed to a ride that then has no resistance
+        // at all ("trotzdem gestartet ... keine Fahrt möglich").
+        if let Some(reason) = connect.take_ended() {
+            if let Some(session) = self.session.as_mut() {
+                session.stop();
+            }
+            self.session = None;
+            // A fault, not a note: this is the line that explains why the Start button is gone.
+            self.complain(format!("connection ended - {reason}"));
+        }
+    }
+
+    /// Open the connection — on the Connect button, and on the way into a ride that was handed in on
+    /// the command line. Idempotent; a failure is said on the screen and not retried, because the radio
+    /// is not something to hammer.
+    fn connect_now(&mut self) {
+        if self.connected() {
+            return;
+        }
+        // The remote is the app's from here on: one reader, one exclusive grab — and the ride later takes
+        // that same reader over instead of opening a second one.
+        if self.remote.is_none() {
+            self.remote = crate::input::Remote::start(&self.config);
+            let label = self.remote.as_ref().map(|remote| remote.label.clone());
+            if let Some(connect) = self.connect.as_mut() {
+                connect.set_remote(label);
+            }
+        }
+        match Session::start(&self.config, self.scan_seconds) {
+            Ok(mut session) => {
+                println!(
+                    "scanning for \"{}\" ({} s) ...",
+                    self.config.trainer.name_match, session.scan_seconds
+                );
+                // Nobody is riding yet: a trainer that goes quiet while the rider is still choosing must
+                // not end the connection ("wenn ich zu lange warte ... nach dem Go!").
+                session.set_riding(false);
+                self.session = Some(session);
+            }
+            Err(err) => {
+                self.say(format!("Bluetooth unavailable: {err:#}"));
+            }
+        }
+    }
+
+    /// Hand the connection to the ride that is starting: the session, and what it came to.
+    pub fn take_hardware(&mut self) -> Hardware {
+        // From here a ride *is* being ridden, and the trainer's silence becomes a fault again.
+        if let Some(session) = self.session.as_mut() {
+            session.set_riding(true);
+        }
+        // A route handed in on the command line (`rustbike route.gpx`) never passed through the Connect
+        // button, so the connection may not be up: open it here rather than ride without a trainer.
+        self.connect_now();
+        let devices = self
+            .connect
+            .as_ref()
+            .map(Connect::devices)
+            .unwrap_or((None, None, None));
+        Hardware {
+            session: self.session.take(),
+            devices,
+            remote: self.remote.take(),
+        }
     }
 
     /// The resistance the current choice means.
@@ -452,27 +670,14 @@ impl StartScreen {
     /// click beside the box leaves the screen as it was.
     ///
     /// Every way into a ride comes through here — the home screen's button, `enter` there, and a ride picked
-    /// out of the archive — so that picking a route and starting a ride behave the same way. A ride that
-    /// begins because a key was pressed is a ride that can begin by accident.
-    fn ask_to_start(&mut self, route: String, what: StartAction) {
-        self.dialog = Some((
-            Dialog::question("Start now?", route, "OK", "Cancel"),
-            Ask::Start(what),
-        ));
-    }
-
-    /// What `enter` and the amber button do: whatever is picked, and — if it can be ridden — the
-    /// question that comes before it. A route that cannot be ridden is not a question: it is a line in
-    /// the foot with the reason, and nothing else happens.
+    /// out of the archive — so that picking a route and starting a ride behave the same way.
+    ///
+    /// It **asks nothing** ("Bestätigungsdialog beim Start kann raus"): the ride begins. What used to be
+    /// questioned twice is now guarded once, and by the screen itself: the Start button exists only while
+    /// the hardware is in, and only once a route is picked — a rider who presses it has already decided.
+    /// A route that cannot be ridden is still not a ride: that is a line in the foot with the reason.
     fn start_asked(&mut self) -> StartAction {
-        let action = self.start();
-        match &action {
-            StartAction::Ride(_, _) | StartAction::Profile(_, _) => {
-                self.ask_to_start(self.picked_message(), action.clone());
-                StartAction::None
-            }
-            _ => action,
-        }
+        self.start()
     }
 
     /// The settings page, while it is open: its keys, and then the page itself.
@@ -629,19 +834,21 @@ impl StartScreen {
     /// Take a route over from the page that picked it and go back to the home screen with it.
     ///
     /// Every way to a route ends here — both pickers and the ride list — so that all three behave the
-    /// same way, and so that the ride is begun in one place only: the home screen's amber button, which
-    /// asks first.
+    /// same way, and so that the ride is begun in one place only: the home screen's amber button.
+    ///
+    /// It says nothing ("'chosen: Falkenstein ...' unter den Disconnect/Start-Buttons kann raus"): the
+    /// route is written on the screen already, white with the triangle in front of it, and a status line
+    /// that repeats the line above it is one line of noise — the foot is for what the *app* answered, not
+    /// for what the rider just did. A stale line from before is cleared with it.
     fn take_route(&mut self, choice: Choice) {
         self.choice = Some(choice);
         self.picker = None;
         self.history = None;
-        self.say(format!("chosen: {}", self.choice_summary()));
+        self.status = None;
+        self.status_is_error = false;
     }
 
-    /// What the rider picked, in the one line both the home screen and the "start now?" box use.
-    ///
-    /// One function for both, because the box has to be about the route the home screen is showing:
-    /// two spellings of the same route would eventually disagree.
+    /// What the rider picked, in the one line the home screen names it in.
     fn choice_summary(&self) -> String {
         match &self.choice {
             Some(Choice::Profile(profile)) => profile_line(profile),
@@ -685,31 +892,6 @@ impl StartScreen {
         }
     }
 
-    /// The route the rider picked, as the "start now?" box names it: the short summary, since a note
-    /// about the session is not what the box is asking.
-    fn picked_message(&self) -> String {
-        match &self.choice {
-            Some(Choice::Profile(profile)) => route_summary(
-                profile.name,
-                Some(profile.distance_m()),
-                Some(profile.gain_m()),
-            ),
-            Some(Choice::Library(row)) => self
-                .file_at(*row)
-                .map(|route| route_summary(&route.name, route.distance_m, route.ascent_m))
-                .unwrap_or_default(),
-            Some(Choice::RideFile { name, .. }) => name.clone(),
-            None => String::new(),
-        }
-    }
-
-    /// The resistance the ride is about to start with, and the line that explains it.
-    ///
-    /// Nothing picked is not a ride: the home screen's button is disabled and `enter` says so in the
-    /// foot. A built-in session cannot fail — it owns its route and needs no file — and one of the
-    /// rider's own files in the library is checked first, so a broken one says why instead of closing
-    /// the screen. A route out of the ride archive is checked where it is loaded: it lives next to the
-    /// ride that produced it, and the window reports a file that will not load on the home screen.
     fn start(&mut self) -> StartAction {
         let Some(choice) = self.choice.clone() else {
             self.say(
@@ -850,6 +1032,7 @@ impl StartScreen {
         let mut open_picker: Option<Kind> = None;
         let mut open_settings = false;
         let mut open_history = false;
+        let mut toggle_connection = false;
         ui.input(|input| {
             if input.key_pressed(egui::Key::Escape) || input.key_pressed(egui::Key::Q) {
                 action = StartAction::Quit;
@@ -865,6 +1048,13 @@ impl StartScreen {
             }
             if input.key_pressed(egui::Key::H) {
                 open_history = true;
+            }
+            // The hardware is woken by the rider, not by a highlight on a row: this is the key of that
+            // decision ("damit ich bestimmen kann, wann die Geräte verbunden werden sollen"). `o`, not
+            // `k`: `k` reads the list in a picker, and one key with two meanings on two pages of the same
+            // screen is how a rider gets it wrong.
+            if input.key_pressed(egui::Key::O) {
+                toggle_connection = true;
             }
             for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
                 let key = match index {
@@ -887,8 +1077,17 @@ impl StartScreen {
             if input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space) {
                 // Whatever is picked: a built-in session or a file of the rider's. Either way it is
                 // asked about first, and nothing picked is not a ride.
+                //
+                // And only when the hardware is really in: a ride started on a session that is over is the
+                // trap this whole page exists to prevent ("trotzdem gestartet ... keine Fahrt möglich").
+                // The key says why in the log rather than swallowing the press.
                 if self.choice.is_some() {
-                    action = self.start_asked();
+                    if self.connect.as_ref().is_some_and(Connect::ready) {
+                        action = self.start_asked();
+                    } else {
+                        self.say("not ready yet - Connect first (o)".into());
+                        println!("start refused: the hardware is not in yet");
+                    }
                 }
             }
         });
@@ -897,6 +1096,9 @@ impl StartScreen {
         }
         if open_history {
             self.open_history();
+        }
+        if toggle_connection {
+            self.toggle_connection();
         }
         if open_settings {
             self.settings = Some(SettingsScreen::new(&self.config, &self.config_path));
@@ -954,6 +1156,15 @@ impl StartScreen {
             ui.visuals().panel_fill,
         );
 
+        // The connection is driven from here: the scan, the FTMS handshake and every reconnect only
+        // move while `poll` is called, and this screen is the one holding the session now.
+        self.poll_connection();
+        if self.connect.as_ref().is_some_and(Connect::animating) {
+            // The ticks fade in and out, and nothing else on this screen repaints by itself.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+
         // A box over the screen answers its own keys — taken out of the input *before* the screen behind
         // is drawn, so that one `escape` cannot both dismiss the box and quit the app.
         let answered = self
@@ -1003,9 +1214,6 @@ impl StartScreen {
         {
             match ask {
                 Ask::Quit => action = StartAction::Quit,
-                // The list handed back a route and the box asked whether now is the time: this is the
-                // answer, and the screen leaves it to the caller to start the ride.
-                Ask::Start(what) => action = what,
                 Ask::Nothing => {}
             }
         }
@@ -1036,26 +1244,75 @@ impl StartScreen {
         // moves. Every page of this screen keeps its controls and its lines there, through one function:
         // the page's action beside the way out, and the keys under them.
         let can_start = self.choice.is_some();
+        // Whether the hardware is in, decided before the foot's closure borrows the screen: the marker
+        // sits **with** the Start button, so "everything is connected" and "press start" are one glance
+        // instead of two ("den Start-Button hervorheben").
+        let hardware = self.connect.as_ref().map(Connect::ready);
+        // What the Connect button does right now, decided before the foot's closure borrows the screen.
+        let connect_label = if self.session.is_some() {
+            "Disconnect (o)"
+        } else {
+            "Connect (o)"
+        };
         let status = self
             .status
             .as_deref()
             .map(|text| (text, self.status_is_error));
-        let paths = format!(
-            "library: {}   import: {}",
-            self.library.dir.display(),
-            self.import_dir.display()
-        );
-        let (start_clicked, config_clicked, quit_clicked) =
+        let (start_clicked, config_clicked, quit_clicked, connect_clicked) =
             crate::ui::style::foot_panel(ui, FOOT_ID, &mut self.foot_height, |ui| {
                 ui.add_space(6.0);
                 let mut start = false;
                 let mut config = false;
                 let mut quit = false;
+                let mut connect_clicked = false;
                 ui.horizontal(|ui| {
-                    // The one amber button of the screen, and it waits until a route is picked: a ride that
-                    // begins because a highlight was on a row is a ride nobody chose.
-                    start =
-                        crate::ui::style::action_button(ui, can_start, "Start ride (Enter)", scale);
+                    // Left to right, in the order a rider acts on this screen: **Connect** wakes the
+                    // hardware, the **status** says what came of it, and the ride itself comes last —
+                    // drawn only when the hardware is really in. A Start button standing there while the
+                    // trainer is missing invites a ride that cannot happen ("trotzdem gestartet ... keine
+                    // Fahrt möglich"), and a button that leads nowhere is worse than no button.
+                    //
+                    // `Secondary`, not `Outline`: Connect is an action, not the way out of a screen — and
+                    // in this app the outline is what a *link* looks like ("Button als Button darstellen").
+                    if crate::ui::style::button(
+                        ui,
+                        crate::ui::style::Variant::Secondary,
+                        RichText::new(connect_label).size(CONTROL_PT * scale),
+                    )
+                    .clicked()
+                    {
+                        connect_clicked = true;
+                    }
+                    match hardware {
+                        Some(true) => {
+                            crate::ui::style::tick_marker(ui, 15.0 * scale, crate::ui::style::OK);
+                            ui.label(
+                                RichText::new("ready")
+                                    .size(BODY_PT * scale)
+                                    .color(Color32::WHITE),
+                            );
+                        }
+                        // Said here rather than in a corner: a rider who is waiting wants to know what
+                        // for, and the connection column says *which* device is still missing.
+                        Some(false) => {
+                            ui.label(
+                                RichText::new("waiting for the trainer")
+                                    .size(BODY_PT * scale)
+                                    .weak(),
+                            );
+                        }
+                        None => {}
+                    }
+                    if hardware == Some(true) {
+                        // The one amber button of the screen, and it waits until a route is picked too: a
+                        // ride that begins because a highlight was on a row is a ride nobody chose.
+                        start = crate::ui::style::action_button(
+                            ui,
+                            can_start,
+                            "Start ride (Enter)",
+                            scale,
+                        );
+                    }
                     // The page this screen edits its own constants on, and the way out of the app, sit at
                     // the **right** end of the same strip: the ride stays where the eye starts reading,
                     // and everything that is about the app rather than about this ride is over there. In a
@@ -1076,8 +1333,14 @@ impl StartScreen {
                     });
                 });
                 ui.add_space(4.0);
-                foot_lines(ui, HOME_KEYS, status, Some(&paths), scale);
-                (start, config, quit)
+                // Only the status. The keys line and the paths line are gone from this screen's foot
+                // ("kann Raus - ist nicht immer wahr und jetzt unnötig"): a keys line cannot be true any
+                // more — `enter start` names a button that only exists while the hardware is in, and `o`
+                // reads "Connect" only until a session is up — and where the library lives is the Config
+                // page's own business. What a rider needs here is the one line that answers what he just
+                // did.
+                foot_lines(ui, "", status, None, scale);
+                (start, config, quit, connect_clicked)
             });
         // The button takes the same path as the key, so a route that cannot be read says why instead of
         // closing the screen.
@@ -1089,6 +1352,35 @@ impl StartScreen {
         }
         if quit_clicked {
             action = StartAction::Quit;
+        }
+        if connect_clicked {
+            self.toggle_connection();
+        }
+
+        // The hardware gets a column of its own on the right ("die Position der Verbindungsinfo ist noch
+        // nicht richtig"): it is the app's *state*, not part of the form the ride is set up in, so it
+        // stands beside the centred block instead of inside it. Reserved before the content, so the
+        // content gives way rather than the column landing on it.
+        let live = self.connected();
+        // A connection that has been asked for and has not arrived yet: the column says so with a spinner
+        // rather than standing still for the seconds a scan of the trainer takes.
+        let busy = self.session.is_some() && !hardware.unwrap_or(false);
+        if let Some(connect) = self.connect.as_mut() {
+            egui::Panel::right(CONNECT_PANEL_ID)
+                .resizable(false)
+                .exact_size(CONNECT_W * scale)
+                .frame(egui::Frame::new())
+                .show(ui, |ui| {
+                    connect.ui(ui, scale, busy);
+                    if !live {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("nothing connected yet - press Connect (o)")
+                                .size(BODY_PT * scale)
+                                .weak(),
+                        );
+                    }
+                });
         }
 
         // The content scrolls, because a window can be small: what does not fit is reachable, instead of
@@ -1553,7 +1845,9 @@ impl crate::ui::table::Rows for Vec<PickerRow> {
 }
 
 /// What the home screen answers to, in the one line every page keeps in its bottom-left corner.
-const HOME_KEYS: &str = "r real route   v virtual route   1/2/3 surface   +/- difficulty   enter start   c config   h history   esc quit";
+/// The hardware's column on the right, and how wide it is before the rider's scaling.
+const CONNECT_W: f32 = 300.0;
+const CONNECT_PANEL_ID: &str = "connection-panel";
 /// What a picker answers to.
 const PICKER_KEYS: &str = "up/down choose   enter take it   esc back";
 
@@ -1574,7 +1868,9 @@ fn foot_lines(
     paths: Option<&str>,
     scale: f32,
 ) {
-    crate::ui::style::status_line(ui, keys, scale);
+    if !keys.is_empty() {
+        crate::ui::style::status_line(ui, keys, scale);
+    }
     if let Some((text, is_error)) = status {
         if is_error {
             crate::ui::style::status_error(ui, text, scale);
@@ -1720,6 +2016,8 @@ mod tests {
 
         let (config, config_path, _library, _shelf) = scratch("buttons");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
+        // A screen that can begin a ride: the button only exists when the hardware is in.
+        screen.with_ble(Some(25.0), None);
         // A picked route: the one amber button of the screen is the ride this is all about, and it is only
         // enabled once there is something to ride.
         screen.choice = Some(Choice::Profile(&training::PROFILES[0]));
@@ -2222,6 +2520,177 @@ mod tests {
         );
     }
 
+    /// The foot reads left to right in the order a rider acts: **Connect**, what came of it, and — only
+    /// then — the ride. A Start button that stands there while the trainer is missing invites a ride that
+    /// cannot happen ("trotzdem gestartet ... keine Fahrt möglich").
+    #[test]
+    fn the_start_button_only_appears_when_the_hardware_is_in() {
+        let (config, config_path, _library, _shelf) = scratch("foot-order");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        // Real hardware, nothing in yet.
+        screen.with_ble(None, None);
+        screen.take_route(Choice::Profile(&training::PROFILES[0]));
+
+        let ctx = egui::Context::default();
+        let frame = |screen: &mut StartScreen| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(1440.0, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let says = |output: &egui::FullOutput, needle: &str| {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(needle),
+                _ => false,
+            })
+        };
+
+        let output = frame(&mut screen);
+        assert!(says(&output, "Connect (o)"), "the way in is there");
+        assert!(
+            says(&output, "waiting for the trainer"),
+            "and it says what it is waiting for"
+        );
+        assert!(
+            !says(&output, "Start ride"),
+            "no ride is offered while its trainer is missing"
+        );
+
+        // A synthetic ride needs no hardware at all, and then the button appears.
+        screen.with_ble(Some(25.0), None);
+        let output = frame(&mut screen);
+        assert!(
+            says(&output, "ready"),
+            "a synthetic ride is ready by definition"
+        );
+        assert!(says(&output, "Start ride"), "and can be started");
+    }
+
+    /// A ride hands its hardware back when it ends, and the library reload that follows must not throw
+    /// it away: the next route is then one press away instead of a second handshake
+    /// ("nach einer beendeten Fahrt muss die Verbindung zu den Devices bestehen bleiben").
+    #[test]
+    fn the_home_screen_takes_the_connection_back_when_a_ride_ends() {
+        let (config, config_path, _library, _shelf) = scratch("hand-back");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.with_ble(None, None);
+
+        // What a ride that ended with a live link hands over: nothing to reconnect, and the names it was
+        // talking to, so the column does not read as "waiting" next to a connection that is up.
+        let names = (
+            Some("KICKR CORE 3684".to_string()),
+            Some("H6M 23038".to_string()),
+            None,
+        );
+        screen.adopt_hardware(None, None, &names);
+        let connect = screen.connect.as_ref().expect("the column is still up");
+        assert_eq!(
+            connect.devices(),
+            names,
+            "the standing connection's devices are what the column shows"
+        );
+
+        // The reload that follows a ride refreshes the library and nothing else — the connection is the
+        // app's, not the ride's.
+        screen.reload();
+        assert!(
+            screen.connect.is_some(),
+            "the library reload must not throw the connection away"
+        );
+    }
+
+    /// The hardware is woken on the **Connect button**, not by picking a route: the trainer and the
+    /// remote belong to the rider until they say otherwise — the trainer may be paired to the Wahoo app,
+    /// the remote to a phone — so a highlight on a row must not take them.
+    #[test]
+    fn a_picked_route_does_not_connect_on_its_own() {
+        let (config, config_path, _library, _shelf) = scratch("connect-on-demand");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.with_ble(Some(25.0), None);
+        assert!(
+            screen.connect.is_some(),
+            "the panel stands there before anything is connected, saying there is nothing yet"
+        );
+
+        screen.take_route(Choice::Profile(&training::PROFILES[0]));
+        assert!(
+            screen.session.is_none(),
+            "picking a route does not wake the radio: that is the Connect button's job"
+        );
+
+        // And the toggle stays harmless without hardware: a synthetic ride has nothing to connect.
+        screen.toggle_connection();
+        assert!(screen.session.is_none(), "no session for a synthetic ride");
+        assert!(screen.connect.is_some(), "and the panel stays up");
+    }
+
+    /// The connection is the start screen's business now ("baue auf die Startseite den Verbindungsteil"):
+    /// picking a route opens it, the block is drawn on the home screen, and the marker that says the
+    /// hardware is in sits **with** the Start button. A synthetic ride needs no hardware, which is also
+    /// the cheap way to pin the marker without a radio in the test.
+    #[test]
+    fn the_connection_is_the_start_screens_business_and_the_button_says_ready() {
+        let (config, config_path, _library, _shelf) = scratch("connection");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.with_ble(Some(25.0), None);
+        screen.take_route(Choice::Profile(&training::PROFILES[0]));
+
+        let connect = screen
+            .connect
+            .as_ref()
+            .expect("picking a route opens the connection");
+        assert!(connect.ready(), "a synthetic ride needs no hardware");
+        assert!(screen.session.is_none(), "and no radio is opened for it");
+
+        let ctx = egui::Context::default();
+        let frame = |screen: &mut StartScreen| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(1440.0, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let says = |output: &egui::FullOutput, needle: &str| {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(needle),
+                _ => false,
+            })
+        };
+
+        let output = frame(&mut screen);
+        assert!(
+            says(&output, "CONNECTION"),
+            "the block is on the home screen"
+        );
+        assert!(
+            says(&output, "simulated ride"),
+            "and it says the ride is synthetic instead of waiting for devices that never come"
+        );
+        assert!(
+            says(&output, "ready"),
+            "the marker stands with the Start button: the hardware is in"
+        );
+    }
+
     /// The ride list is reachable from the home screen — "Die History sollte auch aus der Startseite
     /// heraus per Button anzeigbar sein" — by the button and by `h`, and a row picked there **is a route**:
     /// it comes back to the home screen, is named there, and the ride begins on the amber button, which
@@ -2251,6 +2720,8 @@ mod tests {
         std::fs::copy(route, rides.join("ride-1.tcx")).unwrap();
 
         let mut screen = StartScreen::new(&config, &config_path, None, None);
+        // A screen that can begin a ride: the button only exists when the hardware is in.
+        screen.with_ble(Some(25.0), None);
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
         let key = |key| {
@@ -2321,34 +2792,14 @@ mod tests {
         );
         assert!(says(&output, "Start ride"), "with the way to begin it");
 
-        // Starting it there asks, and the ride is on the ride's own file — the route that was ridden.
-        let (action, _) = frame(&mut screen, key(egui::Key::Enter));
-        assert_eq!(action, StartAction::None, "the home screen asks first");
-        assert!(screen.dialog.is_some(), "it asks");
-        // The box is filled in the frame after it appears (an egui `Area` is sized from the frame before).
-        let (_, _) = frame(&mut screen, vec![]);
-        let (_, output) = frame(&mut screen, vec![]);
-        assert!(says(&output, "Start now?"), "the question is asked");
-        assert!(says(&output, "Somewhere"), "and it names the route");
-        assert!(says(&output, "OK"), "with the answer that starts it");
-
+        // Starting it there rides it: the ride is on the ride's own file — the route that was ridden — and
+        // nothing asks a second time ("Bestätigungsdialog beim Start kann raus").
         let (action, _) = frame(&mut screen, key(egui::Key::Enter));
         assert_eq!(
             action,
             StartAction::Ride(rides.join("ride-1.tcx"), screen.resistance())
         );
-        assert!(screen.dialog.is_none(), "and the box is gone");
-
-        // Cancel rides nothing, and the route stays picked: the answer is a question about *now*, not
-        // about what the rider chose.
-        let (_, _) = frame(&mut screen, key(egui::Key::Enter));
-        let (action, _) = frame(&mut screen, key(egui::Key::Escape));
-        assert_eq!(
-            action,
-            StartAction::None,
-            "the way out does not ride anything"
-        );
-        assert!(screen.dialog.is_none(), "and the box is gone again");
+        assert!(screen.dialog.is_none(), "and nothing was asked");
         assert_eq!(
             screen.choice,
             Some(Choice::RideFile {
@@ -2558,7 +3009,7 @@ mod tests {
     /// The page's own controls sit above them, and the strip is reserved before the content, so a long
     /// list scrolls under nothing.
     #[test]
-    fn the_lines_about_the_screen_sit_small_in_the_bottom_left() {
+    fn the_start_screens_foot_carries_only_its_status() {
         let (config, config_path, _library, _shelf) = scratch("footnote");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         screen.say("history: 3 ride(s) in /tmp".to_string());
@@ -2611,22 +3062,35 @@ mod tests {
                 })
                 .unwrap_or_else(|| panic!("nothing starts with {starts:?}"))
         };
-        for starts in ["r real route", "history: 3 ride(s)", "library:"] {
-            let (left, bottom, size) = line(starts);
+        // The status is what this foot carries, and it keeps the shape the other two lines had.
+        let starts = "history: 3 ride(s)";
+        let (left, bottom, size) = line(starts);
+        assert!(
+            (left - crate::ui::style::PAGE_PAD).abs() < 1.5,
+            "{starts:?} starts at x={left:.1}, the page's padding is {}",
+            crate::ui::style::PAGE_PAD
+        );
+        assert!(
+            bottom > 900.0 - 100.0,
+            "{starts:?} ends at y={bottom:.1}, not in the bottom strip of the window"
+        );
+        assert_eq!(size, crate::ui::style::FOOTNOTE_PT * scale);
+        assert!(
+            size < crate::ui::style::ROW_PT * scale,
+            "{starts:?} is {size} px, a list row is {} px",
+            crate::ui::style::ROW_PT * scale
+        );
+
+        // And the keys line and the paths line are really gone ("kann Raus - ist nicht immer wahr und jetzt
+        // unnötig"): a keys line cannot be true any more (it names a Start button that only exists while
+        // the hardware is in) and where the library lives is the Config page's business.
+        for gone in ["r real route", "library:", "esc quit"] {
             assert!(
-                (left - crate::ui::style::PAGE_PAD).abs() < 1.5,
-                "{starts:?} starts at x={left:.1}, the page's padding is {}",
-                crate::ui::style::PAGE_PAD
-            );
-            assert!(
-                bottom > 900.0 - 100.0,
-                "{starts:?} ends at y={bottom:.1}, not in the bottom strip of the window"
-            );
-            assert_eq!(size, crate::ui::style::FOOTNOTE_PT * scale);
-            assert!(
-                size < crate::ui::style::ROW_PT * scale,
-                "{starts:?} is {size} px, a list row is {} px",
-                crate::ui::style::ROW_PT * scale
+                !output.shapes.iter().any(|clipped| matches!(
+                    &clipped.shape,
+                    egui::Shape::Text(text) if text.galley.text().starts_with(gone)
+                )),
+                "{gone:?} is still drawn in this screen's foot"
             );
         }
     }
@@ -2843,10 +3307,12 @@ mod tests {
     /// `OK` / `Cancel`, and only the affirmative answer starts the ride. Nothing picked is not a ride at
     /// all, so the home screen's amber button and `enter` have nothing to ask about.
     #[test]
-    fn the_list_asks_before_it_starts_a_ride() {
+    fn enter_starts_the_ride_that_was_picked() {
         let (config, config_path, _library, shelf) = scratch("ask-start");
         std::fs::write(shelf.join("loop.gpx"), gpx("Loop")).unwrap();
         let mut screen = StartScreen::new(&config, &config_path, None, None);
+        // A screen that can begin a ride: the button only exists when the hardware is in.
+        screen.with_ble(Some(25.0), None);
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
         let key = |key| {
@@ -2873,17 +3339,10 @@ mod tests {
             output.textures_delta.clear();
             (action, output)
         };
-        let says = |output: &egui::FullOutput, needle: &str| {
-            output.shapes.iter().any(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) => text.galley.text().contains(needle),
-                _ => false,
-            })
-        };
-
-        // Nothing is picked when the window opens, so there is nothing to ask about.
+        // Nothing is picked when the window opens, so there is nothing to start.
         let (action, _) = frame(&mut screen, key(egui::Key::Enter));
         assert_eq!(action, StartAction::None, "nothing is picked yet");
-        assert!(screen.dialog.is_none(), "so nothing is asked either");
+        assert!(screen.dialog.is_none(), "and nothing is asked");
 
         // `v` opens the sessions; `enter` takes the first one and comes back home with it.
         let _ = frame(&mut screen, key(egui::Key::V));
@@ -2896,32 +3355,19 @@ mod tests {
             "the first session is what was taken"
         );
 
-        // Starting it on the home screen then asks.
-        let (action, _) = frame(&mut screen, key(egui::Key::Enter));
-        assert_eq!(
-            action,
-            StartAction::None,
-            "a picked route does not start a ride by itself"
-        );
-        assert!(screen.dialog.is_some(), "it asks");
-        let _ = frame(&mut screen, vec![]);
-        let (_, output) = frame(&mut screen, vec![]);
-        assert!(says(&output, "Start now?"), "the question is asked");
-        assert!(
-            says(&output, "Flat 20 km"),
-            "and it is about the route that was picked"
-        );
-        assert!(says(&output, "OK"), "with the answer that starts it");
-
-        // OK starts it: the session that was picked, with the surface's resistance.
+        // Starting it on the home screen starts it. The box that used to ask first is gone
+        // ("Bestätigungsdialog beim Start kann raus"): what guards the start is the screen itself — a route
+        // has to be picked, and the hardware has to be in — and a rider who pressed the amber button (or
+        // `enter`, which the button names) has already decided.
         let (action, _) = frame(&mut screen, key(egui::Key::Enter));
         match action {
             StartAction::Profile(profile, resistance) => {
                 assert_eq!(profile.name, training::PROFILES[0].name);
                 assert!((resistance.surface_pct - 1.2).abs() < 1e-9);
             }
-            other => panic!("expected a profile ride, got {other:?}"),
+            other => panic!("expected the profile ride that was picked, got {other:?}"),
         }
+        assert!(screen.dialog.is_none(), "and nothing was asked");
         assert!(screen.dialog.is_none(), "and the box is gone");
 
         // The same for one of the rider's own routes — after the import has had its say, since an import
@@ -2943,14 +3389,7 @@ mod tests {
             "the file is picked"
         );
 
-        let (action, _) = frame(&mut screen, key(egui::Key::Enter));
-        assert_eq!(action, StartAction::None, "the file is asked about as well");
-        let (action, _) = frame(&mut screen, key(egui::Key::Escape));
-        assert_eq!(action, StartAction::None, "the way out rides nothing");
-        assert!(screen.dialog.is_none(), "and the box is gone again");
-
-        // Which leaves the ride to be had the second time round.
-        let _ = frame(&mut screen, key(egui::Key::Enter));
+        // A file of the rider's is the same: `enter` rides it, and nothing asks a second time.
         let (action, _) = frame(&mut screen, key(egui::Key::Enter));
         match action {
             StartAction::Ride(path, resistance) => {
@@ -2959,6 +3398,7 @@ mod tests {
             }
             other => panic!("expected a ride, got {other:?}"),
         }
+        assert!(screen.dialog.is_none(), "and nothing was asked");
     }
 
     /// The three surfaces are the choice, the keys move it, and the mode decides which

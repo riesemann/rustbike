@@ -1,0 +1,745 @@
+//! The machine's **own** input devices: a handlebar remote the kernel already understands.
+//!
+//! The remote measured for this app (a cheap media-button controller, "QXS-001") is a
+//! **Classic-Bluetooth HID keyboard**, not a BLE peripheral: it offers AVRCP, Handsfree and
+//! HID over BR/EDR and **no** GATT service at all (no `0x1812`), so `btleplug` cannot see a
+//! single button of it. The desktop pairs it, `hidp` turns it into an ordinary input device
+//! and the kernel hands its key events to whoever reads the event node — which is all that
+//! is left for this app to do. [`crate::ble::shift::Shifter`] does not care where a press
+//! came from, so a key press is simply a second source beside the Click pucks.
+//!
+//! What lives here is the half that can be proven without the hardware: the kernel's device
+//! list and one `input_event` record, both pure functions over text and bytes.
+//!
+//! **A device's declared keys are not the keys it sends.** `/proc/bus/input/devices` lists
+//! what the HID descriptor *offers* — this remote declares a whole keyboard template
+//! (`VOLUMEUP`/`VOLUMEDOWN`/`MUTE`, `PLAYPAUSE`, `NEXTSONG`/`PREVIOUSSONG`, even the arrow
+//! keys) while its three buttons are a subset of that. So the two codes that shift are
+//! **configured**, not guessed from the declaration, and the log says which code arrived when
+//! a configured one never does.
+
+use std::sync::mpsc;
+
+/// Where Linux lists its input devices.
+pub const PROC_DEVICES: &str = "/proc/bus/input/devices";
+
+/// Linux key code of the "volume up" media key.
+pub const VOLUME_UP: u16 = 115;
+/// Linux key code of the "volume down" media key.
+pub const VOLUME_DOWN: u16 = 114;
+
+/// One input event record is a `timeval` (16 bytes) plus type, code and value.
+pub const EVENT_SIZE: usize = 24;
+
+/// `EV_KEY` — the only event type this module reports.
+const EV_KEY: u16 = 0x01;
+
+/// An input device the kernel offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputDevice {
+    pub name: String,
+    /// The event node's name (`event20`) — the thing to read. `None` for a device the
+    /// kernel gives no event node (a pure LED or power-button node, say).
+    pub event: Option<String>,
+    /// Every key code the device **declares**, in ascending order.
+    pub keys: Vec<u16>,
+}
+
+impl InputDevice {
+    /// The path to read, e.g. `/dev/input/event20`.
+    pub fn node(&self) -> Option<String> {
+        self.event
+            .as_ref()
+            .map(|event| format!("/dev/input/{event}"))
+    }
+
+    /// Whether the device declares this key code. Necessary, never sufficient: see the
+    /// module docs — the declaration is the descriptor's menu, and the firmware picks.
+    pub fn declares(&self, code: u16) -> bool {
+        self.keys.binary_search(&code).is_ok()
+    }
+}
+
+/// What the kernel says about one key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyState {
+    Released,
+    Pressed,
+    /// Held: the kernel repeats a key ~every 100 ms while the button stays down.
+    ///
+    /// It is told apart from a real press because a **press is an edge** here exactly as it
+    /// is at the handlebar (measured on the Click pucks: one tap is 3–4 frames). Shifting on
+    /// a repeat would turn one hold into a run through the gears.
+    Repeat,
+}
+
+/// One key event of an input device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyEvent {
+    pub code: u16,
+    pub state: KeyState,
+}
+
+/// Every input device the kernel lists. Empty where there is no such list (not Linux).
+pub fn read() -> Vec<InputDevice> {
+    std::fs::read_to_string(PROC_DEVICES)
+        .map(|text| parse(&text))
+        .unwrap_or_default()
+}
+
+/// The first device whose name contains `wanted` (case-insensitive), as the config names it.
+///
+/// A substring, not an equality: the kernel's name for a Bluetooth remote is the device's own
+/// (`QXS-001 Keyboard`, with the kernel's ` Keyboard` appended), and a rider writing the config
+/// by hand should not have to reproduce that exactly.
+pub fn find<'a>(devices: &'a [InputDevice], wanted: &str) -> Option<&'a InputDevice> {
+    let needle = wanted.trim().to_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    devices
+        .iter()
+        .find(|device| device.name.to_lowercase().contains(&needle))
+}
+
+/// Parse `/proc/bus/input/devices`.
+///
+/// Devices are blank-line separated blocks; a block without a name is not a device.
+pub fn parse(text: &str) -> Vec<InputDevice> {
+    let mut devices = Vec::new();
+    for block in text.split("\n\n") {
+        let mut name = None;
+        let mut event = None;
+        let mut keys = Vec::new();
+        for line in block.lines() {
+            if let Some(value) = line.strip_prefix("N: Name=") {
+                name = Some(value.trim().trim_matches('"').to_string());
+            } else if let Some(value) = line.strip_prefix("H: Handlers=") {
+                event = value
+                    .split_whitespace()
+                    .find(|token| token.starts_with("event"))
+                    .map(str::to_string);
+            } else if let Some(value) = line.strip_prefix("B: KEY=") {
+                keys = key_codes(value);
+            }
+        }
+        if let Some(name) = name {
+            devices.push(InputDevice { name, event, keys });
+        }
+    }
+    devices
+}
+
+/// The key codes in a `B: KEY=` bitmap line.
+///
+/// The line is a run of 64-bit words in hex, **most significant word first**, with the high
+/// word's leading zeros dropped — so the words have to be reversed before a code can be
+/// looked up (`ESC` is bit 1 of the *last* word, which is what pins the order), and their
+/// number must not be assumed: a keyboard declares ten, a mouse one or two.
+fn key_codes(bitmap: &str) -> Vec<u16> {
+    let mut codes = Vec::new();
+    for (index, word) in bitmap.split_whitespace().rev().enumerate() {
+        let Ok(bits) = u64::from_str_radix(word, 16) else {
+            continue;
+        };
+        for bit in 0..64 {
+            if bits >> bit & 1 == 1 {
+                codes.push((index * 64 + bit) as u16);
+            }
+        }
+    }
+    codes
+}
+
+/// Which way a key code shifts: `up` is `+1` gear, `down` is `-1`, anything else nothing.
+///
+/// The two codes come from the config because the buttons of such a remote are whatever its
+/// firmware made them — and the whole point of the Device Information in the log is that
+/// this is *measured*, not assumed.
+pub fn direction(code: u16, up: u16, down: u16) -> Option<i32> {
+    if code == up {
+        Some(1)
+    } else if code == down {
+        Some(-1)
+    } else {
+        None
+    }
+}
+
+/// Decode one `input_event` record. `None` for every other event type.
+pub fn decode_event(record: &[u8]) -> Option<KeyEvent> {
+    if record.len() < EVENT_SIZE {
+        return None;
+    }
+    let kind = u16::from_ne_bytes([record[16], record[17]]);
+    if kind != EV_KEY {
+        return None;
+    }
+    let code = u16::from_ne_bytes([record[18], record[19]]);
+    let value = i32::from_ne_bytes([record[20], record[21], record[22], record[23]]);
+    let state = match value {
+        0 => KeyState::Released,
+        1 => KeyState::Pressed,
+        _ => KeyState::Repeat,
+    };
+    Some(KeyEvent { code, state })
+}
+
+/// Open one input device, optionally **exclusively**.
+///
+/// Exclusivity is `EVIOCGRAB`: while it holds, this process is the only one the kernel
+/// delivers the device's events to, so the desktop stops seeing the remote's keys — the
+/// difference between a shift and a shift that also turns the volume up. The grab ends when
+/// the file is closed, which is why the caller keeps it for the whole read loop and not for
+/// the length of a call.
+///
+/// The ioctl is called through a hand-written declaration rather than a new `libc`
+/// dependency: it is one call, and the crate's dependency list stays as short as the rest of
+/// this app keeps it.
+pub fn open(node: &str, exclusive: bool) -> std::io::Result<std::fs::File> {
+    let file = std::fs::File::open(node)?;
+    if exclusive {
+        #[cfg(target_os = "linux")]
+        grab::exclusive(&file, true)?;
+    }
+    Ok(file)
+}
+
+/// `EVIOCGRAB` — the two lines of FFI this module needs.
+#[cfg(target_os = "linux")]
+mod grab {
+    use std::os::fd::AsRawFd;
+
+    unsafe extern "C" {
+        fn ioctl(
+            fd: std::os::raw::c_int,
+            request: std::os::raw::c_ulong,
+            ...
+        ) -> std::os::raw::c_int;
+    }
+
+    /// `_IOW('E', 0x90, int)`, as the kernel's `input.h` spells it on the platforms this
+    /// app runs on.
+    const EVIOCGRAB: std::os::raw::c_ulong = 0x4004_4590;
+
+    /// Take the device, or give it back.
+    pub fn exclusive(file: &std::fs::File, on: bool) -> std::io::Result<()> {
+        let arg: std::os::raw::c_int = on as std::os::raw::c_int;
+        // SAFETY: the fd is open for as long as `file` lives, and `EVIOCGRAB` takes an int.
+        let result = unsafe { ioctl(file.as_raw_fd(), EVIOCGRAB, arg) };
+        if result < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+/// Linux errno values this module names, so the app can tell *"you may not"* apart from
+/// *"someone else already has it"*. The first is a missing udev rule, the second is usually a
+/// second copy of rustbike — and telling a rider to join the `input` group for a device that is
+/// merely busy sends them to change their system for nothing (this app's own first wording did
+/// exactly that).
+const EACCES: i32 = 13;
+const EBUSY: i32 = 16;
+
+/// What the configured remote would do **right now**.
+///
+/// Decided in one place so the settings page and the ride's log cannot disagree about the same
+/// device: a page that says "ready" while the ride reports "cannot read" is worse than no
+/// display at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Readiness {
+    /// No device is configured: the Click pucks are the shifter.
+    Off,
+    /// Nothing in the kernel's list matches the configured name.
+    Missing,
+    /// The device is listed but has no event node to read.
+    NoNode,
+    /// The node exists and this process is not allowed to open it.
+    Denied(String),
+    /// Another process holds the device **exclusively** — most often a second copy of this app,
+    /// because nothing else grabs it.
+    Busy(String),
+    /// Something else went wrong, in the kernel's own words.
+    Refused(String),
+    /// Readable, at this node.
+    Ready(String),
+}
+
+impl Readiness {
+    /// Whether the ride would get the device.
+    pub fn usable(&self) -> bool {
+        matches!(self, Self::Ready(_))
+    }
+
+    /// The one sentence the page and the log both use. Short on purpose: it sits in the form's
+    /// control column, and a line that runs past it takes the page past the window's edge.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Off => "no remote chosen".into(),
+            Self::Missing => "not in the kernel's list - is it awake?".into(),
+            Self::NoNode => "the device has no event node".into(),
+            Self::Denied(node) => {
+                format!("not allowed to read {node} - udev `uaccess` or `input` group")
+            }
+            Self::Busy(node) => format!("{node} is held by another process - a second rustbike?"),
+            Self::Refused(reason) => format!("cannot be opened: {reason}"),
+            Self::Ready(node) => format!("ready - {node}"),
+        }
+    }
+}
+
+/// What the configured device would do now.
+///
+/// The exclusivity is **tried and given straight back**: the open is what answers "can this
+/// process read it, and does anyone else hold it", and the file is dropped again on the way out,
+/// so a page asking the question does not lock the device for the ride that is about to start.
+pub fn readiness(devices: &[InputDevice], wanted: &str) -> Readiness {
+    if wanted.trim().is_empty() {
+        return Readiness::Off;
+    }
+    let Some(device) = find(devices, wanted) else {
+        return Readiness::Missing;
+    };
+    let Some(node) = device.node() else {
+        return Readiness::NoNode;
+    };
+    match open(&node, true) {
+        Ok(file) => {
+            drop(file);
+            Readiness::Ready(node)
+        }
+        Err(err) => classify(&err, &node),
+    }
+}
+
+/// How an open failure is explained — the same wording everywhere.
+pub fn classify(err: &std::io::Error, node: &str) -> Readiness {
+    match err.raw_os_error() {
+        Some(EACCES) => Readiness::Denied(node.to_string()),
+        Some(EBUSY) => Readiness::Busy(node.to_string()),
+        _ => Readiness::Refused(err.to_string()),
+    }
+}
+
+/// Read key events off an open device until the receiver goes away.
+///
+/// Blocking by design, so it belongs on its own thread: the caller stops it by dropping the
+/// [`mpsc::Receiver`], which makes the `send` fail and the loop return. A read error ends it
+/// too — a device that goes away (the remote sleeps, the link drops) also takes its event
+/// node with it, and that is the moment the app has to say so rather than go quiet.
+pub fn follow(mut file: std::fs::File, events: mpsc::Sender<KeyEvent>) {
+    use std::io::Read;
+
+    let mut record = [0u8; EVENT_SIZE];
+    loop {
+        if file.read_exact(&mut record).is_err() {
+            return;
+        }
+        if let Some(event) = decode_event(&record)
+            && events.send(event).is_err()
+        {
+            return;
+        }
+    }
+}
+
+/// The handlebar remote, when the config names one — a device the **kernel** already reads.
+///
+/// Not every button on the bike arrives over BLE. The remote measured for this app is a
+/// Classic-Bluetooth HID keyboard ([`crate::input`] has the measurement), and the app's whole
+/// part is to read its key codes and hand the direction to the shifter — exactly what the
+/// keyboard's own shift keys do. The device is matched by the **name the kernel gives it**,
+/// because its event node moves with every reconnect (`event20` when it was measured).
+///
+/// A press is an edge here as much as at the handlebar: the kernel repeats a held key about
+/// every 100 ms while the button stays down, and shifting on a repeat would run the rider
+/// through the gears with their thumb resting on the key. Only `Pressed` shifts.
+pub struct Remote {
+    /// How the device is called in the log.
+    pub label: String,
+    events: std::sync::mpsc::Receiver<KeyEvent>,
+    up: u16,
+    down: u16,
+}
+
+impl Remote {
+    /// Start reading the input device the config names, if it is here.
+    ///
+    /// `None` when no device is configured — nothing about a ride should change because a
+    /// remote happens to be lying on the desk. A device that *is* configured but missing,
+    /// unreadable or not grabbable is reported on stdout and nowhere else, which is the honest
+    /// place for it: the ride runs (the pucks still shift), and a rider who named a device is
+    /// the one who needs to know why its keys do nothing.
+    pub fn start(config: &crate::config::Config) -> Option<Self> {
+        let wanted = config.devices.shifter_name.trim().to_lowercase();
+        if wanted.is_empty() {
+            return None;
+        }
+        let devices = read();
+        let Some(device) = find(&devices, &wanted) else {
+            println!(
+                "remote: no input device matches {:?} - is it awake and connected? \
+                 (/proc/bus/input/devices)",
+                config.devices.shifter_name
+            );
+            return None;
+        };
+        let label = device.name.clone();
+        let Some(node) = device.node() else {
+            println!("remote: {label} has no event node to read");
+            return None;
+        };
+        let exclusive = config.devices.shifter_grab;
+        match open(&node, exclusive) {
+            Ok(file) => {
+                let (sender, events) = std::sync::mpsc::channel();
+                std::thread::spawn(move || follow(file, sender));
+                println!(
+                    "remote: {label} ({node}){}{} - key {} up, key {} down",
+                    if exclusive { ", exclusive" } else { ", shared" },
+                    if exclusive {
+                        " (the desktop does not see its keys)"
+                    } else {
+                        " (the desktop sees its keys too)"
+                    },
+                    config.devices.shifter_up_key,
+                    config.devices.shifter_down_key
+                );
+                Some(Self {
+                    label,
+                    events,
+                    up: config.devices.shifter_up_key,
+                    down: config.devices.shifter_down_key,
+                })
+            }
+            Err(err) => {
+                // Classified, not guessed: a forbidden device and a busy one have different
+                // fixes, and the first wording here sent a rider to change their udev setup for a
+                // node that a second copy of the app was holding exclusively.
+                println!("remote: {}", classify(&err, &node).text());
+                None
+            }
+        }
+    }
+
+    /// The direction the remote asked for since the last frame, if any.
+    ///
+    /// Drains the channel, so one frame sees each press once, and only the **edges** count.
+    /// A code that is neither of the two configured ones is said out loud once: a remote whose
+    /// buttons send a code nobody expected must not look like a remote that is dead.
+    pub fn direction(&mut self) -> Option<i32> {
+        let mut asked = None;
+        while let Ok(event) = self.events.try_recv() {
+            if event.state != KeyState::Pressed {
+                continue;
+            }
+            match direction(event.code, self.up, self.down) {
+                Some(direction) => asked = Some(direction),
+                None => println!(
+                    "remote: {} pressed key {} - no gear is on that key",
+                    self.label, event.code
+                ),
+            }
+        }
+        asked
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Config;
+
+    /// The real block of the remote measured on 2026-10-31, as the kernel wrote it.
+    const REMOTE: &str = "\
+I: Bus=0005 Vendor=05d6 Product=000a Version=0240
+N: Name=\"QXS-001 Keyboard\"
+P: Phys=f4:28:9d:ae:1a:6e
+S: Sysfs=/devices/virtual/misc/uhid/0005:05D6:000A.0009/input/input34
+U: Uniq=0b:a2:a9:73:4c:33
+H: Handlers=sysrq kbd leds event20 
+B: PROP=0
+B: EV=12001f
+B: KEY=3f00733fff 0 0 483ffff17aff32d bfd4444600000000 1 130ff38b17d000 677bfad9415fed 619ed69200004400 140040030000002
+B: REL=1040
+B: ABS=100000000
+B: MSC=10
+B: LED=1f
+";
+
+    /// A real device with a shorter key map: three words, and the order they are printed in
+    /// is what the parse has to undo (`KEY_POWER` = 116 = bit 52 of the *middle* word).
+    const POWER: &str = "\
+I: Bus=0019 Vendor=0000 Product=0001 Version=0000
+N: Name=\"Power Button\"
+P: Phys=PNP0C0C/button/input0
+S: Sysfs=/devices/platform/PNP0C0C:00/input/input0
+U: Uniq=
+H: Handlers=kbd event0 
+B: PROP=0
+B: EV=3
+B: KEY=8000 10000000000000 0
+";
+
+    /// … and one with **no** key line at all (a real device: the PC speaker).
+    const SPEAKER: &str = "\
+I: Bus=0010 Vendor=001f Product=0001 Version=0100
+N: Name=\"PC Speaker\"
+P: Phys=isa0061/input0
+S: Sysfs=/devices/platform/pcspkr/input/input21
+U: Uniq=
+H: Handlers=kbd event4 
+B: PROP=0
+B: EV=40001
+B: SND=6
+";
+
+    #[test]
+    fn a_device_is_its_name_its_event_node_and_its_keys() {
+        let devices = parse(&format!("{REMOTE}\n{POWER}\n{SPEAKER}"));
+        assert_eq!(devices.len(), 3);
+
+        let remote = &devices[0];
+        assert_eq!(remote.name, "QXS-001 Keyboard");
+        assert_eq!(remote.event.as_deref(), Some("event20"));
+        assert_eq!(remote.node().as_deref(), Some("/dev/input/event20"));
+
+        // 116 = KEY_POWER, 143 = KEY_WAKEUP on a three-word map.
+        assert_eq!(devices[1].keys, vec![116, 143]);
+        assert_eq!(devices[1].event.as_deref(), Some("event0"));
+
+        assert!(devices[2].keys.is_empty());
+        assert_eq!(devices[2].event.as_deref(), Some("event4"));
+    }
+
+    #[test]
+    fn a_block_without_a_name_is_not_a_device() {
+        assert!(parse("I: Bus=0005\nB: KEY=1\n\n").is_empty());
+    }
+
+    #[test]
+    fn the_bitmap_is_read_least_significant_word_first() {
+        // The order is the whole risk in this parse: reading the words the way they are
+        // printed shifts every code by a word, and the keyboard template still decodes to
+        // plausible keys (the same trap as Indoor Bike Data's inverted "more data" bit).
+        let remote = &parse(REMOTE)[0];
+        for code in [1, 28, 103, 108, 113, VOLUME_DOWN, VOLUME_UP, 163, 164, 165] {
+            assert!(remote.declares(code), "code {code} should be declared");
+        }
+        for code in [57, 183, 184] {
+            assert!(!remote.declares(code), "code {code} should not be declared");
+        }
+        assert!(remote.keys.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    /// One `input_event` record as the kernel writes it (native layout, 24 bytes).
+    fn record(kind: u16, code: u16, value: i32) -> [u8; EVENT_SIZE] {
+        let mut bytes = [0u8; EVENT_SIZE];
+        bytes[16..18].copy_from_slice(&kind.to_ne_bytes());
+        bytes[18..20].copy_from_slice(&code.to_ne_bytes());
+        bytes[20..24].copy_from_slice(&value.to_ne_bytes());
+        bytes
+    }
+
+    #[test]
+    fn a_record_is_a_key_its_state_and_nothing_else() {
+        assert_eq!(
+            decode_event(&record(EV_KEY, VOLUME_UP, 1)),
+            Some(KeyEvent {
+                code: VOLUME_UP,
+                state: KeyState::Pressed
+            })
+        );
+        assert_eq!(
+            decode_event(&record(EV_KEY, VOLUME_UP, 0)),
+            Some(KeyEvent {
+                code: VOLUME_UP,
+                state: KeyState::Released
+            })
+        );
+        // 2 is the kernel's autorepeat: held, not a new press.
+        assert_eq!(
+            decode_event(&record(EV_KEY, VOLUME_UP, 2)),
+            Some(KeyEvent {
+                code: VOLUME_UP,
+                state: KeyState::Repeat
+            })
+        );
+        // A relative move is not a key, and a short read is not an event.
+        assert_eq!(decode_event(&record(0x02, 0, 1)), None);
+        assert_eq!(decode_event(&[0u8; 8]), None);
+    }
+
+    #[test]
+    fn the_direction_comes_from_the_configured_codes() {
+        assert_eq!(direction(VOLUME_UP, VOLUME_UP, VOLUME_DOWN), Some(1));
+        assert_eq!(direction(VOLUME_DOWN, VOLUME_UP, VOLUME_DOWN), Some(-1));
+        assert_eq!(direction(113, VOLUME_UP, VOLUME_DOWN), None);
+        // Re-using one code for both directions is nonsense, but not a panic.
+        assert_eq!(direction(VOLUME_UP, VOLUME_UP, VOLUME_UP), Some(1));
+    }
+
+    /// The two failures a rider actually hits are told apart, because their fixes are different
+    /// things: a missing permission is a udev rule, and a busy device is (in practice) a second
+    /// copy of this app still holding it.
+    #[test]
+    fn a_node_that_will_not_open_says_which_kind_of_trouble_it_is() {
+        let dir = std::env::temp_dir().join(format!("rustbike-readiness-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+
+        // A plain file: neither denied nor busy, and the kernel's own words are kept.
+        let plain = dir.join("plain");
+        std::fs::write(&plain, b"x").expect("plain file");
+        let refused = classify(
+            &open(plain.to_str().unwrap(), true).expect_err("not an input device"),
+            "/dev/input/event0",
+        );
+        assert!(matches!(refused, Readiness::Refused(_)), "{refused:?}");
+        assert!(
+            refused.text().starts_with("cannot be opened"),
+            "{}",
+            refused.text()
+        );
+
+        // A file this process may not read at all.
+        let secret = dir.join("secret");
+        std::fs::write(&secret, b"x").expect("write");
+        let mut perms = std::fs::metadata(&secret).expect("stat").permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o000);
+        std::fs::set_permissions(&secret, perms).expect("chmod");
+        let denied = classify(
+            &open(secret.to_str().unwrap(), false).expect_err("no read permission"),
+            "/dev/input/event20",
+        );
+        assert_eq!(denied, Readiness::Denied("/dev/input/event20".into()));
+        assert!(
+            denied.text().contains("udev"),
+            "the sentence has to name the fix: {}",
+            denied.text()
+        );
+
+        // And a device that is simply not there is not an error at all — it is the state a
+        // sleeping remote is in.
+        let devices = parse(REMOTE);
+        assert_eq!(readiness(&devices, ""), Readiness::Off);
+        assert_eq!(readiness(&devices, "other remote"), Readiness::Missing);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The grab is an ioctl, and an ioctl that silently did nothing would look exactly like a
+    /// working one until the rider's volume moved. A regular file is not an input device, so the
+    /// kernel refuses it — which is the proof that the call arrives at all.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_exclusive_open_really_asks_the_kernel() {
+        let dir = std::env::temp_dir().join(format!("rustbike-input-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("not-a-device");
+        std::fs::write(&path, b"x").expect("plain file");
+        let name = path.to_str().expect("utf-8 path");
+
+        open(name, false).expect("a plain open works");
+        assert!(
+            open(name, true).is_err(),
+            "EVIOCGRAB has to reach the kernel and be refused here"
+        );
+        assert!(open("/dev/input/rustbike-not-a-device", false).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_device_is_found_by_a_part_of_its_name() {
+        let devices = parse(&format!("{REMOTE}\n{POWER}"));
+        assert_eq!(
+            find(&devices, "QXS-001").map(|d| d.name.as_str()),
+            Some("QXS-001 Keyboard")
+        );
+        assert_eq!(
+            find(&devices, "qxs").map(|d| d.name.as_str()),
+            Some("QXS-001 Keyboard")
+        );
+        // The name the *kernel* adds (" Keyboard") must not have to be typed out.
+        assert_eq!(
+            find(&devices, "qxs-001 keyboard").map(|d| d.name.as_str()),
+            Some("QXS-001 Keyboard")
+        );
+        assert!(
+            find(&devices, "  ").is_none(),
+            "an empty name finds nothing"
+        );
+        assert!(find(&devices, "no such remote").is_none());
+    }
+
+    #[test]
+    fn reading_the_machine_lists_this_machines_devices() {
+        // Not an assertion about the hardware: `read()` has to survive a missing file
+        // (another platform, a sandbox) and every device it lists has a name.
+        for device in read() {
+            assert!(!device.name.is_empty());
+        }
+    }
+
+    /// The remote is a keyboard to the kernel, so **its repeats are not presses**: the kernel
+    /// repeats a held key about every 100 ms, and shifting on a repeat would run the rider through
+    /// the gears with their thumb resting on the button — the same rule the puck frames are held to.
+    #[test]
+    fn the_remote_shifts_on_a_press_and_not_on_the_repeat() {
+        use crate::input::KeyState::{Pressed, Released, Repeat};
+
+        let (sender, events) = std::sync::mpsc::channel();
+        let mut remote = Remote {
+            label: "QXS-001 Keyboard".into(),
+            events,
+            up: crate::input::VOLUME_UP,
+            down: crate::input::VOLUME_DOWN,
+        };
+        let press = |code, state| crate::input::KeyEvent { code, state };
+
+        sender
+            .send(press(crate::input::VOLUME_UP, Pressed))
+            .unwrap();
+        assert_eq!(remote.direction(), Some(1), "a press shifts up");
+        assert_eq!(remote.direction(), None, "and only once");
+
+        sender.send(press(crate::input::VOLUME_UP, Repeat)).unwrap();
+        assert_eq!(remote.direction(), None, "a held key is the same press");
+
+        sender
+            .send(press(crate::input::VOLUME_UP, Released))
+            .unwrap();
+        assert_eq!(remote.direction(), None, "letting go shifts nothing");
+
+        sender
+            .send(press(crate::input::VOLUME_DOWN, Pressed))
+            .unwrap();
+        assert_eq!(remote.direction(), Some(-1), "the other key shifts down");
+
+        // A button that is not a gear is not a gear: the remote sends five codes, and only the two
+        // the config names may touch the shifting.
+        sender.send(press(164, Pressed)).unwrap();
+        assert_eq!(remote.direction(), None, "play/pause is not a gear");
+
+        // Several presses in one frame's worth: the last one wins, and the queue is drained (a
+        // channel that is only read once per press would keep handing the same direction back).
+        sender
+            .send(press(crate::input::VOLUME_UP, Pressed))
+            .unwrap();
+        sender
+            .send(press(crate::input::VOLUME_UP, Released))
+            .unwrap();
+        sender
+            .send(press(crate::input::VOLUME_DOWN, Pressed))
+            .unwrap();
+        assert_eq!(remote.direction(), Some(-1));
+        assert_eq!(remote.direction(), None, "the queue is empty again");
+    }
+
+    /// Off unless a device is named: a ride must not change because a remote is lying on the desk.
+    #[test]
+    fn no_remote_is_started_without_a_name() {
+        assert!(Remote::start(&Config::default()).is_none());
+        assert!(Config::default().devices.shifter_name.is_empty());
+    }
+}

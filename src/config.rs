@@ -21,6 +21,7 @@ pub struct Config {
     pub shifting: Shifting,
     pub heartrate: HeartRate,
     pub ble: Ble,
+    pub devices: Devices,
     pub record: Record,
     pub ui: Ui,
     pub paths: Paths,
@@ -258,7 +259,20 @@ impl Config {
              wheel_m = {}   # m per crank turn = gear ratio x this (measured on this trainer)\n\
              bike_m = {}   # your bike's m per crank turn, for the hint in the log\n\
              send_on_connect = {}   # RideOn handshake + start gear on connect\n\
+             gear_resistance_pct = {}   # % gradient per gear - the trainer ignores our gear ratios\n\
              pucks = \"{}\"   # right | left | both (Click v2: \"right\" is the reliable one)\n\
+             \n\
+             [devices]   # a handlebar remote the kernel already understands (not BLE)\n\
+             shifter_name = \"{}\"   # input device name (substring); empty = Click pucks only\n\
+             shifter_up_key = {}   # Linux key code: 115 = volume up, 163 = next track\n\
+             shifter_down_key = {}   # 114 = volume down, 165 = previous track\n\
+             shifter_grab = {}   # take the device exclusively, so the desktop stays quiet\n\
+             \n\
+             [devices.roles]   # which Bluetooth device does which job - set on the settings page\n\
+             # trainer = \"AA:BB:CC:DD:EE:FF\"   # the ride's trainer\n\
+             # strap = \"AA:BB:CC:DD:EE:FF\"   # the heart-rate strap\n\
+             # controller = \"AA:BB:CC:DD:EE:FF\"   # a Zwift Click puck\n\
+             # commented out on purpose: with no assignment the device is found by name as before\n\
              \n\
              [nav]\n\
              enabled = {}   # start in the navigation view (map turns with the course)\n\
@@ -338,7 +352,12 @@ impl Config {
             d.shifting.wheel_m,
             d.shifting.bike_m,
             d.shifting.send_on_connect,
+            d.shifting.gear_resistance_pct,
             d.shifting.pucks.as_str(),
+            d.devices.shifter_name,
+            d.devices.shifter_up_key,
+            d.devices.shifter_down_key,
+            d.devices.shifter_grab,
             d.nav.enabled,
             d.nav.zoom,
             d.nav.heading_window_m,
@@ -648,6 +667,9 @@ impl Surface {
         crate::ride::Resistance {
             difficulty,
             surface_pct,
+            // The gear is the app's own business (the trainer does not take our ratios), so a
+            // surface never carries one.
+            gear_pct: 0.0,
         }
     }
 
@@ -729,6 +751,12 @@ pub struct Shifting {
     pub send_on_connect: bool,
     /// Which Zwift Click v2 shell to connect.
     pub pucks: PuckMode,
+    /// Extra gradient per gear step, in percent — how a shift is made **felt**.
+    ///
+    /// The trainer does not apply the gear ratios this app sends (measured 2026-10-31), so a gear is
+    /// sent as a constant extra gradient instead: `0.4` makes a step worth 0.4 % of slope, the
+    /// starting gear is the neutral point, and `0` leaves the gear as a number in the log only.
+    pub gear_resistance_pct: f64,
 }
 
 impl Default for Shifting {
@@ -742,6 +770,10 @@ impl Default for Shifting {
             default_gear: 8,
             send_on_connect: true,
             pucks: PuckMode::default(),
+            // Measured against this rider's own calibration: 1.4 % of extra gradient (his gravel
+            // setting) cost him 3.1 km/h and 8 rpm, so a gear step of 0.4 % is felt without being
+            // a kick. Tune it to taste; the ride logs what each gear is worth.
+            gear_resistance_pct: 0.4,
         }
     }
 }
@@ -808,6 +840,64 @@ impl Default for Ble {
             connect_timeout_secs: 20,
             data_timeout_secs: 10,
             reconnect_peers: true,
+        }
+    }
+}
+
+/// Which Bluetooth device fills which role, by **address**.
+///
+/// A device a scan found is remembered by its address rather than its name: the address is what
+/// BlueZ needs to reach it without scanning for it again, and a name is neither unique nor always
+/// present. An empty value (or a missing key) means "find this one by name", which is how the app
+/// looked for its devices before there was a list — so a config written earlier keeps working.
+pub type Roles = std::collections::BTreeMap<String, String>;
+
+/// The rider's own hardware that the kernel understands — a handlebar remote.
+///
+/// Not every button on the bike arrives over BLE. The remote measured for this app
+/// ("QXS-001", 2026-10-31) is a **Classic-Bluetooth HID keyboard**: it offers AVRCP,
+/// Handsfree and HID over BR/EDR and **no** GATT service at all, so `btleplug` cannot see a
+/// single button of it. The desktop pairs it, `hidp` turns it into an ordinary input device
+/// and the kernel hands out its key events — which is what [`crate::input`] reads.
+///
+/// The device is named, not numbered: its event node was `event20` when it was measured and
+/// moves with every reconnect, while the name the kernel gives it stays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Devices {
+    /// The input device to read for shifting, matched against the kernel's name
+    /// (case-insensitive substring). Empty = no remote; the Click pucks are the only shifter.
+    pub shifter_name: String,
+    /// The key code that shifts up, and the one that shifts down.
+    ///
+    /// Measured on this remote: its five buttons send `115` volume up, `114` volume down,
+    /// `163` next track, `165` previous track and `164` play/pause — the same codes any
+    /// media keyboard sends, because that is what the device is. The pair is configured
+    /// rather than guessed, since the descriptor declares a whole keyboard template.
+    pub shifter_up_key: u16,
+    pub shifter_down_key: u16,
+    /// Take the input device **exclusively** while the app runs (`EVIOCGRAB`).
+    ///
+    /// Without it the desktop sees the remote's keys as well, and a shift also moves the
+    /// system volume (or skips a track) — the ride would be audible. Grabbing means the
+    /// remote belongs to the ride for as long as it runs; the grab ends with the process.
+    pub shifter_grab: bool,
+    /// Which Bluetooth device does which job — `[devices.roles]`, keyed by role name
+    /// ([`crate::ble::Role::as_str`]) and valued with the device's Bluetooth address.
+    pub roles: Roles,
+}
+
+impl Default for Devices {
+    fn default() -> Self {
+        Self {
+            // Off unless the rider names a device: nothing about a ride should change
+            // because a remote happens to be lying on the desk.
+            shifter_name: String::new(),
+            shifter_up_key: crate::input::VOLUME_UP,
+            shifter_down_key: crate::input::VOLUME_DOWN,
+            shifter_grab: true,
+            // Nothing assigned: the app looks for its devices the way it always did.
+            roles: Roles::default(),
         }
     }
 }
@@ -1386,5 +1476,28 @@ mod tests {
             .to_path_buf();
         assert_eq!(expand_tilde("~/x/y"), home.join("x/y"));
         assert_eq!(expand_tilde("/abs/path"), PathBuf::from("/abs/path"));
+    }
+
+    /// The `[devices]` block has to be in the template, and it has to name the codes:
+    /// a rider cannot guess that "next track" is 163, and the file is the only place the
+    /// two codes are written down. The whole block also has to parse back into the defaults,
+    /// or the first start writes a file the second start refuses.
+    #[test]
+    fn the_template_carries_the_device_keys_and_they_parse_back() {
+        let text = Config::template();
+        for line in [
+            "[devices]",
+            "shifter_name = \"\"   # input device name (substring); empty = Click pucks only",
+            "shifter_up_key = 115",
+            "shifter_down_key = 114",
+            "shifter_grab = true",
+        ] {
+            assert!(text.contains(line), "missing from the template: {line}");
+        }
+        let back: Config = toml::from_str(&text).expect("the template parses");
+        assert_eq!(back.devices, Devices::default());
+        // And the feature is off until a device is named: a ride must not change because a
+        // remote happens to be lying on the desk.
+        assert!(back.devices.shifter_name.is_empty());
     }
 }

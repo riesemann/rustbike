@@ -5,6 +5,7 @@
 //! proved the projection, the tile path and the tilted navigation view.
 
 pub mod arcade;
+pub mod connect;
 pub mod dialog;
 pub mod distance;
 pub mod glider;

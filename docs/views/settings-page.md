@@ -6,9 +6,36 @@ up down the page.
 
 <!-- screenshot: docs/views/screenshots/settings-page.png -->
 
-**The groups** are *Rider*, *What the ride costs*, *Display*, *Gearing*, *Routes* and *MQTT
-(Home Assistant)*. What each field means, and every key that is **not** on this page, is in
-[Configuration](../configuration.md) — this page only says how the form behaves.
+**The groups** are *Rider*, *What the ride costs*, *Display*, *Gearing*, *Bluetooth devices*,
+*Handlebar remote*, *Routes* and *MQTT (Home Assistant)*. What each field means, and every key that is
+**not** on this page, is in [Configuration](../configuration.md) — this page only says how the form
+behaves.
+
+**Bluetooth devices** is the one group that is not a form: *scan* starts a bounded scan (as long as
+`[ble] scan_timeout_secs`, four seconds by default) and lists what the radio sees — name, address and
+signal strength, one line per device. Under each device stand the purposes it can actually serve, read from what
+it advertises — *trainer* for FTMS, *strap* for the Heart Rate service, *pucks* for Zwift's controller
+record — and a device that serves nothing this app has (a headset, a phone, the handlebar remote) says
+*no purpose this app can use* rather than offering one that could never work. Pressing a purpose
+assigns the device to it; pressing the one it already has takes the purpose away again. One device serves one purpose, and an assignment is stored as the
+device's **address**, so the app reaches it without searching for it by name.
+
+Three habits make that safe to use: nothing on this page scans by itself (a device switched on while
+the page is open shows up on the next press), nothing scans while a ride is running (the ride owns the
+radio then), and a device that is switched off **stays on the list** — its row says *not in range*
+instead of disappearing, because "is the trainer still properly assigned?" is the question this page
+gets opened to answer. An assignment is written by `s` like every other field, and it replaces the name
+search in `[trainer]`/`[heartrate]` for that role: **an assigned device that is not in the scan leaves
+the role empty** — the app waits (and says so in the log) rather than connecting a different device
+than the one you named.
+
+Two things the list will not show:
+
+* a device that only advertises after it is touched (a Click shell sleeps until a paddle is pressed)
+  may need a higher `scan_timeout_secs`, or a second press of *scan*;
+* the kernel's own input devices — a handlebar remote — are **not** here: they are not Bluetooth
+  peripherals, they are a keyboard as far as the system is concerned. They live in *Handlebar remote*,
+  one group further down.
 
 **Importing routes happens here.** The *Import routes* button in the foot of the page — or `i` —
 copies every route file out of the configured import directory that the library does not have yet,
@@ -33,7 +60,16 @@ The foot is split like the home screen's: **Save (s)** on the left (what this pa
 
 * **`s` (or the Save button) writes what you changed** — one line at a time, and only the lines
   whose value you moved. Every other line, including its comment, is left exactly as it was.
-* The footnote at the bottom left names the file it writes.
+* The footnote at the bottom left names the file it writes — and, under it, what the page last
+  **did**: what was saved, what a key capture heard, and the reminder that something is still
+  unsaved (*unsaved changes - s writes them, esc leaves them alone*). That answer belongs in the foot
+  with the buttons that produced it, small, not in the form above the Save button, where it reads as
+  another field of the form.
+* The line **always says what is true now**: a `saved mqtt.enabled` is replaced by the unsaved reminder
+  the moment the draft moves again, because a line about a save that the next edit has overtaken is a
+  line about a state the page is not in any more. A **fault** stays until an action replaces it — the
+  rider does not undo an error by typing. The saved line names the **keys** it wrote, not the file: the
+  footnote beside it already names the file.
 * Leave with `esc` and unsaved changes are *not* written; the status line says so before you do.
 * A change is in effect for the **next** ride, without restarting the app. The ride view keeps
   working from the copy it started with.

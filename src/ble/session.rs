@@ -20,7 +20,8 @@ use crate::ble::shift::{Controller as ShiftController, Ignored, Press, RepeatLog
 use crate::ble::zwift::ControllerKind;
 use crate::ble::{
     Ble, Command, DeviceInfo, Event, Role, SessionInfo, Target, ble_config, controller_label,
-    pick_controllers, pick_shifter, pick_strap, pick_trainer, shift_controller, uuids, zwift,
+    pick_assigned, pick_controllers, pick_role, pick_shifter, pick_strap, pick_trainer,
+    shift_controller, uuids, zwift,
 };
 use crate::config::{Config, PuckMode};
 use crate::ride::Inputs;
@@ -77,6 +78,10 @@ pub struct Session {
     devices: Vec<DeviceInfo>,
     trainer_match: String,
     hr_match: String,
+    /// Which device the rider assigned to which role ([`crate::config::Roles`]), by address.
+    ///
+    /// An assignment *replaces* the name search for that role — see [`Session::connect_group`].
+    roles: crate::config::Roles,
     connect_hr: bool,
     send_on_connect: bool,
     /// Which Click v2 shell(s) to connect.
@@ -107,6 +112,18 @@ pub struct Session {
     shell_missing: bool,
     /// Start-up rescans spent on a shell that was not there yet.
     rescans: u32,
+    /// How many frames of the shifting channel's own streams have arrived. The first few are
+    /// logged and the rest are not: they come at 1 Hz and would bury the ride's own lines.
+    shift_async: usize,
+    /// Until when the shifting channel is logged in full — set on every gear change.
+    watch_channel_until: Option<Instant>,
+    /// Whether Click pucks are wanted at all.
+    ///
+    /// `false` once a handlebar remote is configured ([`crate::input`]): the remote *is* the
+    /// shifter then, and hunting for pucks costs the ride its link — every rescan tears the
+    /// session down for seconds, and the trainer is re-handshaken afterwards (measured in a ride:
+    /// one rescan every 15 s, each followed by another `RideOn + gear`).
+    pucks_wanted: bool,
     /// When a scan last started, so the automatic retry waits its turn.
     last_rescan: Option<Instant>,
     pub trainer_name: Option<String>,
@@ -132,9 +149,13 @@ impl Session {
             _runtime: runtime,
             ble,
             shifter: Shifter::new(config.shifting.default_gear),
+            shift_async: 0,
+            watch_channel_until: None,
+            pucks_wanted: config.devices.shifter_name.trim().is_empty(),
             devices: Vec::new(),
             trainer_match: config.trainer.name_match.clone(),
             hr_match: config.heartrate.name_match.clone(),
+            roles: config.devices.roles.clone(),
             connect_hr: true,
             send_on_connect: config.shifting.send_on_connect,
             pucks: config.shifting.pucks,
@@ -162,6 +183,15 @@ impl Session {
             peers: Vec::new(),
             packets: 0,
         })
+    }
+
+    /// Tell the worker whether a ride is being ridden.
+    ///
+    /// Silence from the trainer is only a fault while it is: a trainer with nobody on the bike stops
+    /// streaming on its own, and a rider standing on the start screen — or still choosing a route — must
+    /// not lose the connection for it ([`crate::ble::member_death`]).
+    pub fn set_riding(&mut self, riding: bool) {
+        self.ble.send_now(Command::Riding(riding));
     }
 
     /// The gear currently selected.
@@ -278,8 +308,14 @@ impl Session {
         if self.phase == Phase::Scanning {
             return None;
         }
+        // A remote is doing the shifting, so there is nothing to hunt for: a rescan here would
+        // tear the ride's link down every fifteen seconds for a device the rider does not have.
+        if !self.pucks_wanted {
+            return None;
+        }
         let since_last = self.last_rescan.map(|at| at.elapsed());
         if !should_rescan(
+            self.pucks_wanted,
             self.shell_missing,
             self.inputs.speed_kmh > RESCAN_MAX_KMH,
             self.rescans,
@@ -344,6 +380,40 @@ impl Session {
                     self.connect_group(out);
                 }
             }
+            Event::ShiftAnswer(answer) => {
+                // Every answer gets a line. The gear is never reported back, so this is the only
+                // place the trainer says whether it took the change — and a rider reporting
+                // "shifting does nothing" needs exactly this to be answerable.
+                out.push(SessionEvent::Note(format!(
+                    "shifting channel answered: {}",
+                    answer.describe()
+                )));
+            }
+            Event::ShiftAsync(raw) => {
+                self.shift_async += 1;
+                let watching = self
+                    .watch_channel_until
+                    .is_some_and(|until| std::time::Instant::now() < until);
+                if watching {
+                    let body = match zwift::async_pairs(&raw) {
+                        Some(pairs) => pairs_text(&pairs),
+                        None => hex(&raw),
+                    };
+                    out.push(SessionEvent::Note(format!(
+                        "shifting channel after gear {}/24: {body}",
+                        self.shifter.gear()
+                    )));
+                } else if self.shift_async <= ASYNC_LOGGED {
+                    out.push(SessionEvent::Note(format!(
+                        "shifting channel frame: {} (raw)",
+                        hex(&raw)
+                    )));
+                } else if self.shift_async == ASYNC_LOGGED + 1 {
+                    out.push(SessionEvent::Note(
+                        "shifting channel: further frames are not logged (1 Hz)".into(),
+                    ));
+                }
+            }
             Event::Connecting(id) => out.push(SessionEvent::Note(format!("connecting to {id}"))),
             Event::Connected(info) => {
                 self.trainer_name = Some(info.name.clone());
@@ -355,6 +425,21 @@ impl Session {
                     uuid: uuids::FTMS_CONTROL_POINT,
                     value: ftms::request_control(),
                 });
+                // Is the answer path even subscribed? Without `SYNC_TX` a gear change is a write
+                // into silence, and silence is exactly what "the gears count but nothing changes"
+                // looks like — so the state of that subscription is said out loud once.
+                let answers = info
+                    .subscribed
+                    .iter()
+                    .any(|uuid| *uuid == uuids::VS_INDICATE.to_string());
+                out.push(SessionEvent::Note(format!(
+                    "shifting channel answers: {}",
+                    if answers {
+                        "subscribed (the trainer's verdict is logged)"
+                    } else {
+                        "NOT subscribed - a gear change cannot be confirmed on this link"
+                    }
+                )));
                 if self.send_on_connect {
                     for frame in self.shifter.handshake() {
                         self.ble.send_now(Command::Write {
@@ -546,21 +631,52 @@ impl Session {
     }
 
     fn connect_group(&mut self, out: &mut Vec<SessionEvent>) {
-        let Some(trainer) = pick_trainer(&self.devices, &self.trainer_match) else {
-            out.push(SessionEvent::Error(
-                "no trainer found (awake and advertising FTMS?)".into(),
-            ));
+        // A device the rider *assigned* to a role replaces the name search for it — and it is the only
+        // device that may fill that role. Falling back to the name search when the assigned one is not
+        // in the scan would connect a *different* trainer (or strap) while the rider believes the app is
+        // waiting for his; the log says which device is being waited for instead.
+        let assigned = |role: Role| crate::ble::assigned_address(&self.roles, role);
+        let trainer = pick_role(&self.devices, &self.roles, Role::Trainer, || {
+            pick_trainer(&self.devices, &self.trainer_match)
+        });
+        let Some(trainer) = trainer else {
+            out.push(SessionEvent::Error(match assigned(Role::Trainer) {
+                Some(address) => {
+                    format!("the trainer assigned in the config ({address}) is not in the scan")
+                }
+                None => "no trainer found (awake and advertising FTMS?)".to_string(),
+            }));
             return;
         };
         let mut targets = vec![Target::new(trainer.id.clone(), Role::Trainer)];
         out.push(SessionEvent::Note(format!("trainer: {}", trainer.name)));
-        if self.connect_hr
-            && let Some(strap) = pick_strap(&self.devices, &self.hr_match)
-        {
-            out.push(SessionEvent::Note(format!("strap: {}", strap.name)));
-            targets.push(Target::new(strap.id.clone(), Role::Strap));
+        if self.connect_hr {
+            let strap = pick_role(&self.devices, &self.roles, Role::Strap, || {
+                pick_strap(&self.devices, &self.hr_match)
+            });
+            match strap {
+                Some(strap) => {
+                    out.push(SessionEvent::Note(format!("strap: {}", strap.name)));
+                    targets.push(Target::new(strap.id.clone(), Role::Strap));
+                }
+                None => {
+                    if let Some(address) = assigned(Role::Strap) {
+                        out.push(SessionEvent::Note(format!(
+                            "the strap assigned in the config ({address}) is not in the scan - riding without one"
+                        )));
+                    }
+                }
+            }
         }
-        let controllers = pick_shifter(pick_controllers(&self.devices, &trainer.id), self.pucks);
+        let controllers = match assigned(Role::Controller) {
+            // One shell named by the rider is the whole shifter; [`pick_shifter`] would still apply the
+            // `pucks` mode, which is a rule about *which* of a pair to take when nobody said.
+            Some(address) => pick_assigned(&self.devices, &address)
+                .filter(|device| device.zwift_controller().is_some())
+                .into_iter()
+                .collect(),
+            None => pick_shifter(pick_controllers(&self.devices, &trainer.id), self.pucks),
+        };
         // A shell that **is** in the scan is being connected, not missing: the
         // retry is for the shell that never advertised (a Click sleeps until a
         // paddle is tapped), and tearing a running connect group down to look
@@ -580,7 +696,7 @@ impl Session {
             )));
             targets.push(Target::new(controller.id.clone(), Role::Controller));
         }
-        if controllers.is_empty() {
+        if controllers.is_empty() && self.pucks_wanted {
             out.push(SessionEvent::Note(
                 "no shifter pucks in the scan - tap a Click paddle (the app scans \
                  again by itself, or press S)"
@@ -592,11 +708,42 @@ impl Session {
     }
 
     fn send_shift(&mut self, shift: &crate::ble::shift::Shift) {
+        // From here the channel is watched for a few seconds: this is the only moment at which its
+        // unnamed values can be tied to a gear.
+        self.watch_channel_until = Some(std::time::Instant::now() + CHANNEL_WATCH);
         self.ble.send_now(Command::Write {
             uuid: uuids::VS_WRITE,
             value: shift.frame.clone(),
         });
     }
+}
+
+/// How many frames of the shifting channel's own streams are logged before it goes quiet.
+const ASYNC_LOGGED: usize = 3;
+
+/// How long after a gear change every frame of the shifting channel is printed.
+///
+/// The gear is never named on any channel, so the only way to find the field that carries it is to
+/// watch what moves when it does: for these seconds the channel's own frames are logged with their
+/// key/value pairs, and one of those keys changing with the gear is the field nobody has named yet.
+const CHANNEL_WATCH: Duration = Duration::from_secs(6);
+
+/// The key/value pairs of an `ASYNC` frame as one readable line.
+fn pairs_text(pairs: &[(u8, u64)]) -> String {
+    pairs
+        .iter()
+        .map(|(key, value)| format!("{key:02X}={value}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A byte frame the way the log wants it: hex, two digits each, space separated.
+fn hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// How often a connected shell is nudged, and after how many nudges it gets the
@@ -657,12 +804,14 @@ const RESCAN_MAX_KMH: f64 = 0.5;
 /// it is waiting for has finished tears down the connect group that scan just
 /// produced.
 fn should_rescan(
+    pucks_wanted: bool,
     shell_missing: bool,
     rider_moving: bool,
     rescans: u32,
     since_last: Option<Duration>,
 ) -> bool {
-    shell_missing
+    pucks_wanted
+        && shell_missing
         && !rider_moving
         && rescans < RESCAN_ATTEMPTS
         && since_last.is_some_and(|since| since >= RESCAN_AFTER)
@@ -679,29 +828,54 @@ mod tests {
     fn a_missing_shell_is_scanned_for_again_but_never_while_riding() {
         let waited = Some(RESCAN_AFTER);
         assert!(
-            !should_rescan(true, false, 0, None),
+            !should_rescan(true, true, false, 0, None),
             "a retry without a scan age to measure from is not due — the first \
              scan is itself a scan, and tearing down the group it just started \
              is how the ride lost its trainer"
         );
         assert!(
-            should_rescan(true, false, 0, waited),
+            should_rescan(true, true, false, 0, waited),
             "the first retry is due once the scan has had its time"
         );
-        assert!(should_rescan(true, false, 1, waited));
+        assert!(should_rescan(true, true, false, 1, waited));
         assert!(
-            !should_rescan(true, true, 1, waited),
+            !should_rescan(true, true, true, 1, waited),
             "never while the rider pedals"
         );
-        assert!(!should_rescan(false, false, 1, waited), "nothing missing");
         assert!(
-            !should_rescan(true, false, RESCAN_ATTEMPTS, waited),
+            !should_rescan(true, false, false, 1, waited),
+            "nothing missing"
+        );
+        assert!(
+            !should_rescan(false, true, false, 0, waited),
+            "a remote is doing the shifting: there is no puck to hunt for, and a rescan \
+             would tear the ride's link down for nothing"
+        );
+        assert!(
+            !should_rescan(true, true, false, RESCAN_ATTEMPTS, waited),
             "the attempts are spent"
         );
         assert!(
-            !should_rescan(true, false, 1, Some(RESCAN_AFTER - Duration::from_secs(1))),
+            !should_rescan(
+                true,
+                true,
+                false,
+                1,
+                Some(RESCAN_AFTER - Duration::from_secs(1))
+            ),
             "too soon after the last scan"
         );
+    }
+
+    /// The channel's unnamed values are printed as `key=value`, because that is the form in which
+    /// a field nobody has named can be spotted changing when the gear changes.
+    #[test]
+    fn the_channels_pairs_are_printed_for_the_log() {
+        assert_eq!(
+            pairs_text(&[(0x08, 210), (0x10, 88), (0x30, 34709)]),
+            "08=210 10=88 30=34709"
+        );
+        assert_eq!(pairs_text(&[]), "");
     }
 
     /// The rhythm the sleeping shell is defended with: a nudge every five

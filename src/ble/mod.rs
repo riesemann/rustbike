@@ -12,6 +12,7 @@ pub mod cps;
 pub mod ftms;
 pub mod hrs;
 pub mod probe;
+pub mod scan;
 pub mod session;
 pub mod shift;
 pub mod uuids;
@@ -39,6 +40,11 @@ use crate::ble::ftms::{FitnessMachineFeature, IndoorBikeData, SupportedRange};
 pub struct DeviceInfo {
     pub id: String,
     pub name: String,
+    /// The Bluetooth address (`AA:BB:CC:DD:EE:FF`).
+    ///
+    /// Unlike [`DeviceInfo::id`] — a D-Bus path on Linux (`hci0/dev_D7_20_...`) — this is the thing a
+    /// rider can recognise and a config can hold, and it is what the settings page assigns to a role.
+    pub address: String,
     pub rssi: Option<i16>,
     /// Advertised service UUIDs, 16-bit ones in short form.
     pub services: Vec<String>,
@@ -161,6 +167,8 @@ pub enum Command {
     ConnectGroup { targets: Vec<Target> },
     /// End the current session, if any.
     Disconnect,
+    /// Whether a ride is being ridden — silence is only fatal while it is ([`member_death`]).
+    Riding(bool),
     /// Write raw bytes to a characteristic. In a group this goes to the trainer,
     /// the only device the UI writes to.
     Write { uuid: Uuid, value: Vec<u8> },
@@ -211,6 +219,18 @@ pub enum Event {
         id: String,
         message: zwift::ControllerMessage,
     },
+    /// The trainer's verdict on a command, from the shifting channel's `SYNC_TX`.
+    ///
+    /// The gear is never reported back on any channel, so this answer is the only evidence that
+    /// a gear change was applied at all — see [`zwift::Answer`].
+    ShiftAnswer(Box<zwift::Answer>),
+    /// A frame from the shifting channel's own streams (`ASYNC`, or a `SYNC_TX` frame this app
+    /// does not recognise), raw.
+    ///
+    /// They arrived and were thrown away before this variant existed, which is the worst of both
+    /// worlds: traffic that costs nothing to keep and cannot be reconstructed later. The session
+    /// logs the first few and stops, because at 1 Hz they would bury the ride's own lines.
+    ShiftAsync(Vec<u8>),
     /// Every notification, raw — the ground truth for protocol work.
     ///
     /// `id` is the device it came from: with two Click shells in one session a
@@ -319,6 +339,13 @@ struct Member {
     subscribed: Vec<Uuid>,
     info: SessionInfo,
     packets: u64,
+    /// How many packets this member had when the current ride began.
+    ///
+    /// The difference is what says whether the ride has heard from it *at all*: a ride that starts against a
+    /// trainer which is still asleep must not be killed by silence before its first packet — the rider is
+    /// getting on the bike, and the trainer wakes when he pedals. Once one packet has arrived, the ordinary
+    /// timeout applies.
+    riding_packets: u64,
     /// Consecutive reads of BlueZ's `Connected` property saying "no".
     down: u8,
     /// Consecutive property reads that failed outright.
@@ -351,14 +378,23 @@ fn reconnect_delay(attempts: u32) -> Duration {
 /// Why a member counts as gone — pure, so the rule is testable.
 ///
 /// * one odd property read is never enough (the counts are debounced);
-/// * only a **trainer** dies of silence ([`Role::silence_is_fatal`]).
+/// * only a **trainer** dies of silence ([`Role::silence_is_fatal`]);
+/// * silence only counts **while a ride is being ridden**. A trainer with nobody on the bike goes quiet on
+///   its own — a KICKR stops streaming after a couple of minutes standing still — and a rider who is still
+///   choosing a route, or standing on the start screen after `READY - GO!`, must not lose the connection for
+///   that ("wenn ich zu lange warte ... nach dem Go! ... connection ended - trainer ...: no data after 136
+///   packets"). The *link* is still watched either way: `down` and `errors` say when it is really gone;
+/// * and only a device this ride has **heard from** can go silent. A ride that starts against a trainer which
+///   is still asleep would otherwise be killed by the timeout while the rider is getting on the bike — the
+///   count of packets is what tells "quiet" from "has not said anything yet".
 fn member_death(
     role: Role,
     down: u8,
     errors: u8,
     silent_for: Duration,
     data_timeout: Duration,
-    packets: u64,
+    heard_this_ride: bool,
+    riding: bool,
 ) -> Option<&'static str> {
     if down >= 2 {
         return Some("link dropped");
@@ -366,7 +402,7 @@ fn member_death(
     if errors >= 3 {
         return Some("link lost");
     }
-    if role.silence_is_fatal() && packets > 0 && silent_for > data_timeout {
+    if riding && role.silence_is_fatal() && heard_this_ride && silent_for > data_timeout {
         return Some("no data");
     }
     None
@@ -380,6 +416,9 @@ struct Worker {
     devices: HashMap<String, Peripheral>,
     /// Ids already published, so a repeated scan does not spam the UI.
     published: Vec<String>,
+    /// Whether a ride is being ridden: the start screen says `false` while it holds the session, the ride
+    /// says `true`. See [`member_death`] for why the difference matters.
+    riding: bool,
 }
 
 async fn run_worker(
@@ -411,6 +450,9 @@ async fn run_worker(
         adapter,
         devices: HashMap::new(),
         published: Vec::new(),
+        // A worker nobody told otherwise is one with a ride on it: this is the behaviour the ride and the
+        // headless probe have always had.
+        riding: true,
     };
     worker.emit(Event::Adapter { name, state }).await;
     worker.run().await
@@ -433,6 +475,7 @@ impl Worker {
                 // and whether the worker still has a session at that moment is a
                 // race it cannot lose gracefully by shouting.
                 Command::Disconnect => {}
+                Command::Riding(riding) => self.riding = riding,
                 // Writes are best-effort by nature: the slope, the shell's
                 // keep-alive and the gear frames all have the app's own clock,
                 // so during a rescan the app is always a moment ahead of the
@@ -499,21 +542,7 @@ impl Worker {
 
     async fn device_info(&self, key: &str) -> Option<DeviceInfo> {
         let peripheral = self.devices.get(key)?;
-        let props = peripheral.properties().await.ok().flatten()?;
-        Some(DeviceInfo {
-            id: key.to_string(),
-            name: props.local_name.clone().unwrap_or_else(|| key.to_string()),
-            rssi: props.rssi,
-            advertises_ftms: props.services.contains(&uuids::FTMS_SERVICE),
-            advertises_wahoo: props.services.contains(&uuids::WAHOO_TRAINER_SERVICE),
-            advertises_hrs: props.services.contains(&uuids::HRS_SERVICE),
-            services: props.services.iter().map(short_uuid).collect(),
-            manufacturer_data: props
-                .manufacturer_data
-                .iter()
-                .map(|(company, payload)| (*company, payload.clone()))
-                .collect(),
-        })
+        describe(key, peripheral).await
     }
 
     /// Connect every target, then hand the group to the session loop.
@@ -649,6 +678,17 @@ impl Worker {
         loop {
             tokio::select! {
                 command = self.commands.recv() => match command {
+                    Some(Command::Riding(riding)) => {
+                        // A new ride starts with a clean expectation for every member: what it heard *before*
+                        // this ride does not count as having heard from it now.
+                        if riding {
+                            for member in members.iter_mut() {
+                                member.riding_packets = member.packets;
+                                member.last_packet = tokio::time::Instant::now();
+                            }
+                        }
+                        self.riding = riding;
+                    }
                     Some(Command::Disconnect) | None => {
                         // The app asked for this: a rescan (a shell that never
                         // came in) or the end of the ride. "by user" blamed the
@@ -847,7 +887,8 @@ impl Worker {
                             member.errors,
                             member.last_packet.elapsed(),
                             self.config.data_timeout,
-                            member.packets,
+                            member.packets > member.riding_packets,
+                            self.riding,
                         );
                         let Some(why) = death else { continue };
                         member.dead = true;
@@ -1351,6 +1392,7 @@ async fn subscribe_member(
         subscribed,
         info,
         packets: 0,
+        riding_packets: 0,
         down: 0,
         errors: 0,
         last_packet: tokio::time::Instant::now(),
@@ -1430,6 +1472,16 @@ fn decode(uuid: Uuid, value: &[u8], role: Role, id: &str) -> Option<Event> {
                 Ok(data) => Event::Bike(Box::new(data)),
                 Err(err) => Event::Error(format!("indoor bike data: {err}")),
             }),
+            // The shifting channel's two answer streams. Both were arriving and being dropped
+            // before this arm existed — which is exactly the shape of a rider's report that the
+            // gears count but nothing changes at the trainer: no evidence either way.
+            uuids::VS_INDICATE => Some(match zwift::parse_answer(value) {
+                Some(answer) => Event::ShiftAnswer(Box::new(answer)),
+                // Not a verdict this app knows: kept as a raw frame instead of dropped, because
+                // "the trainer said something else" is a finding, not noise.
+                None => Event::ShiftAsync(value.to_vec()),
+            }),
+            uuids::VS_NOTIFY => Some(Event::ShiftAsync(value.to_vec())),
             _ => None,
         },
     }
@@ -1558,6 +1610,29 @@ pub fn ble_config(config: &crate::config::Config) -> BleConfig {
     }
 }
 
+/// Everything a device tells the world during a scan.
+///
+/// Shared by the session's worker and the settings page's own short-lived scan (`crate::ble::scan`):
+/// the two are allowed to differ in *why* they scan, never in what a row of the list says.
+pub(crate) async fn describe(key: &str, peripheral: &Peripheral) -> Option<DeviceInfo> {
+    let props = peripheral.properties().await.ok().flatten()?;
+    Some(DeviceInfo {
+        id: key.to_string(),
+        name: props.local_name.clone().unwrap_or_else(|| key.to_string()),
+        address: props.address.to_string(),
+        rssi: props.rssi,
+        advertises_ftms: props.services.contains(&uuids::FTMS_SERVICE),
+        advertises_wahoo: props.services.contains(&uuids::WAHOO_TRAINER_SERVICE),
+        advertises_hrs: props.services.contains(&uuids::HRS_SERVICE),
+        services: props.services.iter().map(short_uuid).collect(),
+        manufacturer_data: props
+            .manufacturer_data
+            .iter()
+            .map(|(company, payload)| (*company, payload.clone()))
+            .collect(),
+    })
+}
+
 /// The first device whose name contains `name_match` (case-insensitive), else
 /// the first that advertises FTMS when no match is configured.
 pub fn pick_trainer(devices: &[DeviceInfo], name_match: &str) -> Option<DeviceInfo> {
@@ -1635,6 +1710,49 @@ pub fn pick_shifter(
     }
 }
 
+/// The address the config assigns to a role, if it assigns one.
+///
+/// One place for the rule, because two readers disagreeing about an empty string is exactly how a
+/// "find it by name" turns into "look for a device with no address".
+pub fn assigned_address(roles: &crate::config::Roles, role: Role) -> Option<String> {
+    roles
+        .get(role.as_str())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// Which device fills a role in a scan.
+///
+/// `search_by_name` is the search this role used before there was an assignment. An assignment
+/// **replaces** it and never falls back to it: connecting *a* trainer while the rider is waiting for the
+/// one he named is worse than waiting, and it is the fault this rule exists to prevent.
+pub fn pick_role(
+    devices: &[DeviceInfo],
+    roles: &crate::config::Roles,
+    role: Role,
+    search_by_name: impl FnOnce() -> Option<DeviceInfo>,
+) -> Option<DeviceInfo> {
+    match assigned_address(roles, role) {
+        Some(address) => pick_assigned(devices, &address),
+        None => search_by_name(),
+    }
+}
+
+/// The device that was assigned to a role, by address.
+///
+/// Case-insensitive, because a rider types or copies the address and nobody remembers which letters
+/// were capital: the address is one value wearing whatever case it was written in.
+pub fn pick_assigned(devices: &[DeviceInfo], address: &str) -> Option<DeviceInfo> {
+    let wanted = address.trim().to_lowercase();
+    if wanted.is_empty() {
+        return None;
+    }
+    devices
+        .iter()
+        .find(|device| device.address.to_lowercase() == wanted)
+        .cloned()
+}
+
 /// A readable name for a Zwift controller.
 pub fn controller_label(device: &DeviceInfo) -> String {
     device
@@ -1672,6 +1790,45 @@ pub fn shift_controller(device: &DeviceInfo) -> shift::Controller {
 mod tests {
     use super::*;
 
+    /// The trainer's own answer on the shifting channel used to be **arriving and being dropped**:
+    /// `decode` knew the two telemetry characteristics and nothing else, so a gear change could
+    /// not be confirmed on any channel — which is precisely the shape of "the gears count, the
+    /// resistance never changes". One frame per case is pinned here.
+    #[test]
+    fn the_shifting_channels_own_frames_are_decoded_not_dropped() {
+        let answer = decode(
+            uuids::VS_INDICATE,
+            &[0x3E, 0x08, 0x00, 0x10, 0x01],
+            Role::Trainer,
+            "hci0/dev_x",
+        );
+        match answer {
+            Some(Event::ShiftAnswer(answer)) => {
+                assert!(
+                    answer.accepted(),
+                    "result 0 is the trainer taking the change"
+                );
+            }
+            other => panic!("the trainer's verdict has to be decoded: {other:?}"),
+        }
+
+        // A frame on the same characteristic that this app cannot read yet stays visible as a raw
+        // frame: "the trainer said something unexpected" is a finding, not noise.
+        assert!(matches!(
+            decode(uuids::VS_INDICATE, &[0x99, 0x01], Role::Trainer, "id"),
+            Some(Event::ShiftAsync(_))
+        ));
+        assert!(matches!(
+            decode(
+                uuids::VS_NOTIFY,
+                &[0x03, 0x08, 0xC8, 0x01],
+                Role::Trainer,
+                "id"
+            ),
+            Some(Event::ShiftAsync(_))
+        ));
+    }
+
     /// BlueZ's answer when it is already connecting to the device itself is a
     /// message, not a typed error, so the match is on text — and on the text it
     /// really gave at the handlebar (2026-10-19: "controller
@@ -1708,6 +1865,9 @@ mod tests {
     fn puck(id: &str, kind: u8) -> DeviceInfo {
         DeviceInfo {
             id: id.to_string(),
+            // A made-up address: these fixtures are about which shell a frame came from, and the
+            // address only has to exist for the type's sake.
+            address: format!("0A:0B:0C:0D:0E:{}", id.len()),
             name: "Zwift Click".into(),
             rssi: None,
             services: Vec::new(),
@@ -1794,20 +1954,71 @@ mod tests {
         let timeout = Duration::from_secs(10);
         let silent = Duration::from_secs(30);
         assert_eq!(
-            member_death(Role::Trainer, 0, 0, silent, timeout, 100),
+            member_death(Role::Trainer, 0, 0, silent, timeout, true, true),
             Some("no data")
         );
         assert_eq!(
-            member_death(Role::Controller, 0, 0, silent, timeout, 100),
+            member_death(Role::Controller, 0, 0, silent, timeout, true, true),
             None
         );
-        assert_eq!(member_death(Role::Strap, 0, 0, silent, timeout, 100), None);
+        assert_eq!(
+            member_death(Role::Strap, 0, 0, silent, timeout, true, true),
+            None
+        );
         // A session that never saw a packet is not a data fault yet.
-        assert_eq!(member_death(Role::Trainer, 0, 0, silent, timeout, 0), None);
+        assert_eq!(
+            member_death(Role::Trainer, 0, 0, silent, timeout, false, true),
+            None
+        );
         // A brief gap is not silence.
         assert_eq!(
-            member_death(Role::Trainer, 0, 0, Duration::from_secs(3), timeout, 100),
+            member_death(
+                Role::Trainer,
+                0,
+                0,
+                Duration::from_secs(3),
+                timeout,
+                true,
+                true
+            ),
             None
+        );
+    }
+
+    /// And silence is only a fault *while a ride is being ridden*: a trainer with nobody on the bike goes
+    /// quiet on its own, and a rider standing on the start screen after `READY - GO!` must keep his
+    /// connection. The link itself is still watched — that is the `down`/`errors` part of the rule.
+    #[test]
+    fn a_trainer_may_be_quiet_while_nobody_is_riding() {
+        let timeout = Duration::from_secs(10);
+        let silent = Duration::from_secs(300);
+        assert_eq!(
+            member_death(Role::Trainer, 0, 0, silent, timeout, true, false),
+            None,
+            "waiting on the start screen is not a fault"
+        );
+        assert_eq!(
+            member_death(Role::Trainer, 0, 0, silent, timeout, true, true),
+            Some("no data"),
+            "the same silence mid-ride is"
+        );
+        // And a ride that has just begun against a trainer which is still asleep: it has not said anything
+        // *this* ride, so it cannot be called silent — the rider is getting on the bike, and pedalling wakes
+        // the trainer. Only a device this ride has heard from can go quiet.
+        assert_eq!(
+            member_death(Role::Trainer, 0, 0, silent, timeout, false, true),
+            None,
+            "no packet yet in this ride is not the same as gone quiet"
+        );
+
+        // A link that really went is reported whether or not anybody is riding.
+        assert_eq!(
+            member_death(Role::Trainer, 2, 0, silent, timeout, true, false),
+            Some("link dropped")
+        );
+        assert_eq!(
+            member_death(Role::Trainer, 0, 3, silent, timeout, true, false),
+            Some("link lost")
         );
     }
 
@@ -1815,14 +2026,20 @@ mod tests {
     fn link_loss_is_debounced() {
         let timeout = Duration::from_secs(10);
         let fresh = Duration::from_secs(1);
-        assert_eq!(member_death(Role::Trainer, 1, 0, fresh, timeout, 10), None);
         assert_eq!(
-            member_death(Role::Trainer, 2, 0, fresh, timeout, 10),
+            member_death(Role::Trainer, 1, 0, fresh, timeout, true, true),
+            None
+        );
+        assert_eq!(
+            member_death(Role::Trainer, 2, 0, fresh, timeout, true, true),
             Some("link dropped")
         );
-        assert_eq!(member_death(Role::Strap, 0, 2, fresh, timeout, 10), None);
         assert_eq!(
-            member_death(Role::Strap, 0, 3, fresh, timeout, 10),
+            member_death(Role::Strap, 0, 2, fresh, timeout, true, true),
+            None
+        );
+        assert_eq!(
+            member_death(Role::Strap, 0, 3, fresh, timeout, true, true),
             Some("link lost")
         );
     }
@@ -1852,21 +2069,20 @@ mod tests {
         assert!(!reason.contains("H6M"));
     }
 
-    /// The silence rule still holds for the trainer — the case that ended a
-    /// session when the rider left the room.
+    /// The silence rule still holds for the trainer **while a ride is being ridden** — the case that ended
+    /// a session when the rider left the room in the middle of one.
     #[test]
-    fn a_trainer_that_goes_quiet_ends_the_session() {
+    fn a_trainer_that_goes_quiet_ends_the_ride() {
         assert!(Role::Trainer.silence_is_fatal());
+        let (silent, timeout) = (Duration::from_secs(30), Duration::from_secs(10));
         assert_eq!(
-            member_death(
-                Role::Trainer,
-                0,
-                0,
-                Duration::from_secs(30),
-                Duration::from_secs(10),
-                215
-            ),
+            member_death(Role::Trainer, 0, 0, silent, timeout, true, true),
             Some("no data")
+        );
+        assert_eq!(
+            member_death(Role::Trainer, 0, 0, silent, timeout, true, false),
+            None,
+            "but standing on the start screen is not a ride"
         );
     }
 
@@ -1878,5 +2094,54 @@ mod tests {
         assert_eq!(Role::Trainer.as_str(), "trainer");
         assert!(Role::Trainer.silence_is_fatal());
         assert!(!Role::Controller.silence_is_fatal());
+    }
+
+    /// A peripheral a scan or a session handed in: a name, an address, and whether it offers FTMS.
+    fn seen(name: &str, address: &str, ftms: bool) -> DeviceInfo {
+        DeviceInfo {
+            id: format!("hci0/dev_{}", address.replace(':', "_")),
+            name: name.to_string(),
+            address: address.to_string(),
+            advertises_ftms: ftms,
+            ..Default::default()
+        }
+    }
+
+    /// An assigned device **is** the device for that role — and the name search is what it replaces, not
+    /// something to fall back to: connecting another trainer while the rider waits for the one he named
+    /// is the fault this rule exists to prevent.
+    #[test]
+    fn an_assigned_device_replaces_the_name_search_and_is_never_fallen_back_from() {
+        let kickr = seen("KICKR CORE 3684", "D7:20:12:61:93:7A", true);
+        let snap = seen("KICKR SNAP 1234", "AA:BB:CC:DD:EE:FF", true);
+        let both = vec![kickr.clone(), snap.clone()];
+        let mut roles = crate::config::Roles::new();
+
+        // Nothing assigned: the name search decides, exactly as it did before there was a list.
+        let by_name = pick_role(&both, &roles, Role::Trainer, || pick_trainer(&both, "CORE"));
+        assert_eq!(by_name.map(|device| device.name), Some(kickr.name.clone()));
+
+        // Assigned. The address is compared without regard to how it was written — nobody remembers
+        // which letters were capitals.
+        roles.insert("trainer".to_string(), "d7:20:12:61:93:7a".to_string());
+        let assigned = pick_role(&both, &roles, Role::Trainer, || None);
+        assert_eq!(assigned.map(|device| device.name), Some(kickr.name.clone()));
+
+        // The assigned trainer is switched off. The role stays **empty**, even though a name search
+        // would have found another trainer in the same scan.
+        let asleep = pick_role(std::slice::from_ref(&snap), &roles, Role::Trainer, || {
+            Some(snap.clone())
+        });
+        assert_eq!(asleep, None, "waiting is the answer, not the other trainer");
+
+        // A role nothing is assigned to keeps its own search, and a blank line is not an assignment.
+        assert_eq!(pick_role(&both, &roles, Role::Strap, || None), None);
+        assert_eq!(assigned_address(&roles, Role::Strap), None);
+        roles.insert("strap".to_string(), "   ".to_string());
+        assert_eq!(assigned_address(&roles, Role::Strap), None);
+        assert_eq!(
+            assigned_address(&roles, Role::Trainer).as_deref(),
+            Some("d7:20:12:61:93:7a")
+        );
     }
 }
