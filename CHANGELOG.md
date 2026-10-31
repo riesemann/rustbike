@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-10-31
+
+### Changed
+
+- **Home Assistant hears from the app, not from a ride.** The MQTT publisher used to start with a ride and
+  end with it, so the device card was unavailable between two rides and its discovery message (the version
+  Home Assistant prints) only ever refreshed while riding. It now runs for as long as the app does: the ride
+  supplies its numbers, and between rides the app publishes `idle`. A rider who switched MQTT on wants to see
+  rustbike there, not a device that exists for the length of a ride — the discovery, and with it the version,
+  is republished the moment the app starts.
+
 ## [0.7.0] - 2026-10-31
 
 ### Added

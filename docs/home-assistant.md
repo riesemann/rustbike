@@ -5,6 +5,10 @@ rustbike is a Home Assistant device. It introduces its own entities over MQTT
 device card called `rustbike` without a line of YAML on the Home Assistant side, with units,
 device classes and long-term statistics where they mean something.
 
+The publisher belongs to the **app**, not to a ride: while rustbike runs, Home Assistant has the device —
+with the ride's numbers during a ride and `idle` between two rides — and it says goodbye (the will covers a
+crash) when the app quits.
+
 ## Switching it on
 
 The `[mqtt]` section of the configuration file (the app writes it in the commented template

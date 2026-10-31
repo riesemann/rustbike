@@ -681,9 +681,6 @@ pub struct RustbikeApp {
     /// The handlebar remote the config names, if it is here: a key press beside the pucks and
     /// the keyboard (`Remote`). `None` is the normal case.
     remote: Option<crate::input::Remote>,
-    /// The MQTT publisher, when the config has it switched on. `None` otherwise, and every
-    /// call site checks — an app that talks to a broker unasked is a surprise.
-    mqtt: Option<crate::mqtt::Publisher>,
     /// can be tested without hardware.
     sim_speed_kmh: Option<f64>,
     /// The shifting hint's committed verdict and the running average behind it.
@@ -958,9 +955,6 @@ impl RustbikeApp {
         // Taking the mouse away from the HUD is opt-in: with it on, the way back is a key
         // rather than the button the rider can see.
         let overlay_passthrough = overlay_passthrough.unwrap_or(config.ui.overlay_passthrough);
-        // Before the struct literal: `config` is moved into it, and the publisher wants the
-        // `[mqtt]` section first. `None` when MQTT is switched off.
-        let mqtt = crate::mqtt::Publisher::start(&config.mqtt);
         // The arcade view's corner map, measured off the route once — `profile` is moved into the struct
         // below, and the shape does not change while the ride does.
         let minimap = if profile_ride {
@@ -981,7 +975,6 @@ impl RustbikeApp {
             arcade_sun_deg: None,
             minimap,
             flight: crate::ui::glider::Flight::default(),
-            mqtt,
             config,
             route,
             profile,
@@ -1332,11 +1325,6 @@ impl RustbikeApp {
         // the one line in the log that outlives the window, and it says the two
         // numbers a rider wants after an hour (the engine has no averages yet,
         // they come with the end screen in M4).
-        if let Some(publisher) = &self.mqtt {
-            // Every frame offers the current values; the publisher's own thread decides what
-            // is worth a message (the interval, or a change of the ride state at once).
-            publisher.offer(self.mqtt_snapshot());
-        }
         if self.engine.state() == RideState::Finished && !self.finish_noted {
             self.finish_noted = true;
             let units = Units::from_name(&self.config.ui.units);
@@ -1414,7 +1402,7 @@ impl RustbikeApp {
     /// number on the bars cannot drift apart. The gradient is the one the rider *feels*
     /// (`grade_sent_pct`: the route's gradient plus the surface's constant term) — that is
     /// what a fan curve reacts to, not what the map says.
-    fn mqtt_snapshot(&self) -> crate::mqtt::Snapshot {
+    pub(crate) fn mqtt_snapshot(&self) -> crate::mqtt::Snapshot {
         let inputs = self.ride_inputs();
         crate::mqtt::Snapshot {
             state: self.engine.state(),
@@ -1450,13 +1438,6 @@ impl RustbikeApp {
     /// while riding, so this is the newer one when the ride ends.
     pub fn config(&self) -> &Config {
         &self.config
-    }
-
-    /// Say goodbye to the broker: the will covers a crash, this covers a clean quit.
-    fn shutdown_mqtt(&mut self) {
-        if let Some(mut publisher) = self.mqtt.take() {
-            publisher.stop();
-        }
     }
 
     fn telemetry_bar(&self, ui: &mut egui::Ui) {
@@ -3019,7 +3000,6 @@ impl eframe::App for RustbikeApp {
     fn on_exit(&mut self) {
         self.finish_recording();
         self.save_tuned();
-        self.shutdown_mqtt();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -3321,6 +3301,11 @@ pub struct Root {
     options: Options,
     start: crate::ui::start::StartScreen,
     ride: Option<RustbikeApp>,
+    /// The MQTT publisher, when the config has it switched on. It lives here and not in the ride view
+    /// because Home Assistant is about the *app*: a rider who switched MQTT on wants to see rustbike on the
+    /// device card while the app runs and `idle` between two rides — not a device that exists only for the
+    /// length of a ride and is unavailable otherwise. `None` when MQTT is off.
+    mqtt: Option<crate::mqtt::Publisher>,
     /// The fan the config assigned (`fan` in `[devices.roles]`), driven on its own — **not** a member of
     /// the session: it contributes nothing to the ride, and it has to be switchable off after a ride whose
     /// link is already gone. It lives here and not in the ride view because the rider wants its state
@@ -3468,10 +3453,14 @@ impl Root {
             } else {
                 None
             };
+        // Before the struct literal: `config` is moved into it, and the publisher wants the `[mqtt]`
+        // section first.
+        let mqtt = crate::mqtt::Publisher::start(&config.mqtt);
         let mut root = Self {
             options: options.clone(),
             start,
             ride: None,
+            mqtt,
             fan,
             fan_rule: crate::fan::FanRule::new(),
             fan_row: None,
@@ -3575,9 +3564,23 @@ impl eframe::App for Root {
             ride.finish_recording();
             ride.save_tuned();
         }
+        // Goodbye to the broker: the will covers a crash, this covers a clean quit.
+        if let Some(mut publisher) = self.mqtt.take() {
+            publisher.stop();
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // Home Assistant hears from whichever screen is up: the ride's own numbers while there is a ride,
+        // and `idle` when there is none. The publisher's own thread decides what is worth a message — the
+        // interval, or a change of the ride state at once (`[mqtt]` in the config).
+        if let Some(publisher) = self.mqtt.as_ref() {
+            let snapshot = match self.ride.as_ref() {
+                Some(ride) => ride.mqtt_snapshot(),
+                None => crate::mqtt::Snapshot::idle(),
+            };
+            publisher.offer(snapshot);
+        }
         // The fan follows the watts of whichever screen is up: the ride's watts while there is a ride, and
         // "nobody is pedalling" when there is none. Its row goes to the connection column, which is on the
         // start screen — so a rider sees what the fan is doing before he starts and after he stops.
