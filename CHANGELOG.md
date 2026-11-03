@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **A logo, and a credits section that names what this app was built on.** The artwork — a bike on a trainer,
+  under a radio wave, with the wordmark — was designed by **Gemini** and reworked by **Nico Todesko**, and
+  ships as **two** files, one for each background: the white in the wordmark and in the wave would disappear
+  on a light page, so the README picks between them with the reader's own colour scheme. The credits are the
+  other half of the same thought: they name the projects this app is assembled on — pySwitchbot (the SwitchBot
+  frames the fan speaks, copied as a protocol), BikeControl (why a trainer ignores the gear ratios an app
+  sends) and the FTMS references behind the slope.
+
 ## [0.7.1] - 2026-10-31
 
 ### Changed

@@ -1,5 +1,11 @@
 # rustbike
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-on-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/logo-on-light.svg">
+  <img alt="rustbike — a bike on an indoor trainer, under a radio wave" src="assets/logo-on-light.svg" width="340">
+</picture>
+
 Indoor cycling application: import a GPX route, ride it virtually on a smart
 trainer (the slope is sent to the trainer in real time), record heart rate from
 a Bluetooth chest strap, save the ride and — only after confirmation — upload it
@@ -862,6 +868,25 @@ cargo run -- --check /path/to/route.gpx
 
 Prints the route summary, the smoothed elevation profile, the detected climbs
 and the distance-bin raster.
+
+## Credits
+
+The logo was designed by **Gemini** and reworked by **Nico Todesko**.
+
+This app stands on other people's work. These are the projects whose code, protocol notes or documentation it
+was built against — read, and where it mattered measured against the real device:
+
+* **[pySwitchbot](https://github.com/sblibs/pySwitchbot)** (MIT) — the SwitchBot frames the fan speaks. It is
+  the library Home Assistant's own SwitchBot integration uses, and `[fan]` here is a re-implementation of its
+  protocol: the *frames* were copied, never the code, and the round trip was then proven against a real fan.
+* **[BikeControl](https://github.com/OpenBikeControl/bikecontrol)** — the answer to why a trainer ignores the
+  gear ratios an app sends: it shifts the gear *and* sets the trainer's resistance for it, which is what
+  `[shifting] gear_resistance_pct` does here.
+* **[kinomap-resistance-bridge](https://github.com/ProxiBlue/kinomap-resistance-bridge)** and
+  **[ftms_emu](https://github.com/OevreFlataeker/ftms_emu)** — the FTMS control-point opcodes and the
+  simulation parameters behind the slope.
+* **[walkers](https://github.com/podusowski/walkers)** — the egui map widget that was weighed and deliberately
+  not used: the map here is painted from raw tiles.
 
 ## AI disclosure
 
