@@ -9,6 +9,11 @@ and the view, start**.
 
 **What is on it**
 
+* **The head** — the project's mark, drawn at the top **in place of a printed name**: the wordmark is *in*
+  the picture, so a label under it would say "rustbike" twice, and the line that used to sit under the name is
+  gone with it. It is the **dark-background** file out of `assets/` — its wordmark and its radio wave are
+  white, which is right on this screen's navy — and the printed title comes back only as the fallback for a
+  picture that will not decode.
 * **The three ways to a route**, side by side under *Route*: **Real route** (`r`) and **Virtual
   route** (`v`), each of which opens a picker of its own ([route-picker.md](route-picker.md)), and
   **History** (`h`) — the ride list, where a row that is picked **becomes the route** you are about

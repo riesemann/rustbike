@@ -20,7 +20,7 @@ use crate::compare::{self, RouteReference};
 use crate::config::Config;
 use crate::history::{History, RideEntry};
 use crate::training::TrainingProfile;
-use crate::ui::style::{BODY_PT, ROW_PT, TITLE_PT};
+use crate::ui::style::{ROW_PT, TITLE_PT};
 use crate::ui::table::{self, Column};
 use crate::units::Units;
 
@@ -98,8 +98,6 @@ pub struct HistoryScreen {
     unreadable: Vec<String>,
     /// Why the ride directory could not be read at all, where it could not.
     failed: Option<String>,
-    /// The directory the sidecars (and the pictures) come from, said at the foot of the list.
-    dir: PathBuf,
     /// The rows, formatted when the list was loaded.
     rows: Vec<Row>,
     /// The measured widths of the table's fixed columns — the shared table keeps them across frames and the
@@ -138,7 +136,6 @@ impl HistoryScreen {
             rides: Vec::new(),
             unreadable: Vec::new(),
             failed: None,
-            dir: PathBuf::new(),
             rows: Vec::new(),
             widths: table::Widths::default(),
             profile_ids: Vec::new(),
@@ -170,7 +167,8 @@ impl HistoryScreen {
     /// Nothing is forgotten between openings except the rides themselves: the pictures of rides on files
     /// are kept, so a directory costs what it costs the first time and nothing afterwards.
     pub fn load(&mut self, config: &Config, dir: &Path) {
-        self.dir = dir.to_path_buf();
+        // The directory is not kept: it used to be said at the foot of the list, and that line is gone — a
+        // field nobody reads is a second answer to a question the page no longer asks.
         self.selected = 0;
         self.widths.clear();
         self.foot_height = 0.0;
@@ -358,23 +356,34 @@ impl HistoryScreen {
         }
 
         ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("History")
-                    .size(TITLE_PT * scale)
-                    .strong(),
-            );
-            ui.label(
-                egui::RichText::new(format!(
-                    "{} rides - {} in total",
-                    self.rides.len(),
-                    units.format_distance(self.rides.iter().map(|ride| ride.meta.distance_m).sum())
-                ))
-                .size(BODY_PT * scale)
-                .weak(),
-            );
-        });
+        ui.label(
+            egui::RichText::new("History")
+                .size(TITLE_PT * scale)
+                .strong(),
+        );
         ui.add_space(crate::ui::style::TITLE_GAP_PT * scale);
+        // The count and the distance are a **caption for the table** below, not a second heading: small, at the
+        // right end, and close above the line the table starts under. Beside the big title it read as part of
+        // the heading and stood where the table's own right-aligned numbers are read against.
+        //
+        // Inside a `horizontal` on purpose: `with_layout(right_to_left)` on its own takes the whole rest of the
+        // panel, height included, and pushes out everything that follows (trap 39 in the project's own list).
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} rides - {} in total",
+                        self.rides.len(),
+                        units.format_distance(
+                            self.rides.iter().map(|ride| ride.meta.distance_m).sum()
+                        )
+                    ))
+                    .size(crate::ui::style::FOOTNOTE_PT * scale)
+                    .weak(),
+                );
+            });
+        });
+        ui.add_space(4.0);
         ui.separator();
         ui.add_space(6.0);
         if self.failed.is_some() {
@@ -410,7 +419,13 @@ impl HistoryScreen {
                 for broken in &self.unreadable {
                     crate::ui::style::status_error(ui, &format!("unreadable: {broken}"), scale);
                 }
-                ui.add_space(6.0);
+                // The air between a fault line and the controls is the same the row keeps to the note below
+                // it — and only when there *is* something above: `foot_panel` has already put the page's own
+                // inset above the first row, and a second gap on top of it would make this page's foot sit
+                // lower than every other page's.
+                if self.failed.is_some() || !self.unreadable.is_empty() {
+                    ui.add_space(6.0);
+                }
                 let mut pick = false;
                 let mut back = false;
                 ui.horizontal(|ui| {
@@ -425,31 +440,22 @@ impl HistoryScreen {
                             scale,
                         );
                     }
-                    // The way back with the mouse, and the same key the page answers to: `esc` on the
-                    // start screen, `h` inside a ride. The shared helper, so it is the same button on
-                    // every page of the app.
-                    back = crate::ui::style::back_button(
-                        ui,
-                        if pickable { "esc" } else { "h" },
-                        scale,
-                    );
+                    // The way back with the mouse, and the same key the page answers to: `esc` on the start
+                    // screen, `h` inside a ride. The shared helper, so it is the same button on every page of
+                    // the app — and at the **right** end of the foot on every page too: what a page itself does
+                    // stays where the eye starts reading.
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        back = crate::ui::style::back_button(
+                            ui,
+                            if pickable { "esc" } else { "h" },
+                            scale,
+                        );
+                    });
                 });
-                ui.add_space(4.0);
-                crate::ui::style::status_line(
-                    ui,
-                    &if pickable {
-                        format!(
-                            "up/down read the rows, enter takes the route - the files live in {}",
-                            self.dir.display()
-                        )
-                    } else {
-                        format!(
-                            "h or esc closes this - the files live in {}",
-                            self.dir.display()
-                        )
-                    },
-                    scale,
-                );
+                // And that is all: the keys line and the path line under the buttons are gone from this page too
+                // („kann Raus - ist nicht immer wahr und jetzt unnötig"). What the keys do is the two buttons
+                // right here and the table above; where the rides live is not a question this page is opened
+                // for. A **fault** above the buttons stays — that one is the page's own state, not a hint.
                 (pick, back)
             });
 
@@ -589,6 +595,68 @@ mod tests {
             5_400.0,
         );
         (config, built_in)
+    }
+
+    /// The count and the total are a **caption for the table**: small, at the right end, and close above the
+    /// line the table starts under — and not a second heading beside the title, where it stood and where it took
+    /// the width the table's own right-aligned numbers are read against.
+    #[test]
+    fn the_count_and_the_total_are_a_right_aligned_caption_above_the_table() {
+        let (config, _) = two_rides("caption");
+        let mut screen = HistoryScreen::new();
+        screen.load(&config, &config.data_dir().join("rides"));
+        let ctx = egui::Context::default();
+        let _ = frame(&ctx, &mut screen, &config, true, vec![]);
+        let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
+        let all = texts(&shapes);
+
+        let caption = all
+            .iter()
+            .find(|text| text.galley.text().ends_with("in total"))
+            .expect("the count and the total are drawn");
+
+        // Small: the foot's size (`FOOTNOTE_PT`, ten points before the rider's scaling), not the body's — a
+        // line of body text here was a second heading.
+        assert!(
+            caption.galley.size().y < 22.0,
+            "the caption is drawn small: {:?} for {:?}",
+            caption.galley.size(),
+            caption.galley.text()
+        );
+
+        // Right-aligned: `pos` is what the label was anchored at, and here that is the right end of the line
+        // the table stands on — so caption and table end on the same edge.
+        let line = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::LineSegment { points, .. } if points[1].x - points[0].x > 500.0 => {
+                    Some(points[0].y)
+                }
+                _ => None,
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(line.is_finite(), "the line under the heading is drawn");
+        assert!(
+            (caption.pos.x - 1400.0).abs() < 1.0,
+            "the caption ends on the table's right edge: anchored at {}",
+            caption.pos.x
+        );
+
+        // And it hangs **close above that line**: the air under it is a few pixels, not the heading's own gap —
+        // that is what makes it the table's caption rather than a line of its own.
+        let gap = line - (caption.pos.y + caption.galley.size().y);
+        assert!(
+            (2.0..14.0).contains(&gap),
+            "the caption hangs {gap} px above the line at {line}"
+        );
+
+        // The foot of this page keeps no hint lines: neither the keys nor where the rides live.
+        for gone in ["up/down read the rows", "the files live in"] {
+            assert!(
+                !all.iter().any(|text| text.galley.text().contains(gone)),
+                "{gone:?} is gone from this page's foot"
+            );
+        }
     }
 
     /// One frame of the list on a context of its own, handing back what it drew and what it asked for.

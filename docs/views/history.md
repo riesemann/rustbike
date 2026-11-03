@@ -10,6 +10,10 @@ name, the date, the distance, the moving time, the heart rate and the power. The
 stays put while the rows scroll, and the numbers are right-aligned so that a column can be read
 down its lengths.
 
+Above it, and hanging a few pixels above the line the table stands on, a line in the foot's own size
+counts them at the **right** end: *3 rides — 84.2 km in total*. It is a caption for the table, not a second
+heading — beside the title it took the width the numbers below are read against.
+
 This is the reference the two route pickers are drawn by: the drawing itself lives in
 `src/ui/table.rs` and all three lists use it, so a column cannot line up here and not there. What a
 list decides is its own columns and what each row carries — see [route-picker.md](route-picker.md).

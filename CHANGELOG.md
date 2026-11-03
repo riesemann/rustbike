@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The home screen's head is the mark, not its printed name.** The artwork stands at the top where the screen
+  used to write "rustbike" in 42 pt, and the line that sat under it (`pick a route, the surface and the view,
+  start the ride`) is gone with it — the sections below say the same thing in the order a ride is set up in, so
+  the head is the mark and nothing else. The wordmark is *in* the picture, so a label under it would say the
+  name twice. It is decoded from a PNG compiled into the binary (egui has no SVG renderer, and one picture that
+  never changes is not worth a dependency) and uploaded once per screen; the printed title survives as the
+  fallback for a picture that will not decode, because a headless home screen is worse than a plain one.
+
 - **A logo, and a credits section that names what this app was built on.** The artwork — a bike on a trainer,
   under a radio wave, with the wordmark — was designed by **Gemini** and reworked by **Nico Todesko**, and
   ships as **two** files, one for each background: the white in the wordmark and in the wave would disappear
@@ -16,6 +24,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other half of the same thought: they name the projects this app is assembled on — pySwitchbot (the SwitchBot
   frames the fan speaks, copied as a protocol), BikeControl (why a trainer ignores the gear ratios an app
   sends) and the FTMS references behind the slope.
+
+### Changed
+
+- **The foot of a page leaves the page's own air above its controls.** The panel ends at the page's edge, so
+  the room below its last line was already 22 px of page background — while the controls began 6 px below the
+  line where the content stops, which is a foot a rider reads as "the buttons are glued to the top". Both sides
+  now carry the page's padding, and it is the page's own number (`PAGE_PAD`): one rule in the shared
+  `foot_panel`, so the home screen, a picker, the ride list and the settings page have it by construction. The
+  ride list keeps its six pixels only while a fault line stands above the controls.
+
+- **The pages say less about themselves.** Neither picker carries a sentence beside its heading any more: the
+  rider's own files never needed one (*a GPX or TCX file of your own — a place that exists* told him what the list
+  already shows), and the sessions' (*a built-in session — a generated line with no place behind it*) answered a
+  question the **map chip** answers where it matters — on the screen where a rider tries to draw that map. Two
+  pages also lost their foot's hint lines: the picker its keys line and its two paths
+  (`library: …   import: …`), the ride list its keys line and the one naming the rides directory. All of it was
+  either what the list already shows or where the app keeps its files — the settings page's business — and a keys
+  line would have to be kept true every time a button appears or disappears („kann Raus - ist nicht immer wahr
+  und jetzt unnötig"). A **fault** in a foot stays where it was: that is the page's own state, not a hint.
+
+- **Both picker tables run the full width of the drawing area**, as the ride list does. The sessions' three
+  columns used to stop at a measured width, on the theory that three numbers stretched across a wide window sit a
+  hand's width from the names they belong to; against the two other lists that read as a *different* table rather
+  than as the same one held narrower.
+
+- **The *Back* button sits at the right end of the foot on every page.** On the pickers and the ride list it stood
+  beside the page's own action; the settings page already had it over there. "The way out" should be one place on
+  every screen rather than a place per screen, which is what the shared helper has been saying all along.
+
+- **The ride list's count and total is a caption for the table.** It stood in body size beside the *History*
+  heading, where it read as part of the heading and took the width the table's own right-aligned numbers are read
+  against. It is small print at the **right** end now, a few pixels above the line the table stands on.
+
+### Fixed
+
+- **The ride list announced itself in the foot, and the line stayed there.** Opening it wrote *history: 93
+  ride(s) in /home/tobias/.local/share/rustbike/rides* into the screen's status line — a path, which is the
+  settings page's business, and a count the table's own caption already carries. Worse, it was still standing
+  there after a detour through the settings page, because the foot keeps a page's last answer and the settings
+  page answers in the same place (its import's *3 routes saved* belongs there). The list now says nothing about
+  itself: the rides are the answer, the caption above them counts them, and the line goes to the terminal. A
+  directory that cannot be read is still said on the screen, and now in the colour a fault is written in.
+
 
 ## [0.7.1] - 2026-10-31
 

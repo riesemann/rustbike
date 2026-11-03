@@ -1132,7 +1132,6 @@ impl SettingsScreen {
 /// controls, at the same size; the small print is smaller than everything else on purpose — it is the one
 /// line a rider looks for once. The three bools are `true` when the rider pressed that button this frame.
 fn foot(ui: &mut Ui, path: &str, scale: f32, note: Option<&str>) -> (bool, bool, bool) {
-    ui.add_space(6.0);
     let mut save = false;
     let mut import = false;
     let mut back = false;

@@ -534,8 +534,9 @@ pub fn chip_row<R>(ui: &mut Ui, scale: f32, add_contents: impl FnOnce(&mut Ui) -
     .inner
 }
 
-/// The way out of a page, in the same place on every page: the outlined button beside the page's
-/// own action, labelled with the key it mirrors.
+/// The way out of a page, in the same place on every page: the outlined button at the **right** end of
+/// the page's foot, labelled with the key it mirrors — the page's own action stays where the eye starts
+/// reading.
 ///
 /// A page reachable by a key is a page a mouse-only rider cannot leave, and a way back spelled
 /// differently on each screen ("Back (esc)", "Back (h)", a bare "Back") is a way back the rider has
@@ -580,9 +581,19 @@ pub fn foot_panel<R>(
     add: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let foot = egui::Panel::bottom(id)
-        // No frame: a place to put a page's controls and small print, not a strip of its own — with the
+        // No frame of its own: a place to put a page's controls and small print, not a strip — with the
         // default margin the content would sit 8 px in from the page's own left edge.
-        .frame(egui::Frame::new())
+        //
+        // What it does carry is the page's own inset **above** its first row. The panel ends at the page's
+        // edge, so the room *below* its last line is already `PAGE_PAD` of page background: with six pixels
+        // above the controls and twenty-two below them, the buttons read as glued to the line where the
+        // content stops. Same air on both sides is what makes it the page's foot.
+        .frame(egui::Frame::new().inner_margin(egui::Margin {
+            left: 0,
+            right: 0,
+            top: PAGE_PAD as i8,
+            bottom: 0,
+        }))
         .show(ui, add);
     let height = foot.response.rect.height();
     if (height - *remembered).abs() > 0.5 {
@@ -689,6 +700,74 @@ mod tests {
         assert!(
             placed.left() >= LEAST_PAD && placed.top() >= LEAST_PAD,
             "the padding has to be visible: {placed:?}"
+        );
+    }
+
+    /// Three frames of a page's foot, with the painted rectangles handed back.
+    ///
+    /// Three and not one: egui lays a panel out from the height it had **last** frame, so the first frame
+    /// measures a strip that is still settling — and it is `foot_panel` that asks for the frame which settles
+    /// it, so a test that ran once would compare a control against a boundary that is about to move.
+    fn foot_frames(foot: &mut f32) -> Vec<egui::epaint::RectShape> {
+        let ctx = egui::Context::default();
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(400.0, 400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    scoped(ui, ROOT_PT, |ui| {
+                        padded(ui, |ui| {
+                            foot_panel(ui, "test-foot", &mut *foot, |ui| {
+                                let _ = button(ui, Variant::Secondary, "x");
+                            });
+                        });
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            shapes = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect) => Some(rect.clone()),
+                    _ => None,
+                })
+                .collect();
+        }
+        shapes
+    }
+
+    /// The foot's air is **even**, and even means: the panel ends at the page's own edge, so the room below
+    /// its last line is already [`PAGE_PAD`] of page background — the panel leaves the same above its
+    /// controls. Six pixels above a row of buttons and twenty-two below them is the strip a rider reads as
+    /// "glued to the line where the content stops", which is what it was. Measured rather than eyeballed:
+    /// the numbers looked balanced in the source and were not on the screen.
+    #[test]
+    fn the_foot_leaves_the_page_its_own_air_above_the_controls() {
+        let mut foot = 0.0;
+        let shapes = foot_frames(&mut foot);
+        let plate = shapes
+            .iter()
+            .find(|rect| rect.fill == INK)
+            .map(|rect| rect.rect)
+            .expect("the control's plate is drawn");
+        let window = 400.0;
+        let strip_bottom = window - PAGE_PAD;
+        let strip_top = strip_bottom - foot;
+        // Two pixels of slack: the inset is a whole number of points, but a control's plate is rounded to
+        // whole pixels by the layout, so the edge can sit one pixel off. What the test has teeth against is
+        // the six px that used to be there, not the odd pixel.
+        assert!(
+            (plate.top() - strip_top - PAGE_PAD).abs() < 2.0,
+            "the controls start {PAGE_PAD} below the strip's top: plate at {}, strip \
+             {strip_top}..{strip_bottom} (foot {foot})",
+            plate.top(),
         );
     }
 

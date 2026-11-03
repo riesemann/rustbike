@@ -179,6 +179,13 @@ rider's own scaling), one corner, and smaller than anything the screen lists: it
 screen, not its content. A status line is what a screen says about *itself*; a box (below) is a screen
 asking **you** something, and the two are deliberately not the same thing.
 
+The strip carries the page's own inset **above** its controls, and that is the page's padding (`PAGE_PAD`,
+the same 22 px the page keeps at every edge). Not a decoration: the panel ends at the page's edge, so the
+room *below* its last line is already 22 px of page background — with six pixels above the controls and
+those twenty-two below them, the buttons read as glued to the line where the content stops. The padding
+lives in the shared `foot_panel`, so the home screen, a picker, the ride list and the settings page have it
+by construction rather than one `add_space` per page.
+
 ### Boxes: a question, or a piece of news
 
 Two things are worth interrupting a rider for, and both are one box in the middle of the window: a
@@ -531,6 +538,13 @@ shifted for before they arrive rather than ground out a gear too hard.
 
 Run the window without a route and it opens on the **home screen** — the front end of a session, in the
 order a ride is set up in: pick a route, pick the surface, start.
+
+Its head is the project's **mark** and not a printed name: the wordmark is *in* the picture, so a label
+under it would say "rustbike" twice, and the line that used to sit under the name is gone with it — the
+sections below say the same thing in the order a ride is set up in. It is the dark-background artwork out of
+`assets/` (see the credits below), compiled into the binary and uploaded once per screen — egui has no SVG
+renderer, and one picture that never changes is not worth a dependency. The printed title survives only as
+the fallback for a picture that will not decode, because a headless home screen is worse than a plain one.
 
 ```
 REAL ROUTE (r)      your own files         →  the picker, then back here with one picked

@@ -74,27 +74,6 @@ impl Kind {
             Kind::Virtual => "Virtual route",
         }
     }
-
-    /// How wide this kind's table may get — `f32::INFINITY` for a table that runs the whole width.
-    ///
-    /// The rider's own routes do: they carry a date, a distance, a time, an ascent and a climb count, and the
-    /// name that is the point of the list gets the room the numbers leave. The built-in sessions carry three
-    /// columns and no date; stretched across a wide window, their numbers would sit a hand's width from the
-    /// names they belong to, which reads as broken alignment rather than as air.
-    fn table_width(self, columns: usize, scale: f32) -> f32 {
-        match self {
-            Kind::Real => f32::INFINITY,
-            Kind::Virtual => (columns as f32 * PICKER_COLUMN_W).max(PICKER_TABLE_MIN_W) * scale,
-        }
-    }
-
-    /// The sentence under the heading.
-    fn note(self) -> &'static str {
-        match self {
-            Kind::Real => "a GPX or TCX file of your own - a place that exists",
-            Kind::Virtual => "a built-in session - a generated line with no place behind it",
-        }
-    }
 }
 
 /// The built-in sessions: no climb count (the picture *is* the shape), and the session's own sentence is the
@@ -269,6 +248,10 @@ pub struct StartScreen {
     /// draws it with its lines cut off — and a screen with nothing else to do has no reason to draw the
     /// frame that would settle it. The screen asks for that frame itself.
     foot_height: f32,
+    /// The project's mark, as the home screen's head — [`Ok`] once it is uploaded, and the `Err` is kept
+    /// beside it so a picture that will not decode is decoded (and reported) **once**, not on every frame
+    /// of a screen that redraws sixty times a second.
+    logo: Option<Result<egui::TextureHandle, String>>,
 }
 
 impl StartScreen {
@@ -320,6 +303,9 @@ impl StartScreen {
             picker_widths: crate::ui::table::Widths::default(),
             pictures: std::collections::HashMap::new(),
             foot_height: 0.0,
+            // Not uploaded yet: the first frame that draws the home screen does it, and the label it is
+            // drawn *instead of* is only there for a picture that will not decode.
+            logo: None,
         }
     }
 
@@ -588,6 +574,26 @@ impl StartScreen {
         }
     }
 
+    /// The project's mark, uploaded the first time the home screen draws its head.
+    ///
+    /// The handle stays on the screen because a texture belongs to the context that made it: a new run (and
+    /// every test) makes its own, and none of them can hand a dead texture to another context.
+    fn take_logo(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        if self.logo.is_none() {
+            let art = crate::ui::logo::texture(ctx);
+            if let Err(err) = &art {
+                let err = err.clone();
+                self.say(err);
+            }
+            self.logo = Some(art);
+        }
+        match self.logo.as_ref() {
+            Some(Ok(handle)) => Some(handle.clone()),
+            // Already reported, and the printed name is back in its place.
+            _ => None,
+        }
+    }
+
     /// Say something on the screen and in the terminal.
     fn say(&mut self, text: String) {
         println!("{text}");
@@ -614,19 +620,22 @@ impl StartScreen {
         self.complain(format!("cannot ride it: {text}"));
     }
 
-    /// Open the ride list: read the archive, and say what it found, the way the ride view does — the
-    /// list is the same table in both places, so it has to be opened the same way in both.
+    /// Open the ride list: read the archive. A directory that cannot be read is the one thing that has to
+    /// reach the **screen** — there is then nothing to look at, and a rider has to know why (and it is a fault,
+    /// so it takes the colour a fault is written in, like every other refusal on this screen).
+    ///
+    /// Otherwise the page says nothing. It used to announce itself with „history: 93 ride(s) in
+    /// /home/tobias/.local/share/rustbike/rides" — and that line then stood in the foot after a detour through
+    /// the settings page, naming a path and repeating a count the table's own caption already carries. Where the
+    /// files live is the settings page's business („Interna gehören ins Terminal, nicht ins Fenster"); the
+    /// terminal keeps the line, because it is worth having when something is wrong.
     fn open_history(&mut self) {
         let mut history = HistoryScreen::new();
         let dir = self.config.data_dir().join("rides");
         history.load(&self.config, &dir);
         match history.failed().map(str::to_string) {
-            Some(err) => self.say(format!("cannot read the history: {err}")),
-            None => self.say(format!(
-                "history: {} ride(s) in {}",
-                history.rides(),
-                dir.display()
-            )),
+            Some(err) => self.complain(format!("cannot read the history: {err}")),
+            None => println!("history: {} ride(s) in {}", history.rides(), dir.display()),
         }
         self.history = Some(history);
     }
@@ -1273,7 +1282,6 @@ impl StartScreen {
             .map(|text| (text, self.status_is_error));
         let (start_clicked, config_clicked, quit_clicked, connect_clicked) =
             crate::ui::style::foot_panel(ui, FOOT_ID, &mut self.foot_height, |ui| {
-                ui.add_space(6.0);
                 let mut start = false;
                 let mut config = false;
                 let mut quit = false;
@@ -1346,13 +1354,7 @@ impl StartScreen {
                     });
                 });
                 ui.add_space(4.0);
-                // Only the status. The keys line and the paths line are gone from this screen's foot
-                // ("kann Raus - ist nicht immer wahr und jetzt unnötig"): a keys line cannot be true any
-                // more — `enter start` names a button that only exists while the hardware is in, and `o`
-                // reads "Connect" only until a session is up — and where the library lives is the Config
-                // page's own business. What a rider needs here is the one line that answers what he just
-                // did.
-                foot_lines(ui, "", status, None, scale);
+                foot_status(ui, status, scale);
                 (start, config, quit, connect_clicked)
             });
         // The button takes the same path as the key, so a route that cannot be read says why instead of
@@ -1403,17 +1405,24 @@ impl StartScreen {
             .show(ui, |ui| {
                 ui.add_space(20.0 * scale);
                 ui.vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new("rustbike")
-                            .size(HOME_TITLE_PT * scale)
-                            .strong(),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("pick a route, the surface and the view, start the ride")
-                            .size(BODY_PT * scale)
-                            .weak(),
-                    );
+                    // The head is the project's mark, not its printed name: the wordmark is in the picture,
+                    // so a label under it would say "rustbike" twice. The label survives as the fallback for
+                    // a picture that will not decode — a nameless home screen is worse than a plain one.
+                    match self.take_logo(ui.ctx()) {
+                        Some(art) => {
+                            let shape = art.size_vec2();
+                            let height = crate::ui::logo::LOGO_PT * scale;
+                            let size = egui::vec2(shape.x / shape.y * height, height);
+                            ui.add(egui::Image::new(&art).fit_to_exact_size(size));
+                        }
+                        None => {
+                            ui.label(
+                                RichText::new("rustbike")
+                                    .size(HOME_TITLE_PT * scale)
+                                    .strong(),
+                            );
+                        }
+                    }
                 });
                 ui.add_space(crate::ui::style::TITLE_GAP_PT * scale);
                 ui.separator();
@@ -1581,24 +1590,22 @@ impl StartScreen {
         // action beside the way back, labelled with the keys they mirror.
         let (choose, back) =
             crate::ui::style::foot_panel(ui, FOOT_ID, &mut self.foot_height, |ui| {
-                ui.add_space(6.0);
                 let mut choose = false;
                 let mut back = false;
                 ui.horizontal(|ui| {
                     choose = crate::ui::style::action_button(ui, rows > 0, "Choose (Enter)", scale);
-                    back = crate::ui::style::back_button(ui, "esc", scale);
+                    // The way out sits at the **right** end of the foot on every page: what the page itself does
+                    // stays where the eye starts reading, everything about leaving is over there.
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        back = crate::ui::style::back_button(ui, "esc", scale);
+                    });
                 });
                 ui.add_space(4.0);
                 let status = self
                     .status
                     .as_deref()
                     .map(|text| (text, self.status_is_error));
-                let paths = format!(
-                    "library: {}   import: {}",
-                    self.library.dir.display(),
-                    self.import_dir.display()
-                );
-                foot_lines(ui, PICKER_KEYS, status, Some(&paths), scale);
+                foot_status(ui, status, scale);
                 (choose, back)
             });
         if choose && rows > 0 {
@@ -1614,10 +1621,11 @@ impl StartScreen {
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.add_space(16.0 * scale);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(kind.title()).size(TITLE_PT * scale).strong());
-                    ui.label(RichText::new(kind.note()).size(BODY_PT * scale).weak());
-                });
+                // The heading is the kind of route and nothing else: both sentences are gone. The rider's own
+                // files never needed one, and the sessions' ("a built-in session - a generated line with no
+                // place behind it") answered a question the ride itself answers when it matters — the map chip
+                // says why it cannot be drawn, on the screen where a rider tries it.
+                ui.label(RichText::new(kind.title()).size(TITLE_PT * scale).strong());
                 ui.add_space(crate::ui::style::TITLE_GAP_PT * scale);
                 ui.separator();
                 ui.add_space(6.0);
@@ -1651,7 +1659,7 @@ impl StartScreen {
                         // six columns and a date in them, they earn it. The built-in sessions do not: three
                         // columns stretched across the window would put their numbers a hand's width away
                         // from the names they belong to.
-                        kind.table_width(columns.len(), scale),
+                        f32::INFINITY,
                         &mut self.picker_widths,
                     );
                     if let Some(row) = outcome.clicked {
@@ -1857,42 +1865,24 @@ impl crate::ui::table::Rows for Vec<PickerRow> {
     }
 }
 
-/// What the home screen answers to, in the one line every page keeps in its bottom-left corner.
 /// The hardware's column on the right, and how wide it is before the rider's scaling.
 const CONNECT_W: f32 = 300.0;
 const CONNECT_PANEL_ID: &str = "connection-panel";
-/// What a picker answers to.
-const PICKER_KEYS: &str = "up/down choose   enter take it   esc back";
 
-/// How wide a picker's table may get, per column, before the rider's scaling — with a floor, because three
-/// columns still need room for a name.
-const PICKER_COLUMN_W: f32 = 118.0;
-const PICKER_TABLE_MIN_W: f32 = 430.0;
-
-/// The small lines in the bottom-left corner of a page: the keys it answers to, what it last did, and
-/// where its files are.
+/// The one small line in the bottom-left corner of a page: what it last answered, or the fault it hit.
 ///
-/// One function for every page of this screen, at the one small size — a page that prints its state at
-/// a size of its own is a page that will disagree with the next one.
-fn foot_lines(
-    ui: &mut Ui,
-    keys: &str,
-    status: Option<(&str, bool)>,
-    paths: Option<&str>,
-    scale: f32,
-) {
-    if !keys.is_empty() {
-        crate::ui::style::status_line(ui, keys, scale);
-    }
+/// **And nothing else.** The keys line and the paths line are gone from these pages („kann Raus - ist nicht
+/// immer wahr und jetzt unnötig"): a keys line stops being true the moment a button appears or disappears, and
+/// where the library and the import directory live is the Config page's business — the rider asked for a list
+/// of routes, not for the app's paths. Both are one line at the one small size ([`crate::ui::style::FOOTNOTE_PT`])
+/// because a page that prints its state at a size of its own is a page that disagrees with the next one.
+fn foot_status(ui: &mut Ui, status: Option<(&str, bool)>, scale: f32) {
     if let Some((text, is_error)) = status {
         if is_error {
             crate::ui::style::status_error(ui, text, scale);
         } else {
             crate::ui::style::status_line(ui, text, scale);
         }
-    }
-    if let Some(paths) = paths {
-        crate::ui::style::status_line(ui, paths, scale);
     }
 }
 
@@ -1974,6 +1964,118 @@ mod tests {
             ..Config::default()
         };
         (config, root.join("config.toml"), library, shelf)
+    }
+
+    /// The head of the home screen is the artwork, and it is *this* artwork.
+    ///
+    /// A picture cannot be read out of a synthetic frame the way a label can, so the assertion is the shape it
+    /// is drawn as: in egui 0.36 an unrotated image is a filled **rectangle carrying a texture** (the mesh path
+    /// is only taken for a rotated one), and that texture has to be the one the screen uploaded.
+    ///
+    /// The rest is placement and the one rule that is easy to get wrong: nothing typed is printed on the head
+    /// any more. The printed name survives as the fallback for a picture that will not decode, and a home
+    /// screen that prints "rustbike" under a wordmark that already says it would say it twice; the line that
+    /// used to sit under the name ("pick a route, the surface and the view, start the ride") is gone with it —
+    /// the sections below say the same thing in the order a ride is set up in.
+    #[test]
+    fn the_home_screen_draws_the_mark_in_place_of_its_printed_name() {
+        let (config, path, _library, _shelf) = scratch("logo");
+        let mut screen = StartScreen::new(&config, &path, None, None);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1440.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+
+        let handle = screen
+            .logo
+            .as_ref()
+            .and_then(|art| art.as_ref().ok())
+            .cloned()
+            .expect("the home screen uploads its mark");
+
+        let textured: Vec<egui::epaint::RectShape> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.fill_texture_id() != egui::TextureId::default() => {
+                    Some(rect.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            textured.len(),
+            1,
+            "exactly one picture stands on the home screen, and it is the head"
+        );
+        let mark = &textured[0];
+        assert_eq!(mark.fill_texture_id(), handle.id(), "and it is the mark");
+
+        let expected = crate::ui::logo::LOGO_PT * screen.scale;
+        assert!(
+            (mark.rect.height() - expected).abs() < 1.0,
+            "drawn at the head's height: {} instead of {expected}",
+            mark.rect.height()
+        );
+        let aspect = mark.rect.width() / mark.rect.height();
+        assert!(
+            (aspect - 227.127 / 185.703).abs() < 0.01,
+            "in the picture's own proportions: {aspect}"
+        );
+
+        // A fresh screen draws no connection column, so the centred block spans the window: the middle of the
+        // frame it was drawn into is where the head has to be.
+        let middle = 1440.0 / 2.0;
+        assert!(
+            (mark.rect.center().x - middle).abs() < 2.0,
+            "centred in the screen: {} vs {middle}",
+            mark.rect.center().x
+        );
+
+        // And it is the *head*: the first section of the form stands below it, not beside it.
+        let first_section = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "ROUTE" => Some(text.pos.y),
+                _ => None,
+            })
+            .expect("the first section label is still there");
+        assert!(
+            mark.rect.bottom() <= first_section,
+            "the mark stands above the form: {} vs {first_section}",
+            mark.rect.bottom()
+        );
+
+        let gone = [
+            "rustbike",
+            "pick a route, the surface and the view, start the ride",
+        ];
+        let printed: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .filter(|text| gone.contains(&text.as_str()))
+            .collect();
+        assert!(
+            printed.is_empty(),
+            "neither the name nor the tagline is printed under the picture: {printed:?}"
+        );
+
+        // A frame's texture deltas belong to a backend that does not exist here.
+        output.textures_delta.clear();
     }
 
     /// Both faces of the start screen paint the whole window in the panel colour. The window is
@@ -2368,6 +2470,170 @@ mod tests {
             "the name starts at {:.1}, its picture ends at {:.1}",
             first_name.1,
             plates[0].right()
+        );
+    }
+
+    /// A picker says only what the list cannot: the heading, the rows, and the page's status.
+    ///
+    /// Both sentences are gone — the rider's own files never needed one (*a GPX or TCX file of your own - a
+    /// place that exists* told him what the list already shows), and the sessions' (*a built-in session - a
+    /// generated line with no place behind it*) answered a question the **ride** answers where it matters: the
+    /// map chip says why it cannot be drawn, on the screen where a rider tries it. So are the foot's hint lines:
+    /// the keys are the table above and the buttons beside them, and where the files live is the settings page's
+    /// business („kann Raus - ist nicht immer wahr und jetzt unnötig").
+    #[test]
+    fn the_pickers_carry_no_sentence_and_no_keys() {
+        let (config, config_path, _library, _shelf) = scratch("picker-notes");
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let key = |key: egui::Key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let drawn = |screen: &mut StartScreen, events: Vec<egui::Event>| -> Vec<String> {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        for (keycode, heading) in [
+            (egui::Key::R, "Real route"),
+            (egui::Key::V, "Virtual route"),
+        ] {
+            let mut screen = StartScreen::new(&config, &config_path, None, None);
+            let _ = drawn(&mut screen, key(keycode));
+            let texts = drawn(&mut screen, vec![]);
+            for gone in [
+                "a GPX or TCX file of your own - a place that exists",
+                "a built-in session - a generated line with no place behind it",
+                "up/down choose   enter take it   esc back",
+            ] {
+                assert!(
+                    !texts.iter().any(|text| text == gone),
+                    "{gone:?} is gone from {heading}: {texts:?}"
+                );
+            }
+            assert!(
+                !texts.iter().any(|text| text.starts_with("library:")),
+                "and the paths with it ({heading}): {texts:?}"
+            );
+            assert!(
+                texts.iter().any(|text| text == heading),
+                "the heading is still there ({heading}): {texts:?}"
+            );
+        }
+    }
+
+    /// The way out of a page sits at the **right** end of its foot, on every page: what the page itself does
+    /// stays where the eye starts reading, everything about leaving is over there. Read off the drawn plates —
+    /// the button under the "Back (…)" label against the strip the foot is drawn in — and the page's own action
+    /// has to stand to its left.
+    #[test]
+    fn the_back_button_stands_at_the_right_end_of_the_foot() {
+        let (config, config_path, _library, _shelf) = scratch("back-right");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let key = |key: egui::Key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(1440.0, 900.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        };
+        let _ = frame(&mut screen, key(egui::Key::R));
+        let shapes = frame(&mut screen, vec![]);
+
+        // The strip the foot is drawn in: nothing else on this page has a clip that starts that low.
+        let strip = shapes
+            .iter()
+            .map(|clipped| clipped.clip_rect)
+            .filter(|rect| rect.top() > 700.0)
+            .fold(egui::Rect::NOTHING, |all, rect| all.union(rect));
+        assert!(
+            strip.width() > 100.0,
+            "the foot's strip is drawn: {strip:?}"
+        );
+
+        let plates: Vec<egui::Rect> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.corner_radius == egui::CornerRadius::same(6)
+                        && rect.rect.min.y >= strip.min.y =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            plates.len() >= 2,
+            "the foot's buttons are drawn: {plates:?}"
+        );
+
+        let back = shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with("Back (") => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("a Back button is drawn in the foot");
+        let back_plate = plates
+            .iter()
+            .find(|plate| plate.contains(back))
+            .unwrap_or_else(|| {
+                panic!("the Back label is not inside any plate: {back:?} / {plates:?}")
+            });
+
+        assert!(
+            (back_plate.max.x - strip.max.x).abs() < 1.0,
+            "Back ends at the strip's right edge: {back_plate:?} vs {strip:?}"
+        );
+        assert!(
+            plates.iter().any(|plate| plate.max.x < back_plate.min.x),
+            "and the page's own action stands to its left: {plates:?}"
         );
     }
 
@@ -2834,6 +3100,69 @@ mod tests {
         );
     }
 
+    /// Opening the ride list says **nothing** on the screen.
+    ///
+    /// The list is its own answer, the caption above the table counts it, and where the files live is the
+    /// settings page's business. It used to announce itself with „history: 93 ride(s) in
+    /// /home/tobias/.local/share/rustbike/rides" — and that line was still standing in this foot after a detour
+    /// through the settings page, which is the report this test is here for. A **fault** (`cannot read the
+    /// history: …`) does reach the screen: there is then nothing to look at.
+    #[test]
+    fn opening_the_ride_list_says_nothing_on_the_screen() {
+        let (config, config_path, _library, _shelf) = scratch("history-quiet");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(1440.0, 900.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let says = |output: &egui::FullOutput, needle: &str| {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(needle),
+                _ => false,
+            })
+        };
+
+        // `h` opens the list: it may not say anything about itself on the way.
+        let output = frame(&mut screen, key(egui::Key::H));
+        assert!(screen.history.is_some(), "`h` opens the list");
+        assert!(
+            !says(&output, "history:"),
+            "the list does not announce itself on its own page"
+        );
+
+        // And the foot is just as quiet back on the home screen — the settings page may be visited from there.
+        let _ = frame(&mut screen, key(egui::Key::H));
+        assert!(screen.history.is_none(), "`h` gets back home");
+        let output = frame(&mut screen, vec![]);
+        assert!(
+            !says(&output, "history:") && !says(&output, ".local/share"),
+            "nor on the home screen after coming back from it",
+        );
+    }
+
     /// Leaving the app is **asked**, not done: `esc` and `q` raise "Quit rustbike?" and only the
     /// affirmative answer leaves — "Wirklich beenden?". While the box is up the screen behind it does not
     /// act on the same key, which is why the box takes it out of the frame's input.
@@ -3025,7 +3354,7 @@ mod tests {
     fn the_start_screens_foot_carries_only_its_status() {
         let (config, config_path, _library, _shelf) = scratch("footnote");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        screen.say("history: 3 ride(s) in /tmp".to_string());
+        screen.say("disconnected".to_string());
         let scale = config.ui.text_scale.clamp(0.6, 4.0);
         // The foot is laid out from its height last frame, so the screen asks for the frame that settles
         // it — asserted, because without it the first frame on an idle screen is what a rider would see.
@@ -3076,7 +3405,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("nothing starts with {starts:?}"))
         };
         // The status is what this foot carries, and it keeps the shape the other two lines had.
-        let starts = "history: 3 ride(s)";
+        let starts = "disconnected";
         let (left, bottom, size) = line(starts);
         assert!(
             (left - crate::ui::style::PAGE_PAD).abs() < 1.5,
