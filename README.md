@@ -173,7 +173,7 @@ there, which is why they are only the fallback.
 
 ### One small line in the foot
 
-Every screen keeps the same small print in its foot: what its keys do, where its files live, what it last
+Every screen keeps the same small print in its foot: its own status — where its files live, what it last
 did — and a fault in the colour a fault is written in. One size (`FOOTNOTE_PT`, ten points before the
 rider's own scaling), one corner, and smaller than anything the screen lists: it is the state of a
 screen, not its content. A status line is what a screen says about *itself*; a box (below) is a screen
@@ -546,6 +546,11 @@ sections below say the same thing in the order a ride is set up in. It is the da
 renderer, and one picture that never changes is not worth a dependency. The printed title survives only as
 the fallback for a picture that will not decode, because a headless home screen is worse than a plain one.
 
+Bracketed after a name is the key that does the same thing. On screen it is **not** in the label — a label
+says what a button *does* — but in that button's **tooltip**, which is one small plate the app draws the
+same way everywhere: the page's own navy a step translucent over it, a hairline, a 8 px corner (a step
+rounder than a control, because it is not one) and a little more air than a button has.
+
 ```
 REAL ROUTE (r)      your own files         →  the picker, then back here with one picked
 VIRTUAL ROUTE (v)   built-in sessions      →  the picker, then back here with one picked
@@ -703,13 +708,13 @@ the map's place.
 heart rate), what the ride costs (the three rolling resistances and the difficulty), the display
 (units, text size, the compact HUD's size), the gearing the trainer is told
 about (start gear, its implied wheel, your bike's metres per crank turn) and where routes are
-imported from — plus the **Import routes** button itself (`i`), because pulling new files into the
+imported from — plus the **Import routes** button itself (key `i`, in its tooltip), because pulling new files into the
 library is done once rather than before every ride.
 
 It edits a **draft** and writes **only what you changed**, in place — the same writer the
 feel-tuned resistance uses — so the file keeps its comments, a page nobody touched writes nothing at
 all, and **Esc** leaves with the changes unsaved (the home screen then runs with what the file really
-says). *Save (s)* — the amber button in the page's foot — writes them.
+says). *Save* — the amber button in the page's foot, `s` in its tooltip — writes them.
 
 **Bluetooth devices** is the one group there that is not a form: *scan* starts a bounded scan and lists
 what the radio sees — name, address, signal strength. Under each device stand the purposes it can
@@ -724,7 +729,13 @@ range*): "is the trainer still assigned?" is the question this page gets opened 
 This page is where the **Bootstrap-shaped style** (`src/ui/style.rs`) is being tried out: 6 px corner
 radius, a 1 px hairline, flat controls that do not grow on hover, a 0.15 s colour transition, and
 Bootstrap's filled/outlined pair on the two buttons — amber for the one that acts, outlined for the
-way out. The colours are the project's own palette, not Bootstrap's blue, and the hover goes *lighter*
+way out. Two of Bootstrap's own rules are worth naming because the page looked wrong without them: a
+**choice** (`no`/`yes`, `off`/`on`, the units, a device's purpose) is a control in *both* states — the
+unchosen half keeps the resting plate and its hairline, not bare words beside a chosen sibling that wears
+the amber, and its label is the style's own button tier rather than a control's, because it stands beside
+the page's fields and not beside its action button — and the **box of a checkbox** is drawn from the root size rather than egui's fixed 14 px, so a
+rider who reads the page at 1.5 × gets a tick that grew with the writing and a cell — a control tall —
+whose difference from the box is the padding that gets clicked. The colours are the project's own palette, not Bootstrap's blue, and the hover goes *lighter*
 instead of darker, which is the one deliberate deviation: a darker dark is invisible on these
 surfaces. Text and controls are read at Bootstrap's root size (1 rem = 16 px) rather than egui's
 13 px, and the control padding and height follow from it, the way Bootstrap's `rem` scale does.

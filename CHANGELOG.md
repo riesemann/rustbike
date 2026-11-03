@@ -27,6 +27,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A button's key is in its tooltip, not in its label.** Every label that carried one now says only what the
+  button *does* — "Connect (o)" was a button named after a key — and the key it also answers to is a second,
+  smaller fact, one a rider needs once on the way in, which is what a tooltip is for. The buttons that answer
+  to a key all carry one (`shortcut`), and so do the two things on a page that need a sentence: a surface chip
+  whose view cannot draw it, and a list row that could not be read. **All** of them are drawn through one
+  helper, because a tooltip that carries a key and one that carries a sentence have to look like the same
+  thing — the key's own line reads `Key: o`: the page's own navy at 92 % over the page, a hairline, an 8 px corner (a step rounder than a control,
+  because it is not one), a soft shadow, a little more air than a button has — and it wears the rider's own
+  text size, which `on_hover_text` would not have. The keys themselves have not moved: every one of them still
+  works.
+
+- **A choice on the settings page is a control, and a checkbox's box follows the text.** Two halves of one
+  thing the page was doing to itself. A toggle (`no`/`yes`, `off`/`on`, the units, a device's purpose) was
+  egui's `selectable_label`, which paints *no* frame at all while it is not chosen — so the unchosen half of a
+  row was bare words beside a chosen one wearing the amber, and only one of the two looked pressable. Every
+  one of them is now drawn through `style::toggle` (a selectable *button* that asks for its frame in both
+  states), so the resting half keeps the plate and the hairline out of `widgets.inactive` — the same control
+  one tone down — and the chosen one the amber, unchanged. The label keeps the size it had: the style's own
+  button tier, a step below `CONTROL_PT`, because a toggle stands beside a page's fields rather than beside
+  its action button. The two checkboxes under **Fan** were worse off:
+  egui's box is a fixed 14 px out of the box, so at 1.5 × the text size the writing grew and the box did not,
+  a 14 px tick sitting in a 57 px cell with padding nobody could see. The box is now drawn from the root size
+  (`CHECKBOX_EM`, 1.4 rem) and scales with the rider's text like every other measurement on a page, while the
+  cell around it stays a control tall: the difference is the padding that gets clicked. The `selectable_value`
+  items *inside* the shifter's dropdown are left alone — a menu is a list of items, not a row of controls.
+
 - **The foot of a page leaves the page's own air above its controls.** The panel ends at the page's edge, so
   the room below its last line was already 22 px of page background — while the controls began 6 px below the
   line where the content stops, which is a foot a rider reads as "the buttons are glued to the top". Both sides

@@ -2102,10 +2102,14 @@ impl RustbikeApp {
             {
                 self.export_ride();
             }
-            if crate::ui::style::button(
-                ui,
-                crate::ui::style::Variant::Secondary,
-                egui::RichText::new("History (h)").size(17.0 * scale),
+            if crate::ui::style::shortcut(
+                crate::ui::style::button(
+                    ui,
+                    crate::ui::style::Variant::Secondary,
+                    egui::RichText::new("History").size(17.0 * scale),
+                ),
+                "h",
+                scale,
             )
             .clicked()
             {
@@ -2114,10 +2118,14 @@ impl RustbikeApp {
             // The ride is over: the next thing a rider wants is the next route — and that is the start
             // screen, so the button says where it goes. "Routes (b)" named the page this app had before
             // it had a home screen; a label that names a page which no longer exists is a wrong label.
-            if crate::ui::style::button(
-                ui,
-                crate::ui::style::Variant::Outline,
-                egui::RichText::new("Back to the start page (b)").size(17.0 * scale),
+            if crate::ui::style::shortcut(
+                crate::ui::style::button(
+                    ui,
+                    crate::ui::style::Variant::Outline,
+                    egui::RichText::new("Back to the start page").size(17.0 * scale),
+                ),
+                "b",
+                scale,
             )
             .clicked()
             {

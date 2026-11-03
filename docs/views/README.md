@@ -40,6 +40,6 @@ every other list draws. A list decides *what* a row carries, never how a table l
 
 Three more things the pages of the start screen share, so that they read as one app rather than four:
 the same window padding and the same text tiers (a page's heading, a button, a page's own prose, a
-list row, the small print); a page's **action and its `Back (esc)` button in the same bottom strip**,
+list row, the small print); a page's **action and its `Back` button in the same bottom strip**,
 with the page above scrolling instead of pushing them off the window; and the rule that a pick is a
 pick — nothing begins because a row was highlighted.

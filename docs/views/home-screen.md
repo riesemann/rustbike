@@ -99,10 +99,11 @@ and the view, start**.
   out to its vanishing point with the sun on the horizon** for the arcade, and the **glider's own triangle**
   for the glider.
 * **Difficulty** — `+` and `-` scale the route's gradient before it is sent to the trainer.
-* **The foot**: reading left to right, **Connect (o)**, then the verdict (*ready* / *waiting for the
+* **The foot**: reading left to right, **Connect**, then the verdict (*ready* / *waiting for the
   trainer*), then **Start ride** (the amber button, `enter`) — which exists only while the hardware is
-  in — and at the right end what is about the *app* rather than about this ride: **Config (c)** and
-  **Quit (esc)**. The page's own controls live down here, as on every other page.
+  in — and at the right end what is about the *app* rather than about this ride: **Config** and
+  **Quit**. The page's own controls live down here, as on every other page. Each of them answers to a key
+  too, and that key is in the button's *tooltip* rather than in its label: a label says what a button does.
 * Under them: **only the status** — the one line that answers what the *app* did (an import that copied
   three routes, a start that was refused, a connection that ended). *What the rider did* is not repeated
   there: a picked route is written on the screen already, white with the triangle in front of it, and a line

@@ -57,6 +57,15 @@ rather than on the home screen because it is done once, not before every ride; t
 stays as the screen's status line, so it is on the home screen's foot when you go back. The files
 themselves and where they come from: [Routes](../routes.md).
 
+**The two kinds of control on this page.** A field takes a value you type; a **choice** (`no`/`yes`,
+`off`/`on`, the units, a device's purpose) is a button, and it is a control in *both* its states — the
+unchosen half of a row keeps the resting plate and its hairline rather than standing there as bare words
+beside a sibling that wears the amber (its label is the style's own button tier — a toggle stands beside the
+form's fields, not beside the page's action button). A **checkbox** (the two under *Fan*) is a box drawn from the root
+font size, so it grows with the display's *Text size*, inside a cell a control tall: the difference between
+the two is the padding you click, and both are larger than they look. The choices *inside* the shifter's
+dropdown are menu items and keep a menu's look.
+
 **What you can do**
 
 | Key | Does |
@@ -66,8 +75,9 @@ themselves and where they come from: [Routes](../routes.md).
 | `esc` | back to the home screen, unsaved changes left alone |
 | `q` | quit the app — it asks first |
 
-The foot is split like the home screen's: **Save (s)** on the left (what this page itself does), and
-**Import routes (i)** with **Back (esc)** at the right end (the library, and the way out).
+The foot is split like the home screen's: **Save** on the left (what this page itself does), and
+**Import routes** with **Back** at the right end (the library, and the way out) — every one of them with its
+key in the tooltip (see [`home-screen.md`](home-screen.md)).
 
 **How it saves**
 

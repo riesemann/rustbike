@@ -753,7 +753,12 @@ impl SettingsScreen {
                     section(ui, "DISPLAY", scale);
                     row(ui, "Units", |ui| {
                         for (label, name) in [("metric", "metric"), ("imperial", "imperial")] {
-                            ui.selectable_value(&mut self.draft.ui.units, name.to_string(), label);
+                            crate::ui::style::toggle_value(
+                                ui,
+                                &mut self.draft.ui.units,
+                                name.to_string(),
+                                label,
+                            );
                         }
                     });
                     row(ui, "Text size", |ui| {
@@ -849,7 +854,7 @@ impl SettingsScreen {
                             for (role, name) in offered {
                                 any = true;
                                 let chosen = current == Some(role);
-                                if ui.selectable_label(chosen, name).clicked() {
+                                if crate::ui::style::toggle(ui, chosen, name).clicked() {
                                     // The purpose a device already has, pressed again, takes it away:
                                     // one control, and no second way of saying "none".
                                     pick = Some((
@@ -954,8 +959,18 @@ impl SettingsScreen {
                         help(ui, "then press that button", scale);
                     });
                     row(ui, "Exclusive", |ui| {
-                        ui.selectable_value(&mut self.draft.devices.shifter_grab, false, "no");
-                        ui.selectable_value(&mut self.draft.devices.shifter_grab, true, "yes");
+                        crate::ui::style::toggle_value(
+                            ui,
+                            &mut self.draft.devices.shifter_grab,
+                            false,
+                            "no",
+                        );
+                        crate::ui::style::toggle_value(
+                            ui,
+                            &mut self.draft.devices.shifter_grab,
+                            true,
+                            "yes",
+                        );
                         help(ui, "so the desktop does not also see its keys", scale);
                     });
                     // Short on purpose: the form's control column is 404 px, and a help line
@@ -990,10 +1005,12 @@ impl SettingsScreen {
                     // it asks for. The highest level the watts have reached is the one the fan runs at,
                     // which is what makes a fan's strength a rider can plan.
                     row(ui, "Levels", |ui| {
-                        if ui
-                            .button("+ level")
-                            .on_hover_text("one step higher, keeping the speed")
-                            .clicked()
+                        if crate::ui::style::tip(
+                            ui.button("+ level"),
+                            "one step higher, keeping the speed",
+                            crate::ui::style::ROW_PT * scale,
+                        )
+                        .clicked()
                         {
                             add_level = true;
                         }
@@ -1018,10 +1035,12 @@ impl SettingsScreen {
                             help(ui, "%", scale);
                             // The last level is not droppable: a fan with no level never runs, and that is
                             // what the switch at the top of this group is for.
-                            if ui
-                                .add_enabled(count > 1, egui::Button::new("-"))
-                                .on_hover_text("drop this level")
-                                .clicked()
+                            if crate::ui::style::tip(
+                                ui.add_enabled(count > 1, egui::Button::new("-")),
+                                "drop this level",
+                                crate::ui::style::ROW_PT * scale,
+                            )
+                            .clicked()
                             {
                                 drop_level = Some(index);
                             }
@@ -1052,8 +1071,18 @@ impl SettingsScreen {
                     });
                     section(ui, "MQTT (HOME ASSISTANT)", scale);
                     row(ui, "Publish", |ui| {
-                        ui.selectable_value(&mut self.draft.mqtt.enabled, false, "off");
-                        ui.selectable_value(&mut self.draft.mqtt.enabled, true, "on");
+                        crate::ui::style::toggle_value(
+                            ui,
+                            &mut self.draft.mqtt.enabled,
+                            false,
+                            "off",
+                        );
+                        crate::ui::style::toggle_value(
+                            ui,
+                            &mut self.draft.mqtt.enabled,
+                            true,
+                            "on",
+                        );
                         help(ui, "every value also goes to the broker below", scale);
                     });
                     row(ui, "Broker", |ui| {
@@ -1140,16 +1169,25 @@ fn foot(ui: &mut Ui, path: &str, scale: f32, note: Option<&str>) -> (bool, bool,
         // its ride; what is about the *library* or about leaving at the right end — the same two ends as
         // on the home screen ("auf der Config-Seite die buttons auch links und rechts aufteilen"). In a
         // right-to-left layout the first widget is the rightmost, so the way out goes in first.
-        save = crate::ui::style::action_button(ui, true, "Save (s)", scale);
+        save = crate::ui::style::shortcut(
+            crate::ui::style::action_button(ui, true, "Save", scale),
+            "s",
+            scale,
+        )
+        .clicked();
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             back = crate::ui::style::back_button(ui, "esc", scale);
             // What this page does to the library: copy the new route files in. It is here rather than on
             // the home screen, because it is done once — a rider who came to ride should not have to step
             // over the shelf every time.
-            import = crate::ui::style::button(
-                ui,
-                crate::ui::style::Variant::Secondary,
-                RichText::new("Import routes (i)").size(crate::ui::style::CONTROL_PT * scale),
+            import = crate::ui::style::shortcut(
+                crate::ui::style::button(
+                    ui,
+                    crate::ui::style::Variant::Secondary,
+                    RichText::new("Import routes").size(crate::ui::style::CONTROL_PT * scale),
+                ),
+                "i",
+                scale,
             )
             .clicked();
         });
@@ -1554,17 +1592,17 @@ mod tests {
                 .unwrap_or_else(|| panic!("{needle} was not drawn"))
         };
         assert!(
-            at_x("Save (s)") < width * 0.3,
+            at_x("Save") < width * 0.3,
             "Save is the page's own action, on the left: {}",
-            at_x("Save (s)")
+            at_x("Save")
         );
         assert!(
-            at_x("Import routes (i)") > width * 0.55,
+            at_x("Import routes") > width * 0.55,
             "Import routes is about the library, at the right end: {}",
-            at_x("Import routes (i)")
+            at_x("Import routes")
         );
         assert!(
-            at_x("Back (esc)") > at_x("Import routes (i)"),
+            at_x("Back") > at_x("Import routes"),
             "with the way out at its right, as on the home screen"
         );
     }
@@ -2143,7 +2181,7 @@ mod tests {
             let _ = frame(&mut page);
         }
         let output = frame(&mut page);
-        let save = line_of(&output, "Save (s)").expect("the Save button is drawn");
+        let save = line_of(&output, "Save").expect("the Save button is drawn");
         let note = line_of(&output, unsaved).expect("the page says that something is unsaved");
         assert!(
             note > save,

@@ -59,11 +59,11 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// What the button that opens this picker says, with its key.
-    fn button(self) -> &'static str {
+    /// The key that opens this picker too — in the button's tooltip, not in its label.
+    fn key(self) -> &'static str {
         match self {
-            Kind::Real => "Real route (r)",
-            Kind::Virtual => "Virtual route (v)",
+            Kind::Real => "r",
+            Kind::Virtual => "v",
         }
     }
 
@@ -1075,12 +1075,9 @@ impl StartScreen {
                 toggle_connection = true;
             }
             for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
-                let key = match index {
-                    0 => egui::Key::Num1,
-                    1 => egui::Key::Num2,
-                    _ => egui::Key::Num3,
-                };
-                if input.key_pressed(key) {
+                if let Some((key, _)) = SURFACE_KEYS.get(index)
+                    && input.key_pressed(*key)
+                {
                     self.kind = *kind;
                 }
             }
@@ -1103,7 +1100,7 @@ impl StartScreen {
                     if self.connect.as_ref().is_some_and(Connect::ready) {
                         action = self.start_asked();
                     } else {
-                        self.say("not ready yet - Connect first (o)".into());
+                        self.say("not ready yet - Connect first".into());
                         println!("start refused: the hardware is not in yet");
                     }
                 }
@@ -1272,9 +1269,9 @@ impl StartScreen {
         let hardware = self.connect.as_ref().map(Connect::ready);
         // What the Connect button does right now, decided before the foot's closure borrows the screen.
         let connect_label = if self.session.is_some() {
-            "Disconnect (o)"
+            "Disconnect"
         } else {
-            "Connect (o)"
+            "Connect"
         };
         let status = self
             .status
@@ -1295,10 +1292,14 @@ impl StartScreen {
                     //
                     // `Secondary`, not `Outline`: Connect is an action, not the way out of a screen — and
                     // in this app the outline is what a *link* looks like ("Button als Button darstellen").
-                    if crate::ui::style::button(
-                        ui,
-                        crate::ui::style::Variant::Secondary,
-                        RichText::new(connect_label).size(CONTROL_PT * scale),
+                    if crate::ui::style::shortcut(
+                        crate::ui::style::button(
+                            ui,
+                            crate::ui::style::Variant::Secondary,
+                            RichText::new(connect_label).size(CONTROL_PT * scale),
+                        ),
+                        "o",
+                        scale,
                     )
                     .clicked()
                     {
@@ -1327,28 +1328,36 @@ impl StartScreen {
                     if hardware == Some(true) {
                         // The one amber button of the screen, and it waits until a route is picked too: a
                         // ride that begins because a highlight was on a row is a ride nobody chose.
-                        start = crate::ui::style::action_button(
-                            ui,
-                            can_start,
-                            "Start ride (Enter)",
+                        start = crate::ui::style::shortcut(
+                            crate::ui::style::action_button(ui, can_start, "Start ride", scale),
+                            "Enter",
                             scale,
-                        );
+                        )
+                        .clicked();
                     }
                     // The page this screen edits its own constants on, and the way out of the app, sit at
                     // the **right** end of the same strip: the ride stays where the eye starts reading,
                     // and everything that is about the app rather than about this ride is over there. In a
                     // right-to-left layout the first widget is the rightmost one, so Quit goes in first.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        quit = crate::ui::style::button(
-                            ui,
-                            crate::ui::style::Variant::Outline,
-                            RichText::new("Quit (esc)").size(CONTROL_PT * scale),
+                        quit = crate::ui::style::shortcut(
+                            crate::ui::style::button(
+                                ui,
+                                crate::ui::style::Variant::Outline,
+                                RichText::new("Quit").size(CONTROL_PT * scale),
+                            ),
+                            "esc",
+                            scale,
                         )
                         .clicked();
-                        config = crate::ui::style::button(
-                            ui,
-                            crate::ui::style::Variant::Outline,
-                            RichText::new("Config (c)").size(CONTROL_PT * scale),
+                        config = crate::ui::style::shortcut(
+                            crate::ui::style::button(
+                                ui,
+                                crate::ui::style::Variant::Outline,
+                                RichText::new("Config").size(CONTROL_PT * scale),
+                            ),
+                            "c",
+                            scale,
                         )
                         .clicked();
                     });
@@ -1390,7 +1399,7 @@ impl StartScreen {
                     if !live {
                         ui.add_space(6.0);
                         ui.label(
-                            RichText::new("nothing connected yet - press Connect (o)")
+                            RichText::new("nothing connected yet - press Connect")
                                 .size(BODY_PT * scale)
                                 .weak(),
                         );
@@ -1458,20 +1467,30 @@ impl StartScreen {
                 let mut open_history = false;
                 ui.horizontal(|ui| {
                     for kind in [Kind::Real, Kind::Virtual] {
-                        if crate::ui::style::button(
-                            ui,
-                            crate::ui::style::Variant::Secondary,
-                            RichText::new(kind.button()).size(CONTROL_PT * scale),
+                        // The label is the kind of route; the key that opens it is in the tooltip — the
+                        // wording is [`Kind::key`]'s, so a label and its key cannot drift apart.
+                        if crate::ui::style::shortcut(
+                            crate::ui::style::button(
+                                ui,
+                                crate::ui::style::Variant::Secondary,
+                                RichText::new(kind.title()).size(CONTROL_PT * scale),
+                            ),
+                            kind.key(),
+                            scale,
                         )
                         .clicked()
                         {
                             open = Some(kind);
                         }
                     }
-                    open_history = crate::ui::style::button(
-                        ui,
-                        crate::ui::style::Variant::Secondary,
-                        RichText::new("History (h)").size(CONTROL_PT * scale),
+                    open_history = crate::ui::style::shortcut(
+                        crate::ui::style::button(
+                            ui,
+                            crate::ui::style::Variant::Secondary,
+                            RichText::new("History").size(CONTROL_PT * scale),
+                        ),
+                        "h",
+                        scale,
                     )
                     .clicked();
                 });
@@ -1491,11 +1510,12 @@ impl StartScreen {
                 crate::ui::style::section_label(ui, "SURFACE", scale);
                 let mut picked_surface: Option<SurfaceKind> = None;
                 crate::ui::style::chip_row(ui, scale, |ui| {
-                    for kind in SurfaceKind::ALL.iter() {
-                        // The name alone: the foot already carries the keys (`1/2/3 surface`), and a digit on
-                        // every chip is a second place to read the same thing. The pictogram says which
-                        // surface it is before the word is read, and it wears the ink of its own chip.
-                        if crate::ui::style::chip(
+                    for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
+                        // The name alone on the chip — a digit on every chip is a second place to read the
+                        // same thing — and the key it answers to in its tooltip, which is the one place a
+                        // rider can find it at all now that the foot's keys line is gone. The pictogram says
+                        // which surface it is before the word is read, and it wears the ink of its own chip.
+                        let response = crate::ui::style::chip(
                             ui,
                             *kind == self.kind,
                             kind.as_str(),
@@ -1503,9 +1523,12 @@ impl StartScreen {
                             |painter, rect, ink| {
                                 crate::ui::icons::surface(painter, rect, ink, *kind);
                             },
-                        )
-                        .clicked()
-                        {
+                        );
+                        let response = match SURFACE_KEYS.get(index) {
+                            Some((_, key)) => crate::ui::style::shortcut(response, key, scale),
+                            None => response,
+                        };
+                        if response.clicked() {
                             picked_surface = Some(*kind);
                         }
                     }
@@ -1548,8 +1571,11 @@ impl StartScreen {
                             )
                         });
                         if !available {
-                            response.inner.clone().on_hover_text(
+                            // The same tooltip shape the app's keys use — one look for every tooltip.
+                            let _ = crate::ui::style::tip(
+                                response.inner.clone(),
                                 "a route from a file only - a built-in session has no place to draw",
+                                crate::ui::style::ROW_PT * scale,
                             );
                         } else if response.inner.clicked() {
                             picked_view = Some(view);
@@ -1593,7 +1619,12 @@ impl StartScreen {
                 let mut choose = false;
                 let mut back = false;
                 ui.horizontal(|ui| {
-                    choose = crate::ui::style::action_button(ui, rows > 0, "Choose (Enter)", scale);
+                    choose = crate::ui::style::shortcut(
+                        crate::ui::style::action_button(ui, rows > 0, "Choose", scale),
+                        "Enter",
+                        scale,
+                    )
+                    .clicked();
                     // The way out sits at the **right** end of the foot on every page: what the page itself does
                     // stays where the eye starts reading, everything about leaving is over there.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1864,6 +1895,14 @@ impl crate::ui::table::Rows for Vec<PickerRow> {
         self[row].hint.as_deref()
     }
 }
+
+/// Which digit each surface answers to, in the order of [`SurfaceKind::ALL`] — one list for both, so the key
+/// that is *pressed* and the key a chip's tooltip *shows* cannot drift apart.
+const SURFACE_KEYS: [(egui::Key, &str); 3] = [
+    (egui::Key::Num1, "1"),
+    (egui::Key::Num2, "2"),
+    (egui::Key::Num3, "3"),
+];
 
 /// The hardware's column on the right, and how wide it is before the rider's scaling.
 const CONNECT_W: f32 = 300.0;
@@ -2200,15 +2239,15 @@ mod tests {
                 .unwrap_or_else(|| panic!("{needle} was not drawn"))
         };
         assert!(
-            (at("Real route (r)") - at("History (h)")).abs() < 2.0,
+            (at("Real route") - at("History")).abs() < 2.0,
             "the ride list is one of the three ways to a route, in the same row"
         );
         assert!(
-            (at("Virtual route (v)") - at("History (h)")).abs() < 2.0,
+            (at("Virtual route") - at("History")).abs() < 2.0,
             "and so is the second picker"
         );
         assert!(
-            at("Config (c)") > at("History (h)") && at("Start ride (Enter)") > at("History (h)"),
+            at("Config") > at("History") && at("Start ride") > at("History"),
             "Config and the ride itself are in the foot, below the content"
         );
 
@@ -2226,16 +2265,16 @@ mod tests {
         };
         let width = 1440.0;
         assert!(
-            at_x("Config (c)") > width * 0.6,
+            at_x("Config") > width * 0.6,
             "Config sits at the right end of the strip, not at {}",
-            at_x("Config (c)")
+            at_x("Config")
         );
         assert!(
-            at_x("Quit (esc)") > at_x("Config (c)"),
+            at_x("Quit") > at_x("Config"),
             "with Quit to its right, as the way out"
         );
         assert!(
-            at_x("Start ride (Enter)") < width * 0.3,
+            at_x("Start ride") < width * 0.3,
             "and the ride itself stays where the eye starts reading"
         );
     }
@@ -2614,7 +2653,7 @@ mod tests {
         let back = shapes
             .iter()
             .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) if text.galley.text().starts_with("Back (") => {
+                egui::Shape::Text(text) if text.galley.text() == "Back" => {
                     Some(text.pos + text.galley.size() * 0.5)
                 }
                 _ => None,
@@ -2835,7 +2874,7 @@ mod tests {
         };
 
         let output = frame(&mut screen);
-        assert!(says(&output, "Connect (o)"), "the way in is there");
+        assert!(says(&output, "Connect"), "the way in is there");
         assert!(
             says(&output, "waiting for the trainer"),
             "and it says what it is waiting for"
@@ -3098,6 +3137,77 @@ mod tests {
             says(&output, "Start ride"),
             "where the ride is still waiting to be started"
         );
+    }
+
+    /// A button's label says what it does and nothing else: the key it also answers to is in its **tooltip**.
+    ///
+    /// The label half is read off the drawn frame. The tooltip itself is **not**: egui opens one only after the
+    /// pointer has *rested* on the widget, and a headless frame of this screen never got there (a plain button
+    /// in the same harness does — something about this page's panel and scroll area keeps the hover from
+    /// registering, which is worth a look and was not worth blocking this on). Pinned instead is the wording
+    /// [`crate::ui::style::shortcut`] produces, so the two halves cannot drift apart; how it *looks* is a
+    /// rider's eye.
+    #[test]
+    fn a_buttons_key_is_in_its_tooltip_and_not_in_its_label() {
+        let (config, config_path, _library, _shelf) = scratch("shortcut-tip");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>, time: f64| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(1440.0, 900.0),
+                    )),
+                    events,
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        };
+        // The foot is a panel, and a panel is laid out from the height it had **last** frame — so what is read
+        // here is the frame after that settling.
+        let _ = frame(&mut screen, vec![], 0.0);
+        let shapes = frame(&mut screen, vec![], 0.1);
+        let drawn: Vec<String> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+
+        // The labels: what each button does, and no key beside it.
+        // "Start ride" is not among them: it is drawn only while the hardware is in, which is another test's
+        // subject. What is here is every label this screen draws without a radio.
+        for label in [
+            "Connect",
+            "Quit",
+            "Config",
+            "Real route",
+            "Virtual route",
+            "History",
+        ] {
+            assert!(
+                drawn.iter().any(|text| text == label),
+                "{label:?} is the label now: {drawn:?}"
+            );
+        }
+        assert!(
+            !drawn
+                .iter()
+                .any(|text| text.ends_with("(o)") || text.ends_with("(esc)")),
+            "and no label carries its key: {drawn:?}"
+        );
+
+        // The key's wording, from its one owner.
+        assert_eq!(crate::ui::style::shortcut_text("o"), "Key: o");
+        assert_eq!(crate::ui::style::shortcut_text("Enter"), "Key: Enter");
     }
 
     /// Opening the ride list says **nothing** on the screen.

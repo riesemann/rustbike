@@ -242,7 +242,9 @@ pub fn show(
                     outcome.double_clicked = Some(index);
                 }
                 if let Some(hint) = rows.hint(index) {
-                    response.on_hover_text(hint);
+                    // A row's reason for being unreadable, in the app's own tooltip shape — in the row's own
+                    // size, so a hint looks like the key a button shows.
+                    crate::ui::style::tip(response, hint, font.size);
                 }
             }
         });

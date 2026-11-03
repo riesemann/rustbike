@@ -433,12 +433,17 @@ impl HistoryScreen {
                         // "Choose", like a picker's button and not "Ride it again": picking a row names
                         // the route the rider is about to ride, and the ride itself is started on the
                         // home screen (which asks first).
-                        pick = crate::ui::style::action_button(
-                            ui,
-                            !self.rows.is_empty(),
-                            "Choose (Enter)",
+                        pick = crate::ui::style::shortcut(
+                            crate::ui::style::action_button(
+                                ui,
+                                !self.rows.is_empty(),
+                                "Choose",
+                                scale,
+                            ),
+                            "Enter",
                             scale,
-                        );
+                        )
+                        .clicked();
                     }
                     // The way back with the mouse, and the same key the page answers to: `esc` on the start
                     // screen, `h` inside a ride. The shared helper, so it is the same button on every page of
@@ -935,7 +940,7 @@ mod tests {
         // The way back is here too, with the mouse.
         let back = texts(&shapes)
             .iter()
-            .any(|text| text.galley.text().starts_with("Back ("));
+            .any(|text| text.galley.text() == "Back");
         assert!(back, "the list offers a way back");
 
         // And the foot stays where it put itself: another frame changes nothing, which is what makes the

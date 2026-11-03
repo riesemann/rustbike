@@ -24,8 +24,8 @@
 
 use egui::style::{WidgetVisuals, Widgets};
 use egui::{
-    Color32, CornerRadius, Id, Painter, Rect, Response, Stroke, Style, TextStyle, Ui, Vec2,
-    WidgetText,
+    Color32, CornerRadius, Id, Margin, Painter, Rect, Response, Shadow, Stroke, Style, TextStyle,
+    Ui, Vec2, WidgetText,
 };
 
 /// `#FBCF15` — the primary surface. The same amber the compact HUD gives the speed.
@@ -74,6 +74,12 @@ pub const ROOT_PT: f32 = 16.0;
 pub const CONTROL_HEIGHT_EM: f32 = 2.375;
 /// `.btn { padding: .375rem .75rem }` in the same multiples of the body font size.
 const CONTROL_PADDING_EM: Vec2 = Vec2::new(0.75, 0.375);
+/// The box of a checkbox, in multiples of the root font size — and of a radio button, which reads the same
+/// pair of numbers. It sits in a cell a control tall ([`CONTROL_HEIGHT_EM`]), so the difference is the
+/// padding around it.
+const CHECKBOX_EM: f32 = 1.4;
+/// How much of that box the tick itself takes.
+const CHECKBOX_INNER_OF_BOX: f32 = 0.6;
 
 /// Shape a style the way Bootstrap 5 shapes its controls, and read their text at `body_pt`.
 ///
@@ -96,6 +102,12 @@ pub fn apply(style: &mut Style, body_pt: f32) {
     let body = body_pt.max(1.0);
     style.spacing.button_padding = CONTROL_PADDING_EM * body;
     style.spacing.interact_size.y = CONTROL_HEIGHT_EM * body;
+    // The box of a checkbox is egui's fixed 14 px out of the box, and it does not follow the rider's text
+    // size: at 1.5 × the writing grew and the box stayed 14 px in a 57 px cell, i.e. a tick a rider has to
+    // aim at. It is drawn from the root size like everything else here (a radio button reads the same two
+    // numbers), and the air left inside the cell — a control's height — is the padding it is clicked in.
+    style.spacing.icon_width = CHECKBOX_EM * body;
+    style.spacing.icon_width_inner = CHECKBOX_INNER_OF_BOX * style.spacing.icon_width;
     style.animation_time = TRANSITION_S;
 
     let radius = CornerRadius::same(RADIUS);
@@ -151,7 +163,32 @@ pub fn apply(style: &mut Style, body_pt: f32) {
     style.visuals.selection.stroke = Stroke::new(1.0, INK);
     // The text cursor and the panel resize handles: the peach, since the amber is the buttons' own.
     style.visuals.text_cursor.stroke.color = PEACH;
+
+    // The tooltip: the app's own plate laid *over* the page — a step rounder than a control (it is not one),
+    // with a hairline, a soft shadow and a little of the page showing through. egui builds every tooltip from
+    // these, so one place shapes all of them: the ones that carry a key and the ones that carry a sentence (a
+    // row's reason, a chip that cannot be chosen).
+    style.visuals.window_fill = INK.gamma_multiply(TIP_OPACITY);
+    style.visuals.window_stroke = Stroke::new(HAIRLINE, lighten(INK, 0.38));
+    style.visuals.menu_corner_radius = CornerRadius::same(TIP_RADIUS);
+    style.visuals.popup_shadow = Shadow {
+        offset: [0, 3],
+        blur: 10,
+        spread: 0,
+        color: Color32::from_black_alpha(90),
+    };
+    style.spacing.menu_margin = Margin::symmetric(TIP_PAD_X, TIP_PAD_Y);
 }
+
+/// How much of the page shows through a tooltip. Nearly opaque — enough to read as a plate that *rests* over
+/// the screen rather than as part of it, not so little that a line of text sits on two backgrounds.
+const TIP_OPACITY: f32 = 0.92;
+/// A tooltip's radius: a step rounder than the app's controls, because it is not one.
+const TIP_RADIUS: u8 = 8;
+/// A tooltip's own padding. The frame reads it from the style, so it is a fixed couple of pixels like every
+/// other piece of air in this app ([`PAGE_PAD`], the `add_space`s) — the *text* is what follows `text_scale`.
+const TIP_PAD_X: i8 = 12;
+const TIP_PAD_Y: i8 = 8;
 
 /// Run a piece of a screen under the Bootstrap style, and nothing else.
 ///
@@ -535,33 +572,91 @@ pub fn chip_row<R>(ui: &mut Ui, scale: f32, add_contents: impl FnOnce(&mut Ui) -
 }
 
 /// The way out of a page, in the same place on every page: the outlined button at the **right** end of
-/// the page's foot, labelled with the key it mirrors — the page's own action stays where the eye starts
-/// reading.
+/// the page's foot, labelled with what it does — and the key it mirrors, in its tooltip.
 ///
 /// A page reachable by a key is a page a mouse-only rider cannot leave, and a way back spelled
 /// differently on each screen ("Back (esc)", "Back (h)", a bare "Back") is a way back the rider has
 /// to look for. One function, so the label and the shape are the same everywhere.
 pub fn back_button(ui: &mut Ui, key: &str, scale: f32) -> bool {
-    button(
-        ui,
-        Variant::Outline,
-        egui::RichText::new(format!("Back ({key})")).size(CONTROL_PT * scale),
+    shortcut(
+        button(
+            ui,
+            Variant::Outline,
+            egui::RichText::new("Back").size(CONTROL_PT * scale),
+        ),
+        key,
+        scale,
     )
     .clicked()
+}
+
+/// One choice of a toggle row: a control in **both** states, and still egui's own widget — [`Ui::selectable_label`]
+/// *is* this button, with the frame skipped while it is not chosen, so an unchosen toggle was bare words on the
+/// page beside a chosen one that wore the amber: a pair of which only one half looked pressable. The frame is
+/// asked for in both states, so the resting half is the same control one tone down — the plate and the hairline
+/// out of `widgets.inactive`, the amber out of `selection`.
+///
+/// The label is **not** given a size: it is read at the style's own button tier
+/// ([`Style::text_styles`], `body_pt` — see [`apply`]), which is what this widget read before, and a size
+/// passed here would be a second answer to "how big is a control's writing". It is a step below [`CONTROL_PT`]
+/// on purpose: a toggle stands beside a page's *fields*, not beside its action button.
+pub fn toggle(ui: &mut Ui, selected: bool, label: &str) -> Response {
+    ui.add(
+        egui::Button::new(label)
+            .selected(selected)
+            .frame(true)
+            .frame_when_inactive(true),
+    )
+}
+
+/// [`toggle`] as a value: the button that sets `value` to `this`, and reads as chosen while it already is.
+/// The same shape as egui's `selectable_value`, so a call site still reads as one choice of a row.
+pub fn toggle_value<T: PartialEq>(ui: &mut Ui, value: &mut T, this: T, label: &str) -> Response {
+    let selected = *value == this;
+    let mut response = toggle(ui, selected, label);
+    if response.clicked() {
+        *value = this;
+        response.mark_changed();
+    }
+    response
+}
+
+/// The shape of every tooltip in the app: one line, in the app's plate over the page.
+///
+/// `size` is the line's own size — the caller's scaling, applied. One function, because a tooltip that carries
+/// a *key* and one that carries a *sentence* have to look like the same thing, and because `on_hover_text`
+/// would draw it in the style's root size, which is not the rider's `text_scale`.
+pub fn tip(response: egui::Response, text: impl Into<String>, size: f32) -> egui::Response {
+    let text = text.into();
+    response.on_hover_ui(|ui| {
+        ui.label(egui::RichText::new(text).size(size));
+    })
+}
+
+/// The key a button *also* answers to, in its tooltip instead of in its label.
+///
+/// "Connect (o)" is a button named after a key: the label says what the button does, and which key does the
+/// same is a second, smaller fact — one a rider needs once, on the way in, which is what a tooltip is for.
+pub fn shortcut(response: egui::Response, keys: &str, scale: f32) -> egui::Response {
+    tip(response, shortcut_text(keys), ROW_PT * scale)
+}
+
+/// What a key's tooltip says. One owner of the wording, so a test can pin it without a pointer.
+pub fn shortcut_text(keys: &str) -> String {
+    format!("Key: {keys}")
 }
 
 /// The action button of a page: the one the rider is meant to press, in the filled amber.
 ///
 /// Same label size as [`back_button`] — the pair belongs to the page, not to the screen that happens
 /// to draw it.
-pub fn action_button(ui: &mut Ui, enabled: bool, text: &str, scale: f32) -> bool {
+pub fn action_button(ui: &mut Ui, enabled: bool, text: &str, scale: f32) -> Response {
     button_enabled(
         ui,
         enabled,
         Variant::Primary,
         egui::RichText::new(text).size(CONTROL_PT * scale),
     )
-    .clicked()
 }
 
 /// Reserve the bottom strip of a page, draw it, and ask for the frame that settles it.
@@ -680,6 +775,156 @@ mod tests {
     /// The same, under the Bootstrap style — what a page sees.
     fn paint(add: impl FnOnce(&mut Ui)) -> Vec<egui::epaint::RectShape> {
         run(|ui| scoped(ui, ROOT_PT, add))
+    }
+
+    /// A frame under the Bootstrap style at the rider's own size.
+    fn paint_at(scale: f32, add: impl FnOnce(&mut Ui)) -> Vec<egui::epaint::RectShape> {
+        run(|ui| scoped(ui, ROOT_PT * scale, add))
+    }
+
+    /// A toggle nobody has chosen is a **control**, not bare words: it wears the resting plate and its
+    /// hairline, one tone below the amber of the chosen half beside it.
+    ///
+    /// `selectable_label` paints no frame at all while it is not selected, so the unchecked half of a row was
+    /// a word sitting on the page while its neighbour wore the amber — one control of the pair pressable, and
+    /// the rider has to guess which. Read off the painted rectangles, because that *is* the difference.
+    #[test]
+    fn an_unchosen_toggle_wears_the_resting_plate() {
+        let mut rects = Vec::new();
+        let painted = paint(|ui| {
+            rects.push(toggle(ui, false, "imperial").rect);
+            rects.push(toggle(ui, true, "metric").rect);
+        });
+        // The style *is* applied in this harness, so the resting plate is the page's own navy.
+        let plate = |index: usize| {
+            painted
+                .iter()
+                .find(|rect| rect.rect.intersects(rects[index]) && rect.rect.size().x < 300.0)
+                .map(|rect| (rect.rect, rect.fill, rect.stroke))
+                .unwrap_or_else(|| panic!("the toggle {index} painted no plate"))
+        };
+        let (off, off_fill, off_stroke) = plate(0);
+        let (on, on_fill, _) = plate(1);
+        assert!(
+            off_fill != Color32::TRANSPARENT,
+            "the unchosen toggle has a fill: {off_fill:?} at {off:?}"
+        );
+        assert!(
+            off_stroke.width >= HAIRLINE,
+            "and an edge: {:?} at {off:?}",
+            off_stroke
+        );
+        assert_eq!(
+            on_fill, AMBER,
+            "while the chosen one is still the amber at {on:?}"
+        );
+    }
+
+    /// The label of a toggle is read at the **style's own** tier, a step below a control's ([`CONTROL_PT`]):
+    /// a toggle stands beside a page's fields, not beside its action button.
+    ///
+    /// It is the size this widget read before any of this — [`Ui::selectable_label`] is the same button, and a
+    /// size passed to it would be a second answer to "how big is a control's writing". The wish that put it
+    /// there: „der Text der Toggles sind jetzt zu groß" (18 pt had been passed, the widget reads `body_pt`).
+    #[test]
+    fn the_label_of_a_toggle_is_not_a_control_label() {
+        let scale = 1.0;
+        let mut style_tier = 0.0;
+        let mut control = 0.0;
+        let mut output = egui::Context::default().run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(400.0, 200.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                scoped(ui, ROOT_PT * scale, |ui| {
+                    toggle(ui, false, "imperial");
+                    let line = |ui: &Ui, size: f32| {
+                        egui::WidgetText::from(egui::RichText::new("imperial").size(size))
+                            .into_galley(
+                                ui,
+                                Some(egui::TextWrapMode::Extend),
+                                f32::INFINITY,
+                                TextStyle::Body,
+                            )
+                            .size()
+                            .y
+                    };
+                    style_tier = line(
+                        ui,
+                        ui.style()
+                            .text_styles
+                            .get(&TextStyle::Button)
+                            .map_or(0.0, |font| font.size),
+                    );
+                    control = line(ui, CONTROL_PT * scale);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        let drawn = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.size().y),
+                _ => None,
+            })
+            .fold(0.0_f32, f32::max);
+        assert!(
+            drawn > 0.0 && (drawn - style_tier).abs() < 1.0,
+            "the toggle's label is drawn {drawn} pt tall, and the style's button tier measures {style_tier}"
+        );
+        assert!(
+            style_tier < control,
+            "and that tier is the smaller one: {style_tier} against a control's {control}"
+        );
+    }
+
+    /// The box of a checkbox follows the **rider's** text size, and the cell it sits in is a control tall —
+    /// the difference of the two is the padding it is clicked in.
+    ///
+    /// Both numbers were egui's own before: `icon_width` is a fixed 14 px out of the box, so at a larger text
+    /// size the writing grew and the box did not (measured: a 14 px box in a 57 px cell at 1.5 ×, i.e. a tick
+    /// a rider has to aim at, with padding nobody can see).
+    #[test]
+    fn the_box_of_a_checkbox_follows_the_text_and_keeps_its_padding() {
+        let box_at = |scale: f32| {
+            let mut flag = false;
+            let mut cell = Rect::NOTHING;
+            let painted = paint_at(scale, |ui| {
+                cell = ui.checkbox(&mut flag, "").rect;
+            });
+            let box_ = painted
+                .iter()
+                .filter(|rect| cell.contains_rect(rect.rect) && rect.rect.size() != cell.size())
+                .map(|rect| rect.rect)
+                .max_by(|a, b| a.size().x.total_cmp(&b.size().x))
+                .expect("the checkbox box is drawn");
+            (box_, cell)
+        };
+
+        let (small, cell) = box_at(1.0);
+        let (large, _) = box_at(1.5);
+        assert!(
+            (small.size().x - CHECKBOX_EM * ROOT_PT).abs() < 1.5,
+            "the box is {CHECKBOX_EM} rem: {:?}",
+            small.size()
+        );
+        assert!(
+            (large.size().x - small.size().x * 1.5).abs() < 1.5,
+            "and it grows with the text: {:?} against {:?} at 1.5 ×",
+            large.size(),
+            small.size()
+        );
+        let padding = (cell.size().x - small.size().x) / 2.0;
+        assert!(
+            padding > 3.0,
+            "the cell is a control tall, so the box stands in {padding} px of padding: cell {:?}",
+            cell.size()
+        );
     }
 
     /// `padded` insets a screen by exactly [`PAGE_PAD`], and by enough to be seen: the second
