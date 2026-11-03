@@ -38,6 +38,7 @@ fn a_simulated_ride_writes_a_valid_tcx_and_sidecar() {
         profile,
         &cfg.ride,
         rustbike::ride::Resistance::of(cfg.difficulty.scale),
+        rustbike::ride::Physics::default(),
         cfg.record.record_gps,
         cfg.profile.bin_size_m,
         route.name.clone(),
@@ -55,7 +56,14 @@ fn a_simulated_ride_writes_a_valid_tcx_and_sidecar() {
         .filter(|n| n.is_element() && n.tag_name().name() == "Trackpoint")
         .count();
     assert!(trackpoints > 10, "trackpoints = {trackpoints}");
-    assert!(tcx.contains("<ns3:Watts>"), "power must be written");
+    // No watts: the demo's frames say how fast the ride goes, not how hard (`simulate_frames`), so there is
+    // no power to compute a speed from and none to write — the reported speed is the ridden one. A replay of
+    // *recorded* frames, which do carry power, writes the watts and rides the physics: see the test below.
+    assert!(
+        !tcx.contains("<ns3:Watts>"),
+        "a demo ride has no power to write"
+    );
+    assert!(tcx.contains("<Cadence>"), "the rest of the ride is there");
 
     // The sidecar carries the route id and the bins.
     let sidecar = std::fs::read_to_string(&finished.sidecar).expect("read the sidecar");
@@ -96,6 +104,7 @@ fn exporting_a_ride_copies_it_and_leaves_the_history_alone() {
         profile,
         &cfg.ride,
         rustbike::ride::Resistance::of(cfg.difficulty.scale),
+        rustbike::ride::Physics::default(),
         cfg.record.record_gps,
         cfg.profile.bin_size_m,
         route.name.clone(),
@@ -147,6 +156,7 @@ fn replaying_the_same_frames_twice_is_deterministic() {
             ElevationProfile::from_route(&route, &ProfileConfig::default()),
             &cfg.ride,
             rustbike::ride::Resistance::of(cfg.difficulty.scale),
+            rustbike::ride::Physics::default(),
             true,
             cfg.profile.bin_size_m,
             route.name.clone(),
@@ -163,4 +173,75 @@ fn replaying_the_same_frames_twice_is_deterministic() {
     let tcx_a = std::fs::read_to_string(&a.tcx).unwrap();
     let tcx_b = std::fs::read_to_string(&b.tcx).unwrap();
     assert_eq!(tcx_a, tcx_b);
+}
+
+/// A replay of frames that carry **power** rides at the speed the physics computes — not at what the frames
+/// claim the trainer said — and the journal keeps both numbers.
+///
+/// This is the whole decision in one test: the trainer's speed is slope-blind (metres per crank turn stayed
+/// at ~7.1 at every gradient), so a ride whose power is known cannot use it; and since the rider *did* push
+/// those watts, the trainer's number stays in the record beside the ridden one.
+#[test]
+fn a_replayed_ride_with_power_rides_the_physics_and_keeps_the_trainers_speed_beside_it() {
+    let route = fixture("flat.gpx");
+    let profile = ElevationProfile::from_route(&route, &ProfileConfig::default());
+    let total = profile.total_distance_m;
+    // The trainer claims 15 km/h at 200 W — the ride has to come out at the speed 200 W is worth.
+    let seconds = (total / (30.0 / 3.6)).ceil() as usize + 10;
+    let frames: Vec<rustbike::ride::InputFrame> = (1..=seconds)
+        .map(|t| rustbike::ride::InputFrame {
+            t: t as f64,
+            inputs: rustbike::ride::Inputs {
+                speed_kmh: 15.0,
+                power_w: Some(200),
+                cadence_rpm: Some(85.0),
+                heart_rate_bpm: Some(140),
+            },
+        })
+        .collect();
+
+    let dir = out_dir("ride-power");
+    let cfg = Config::default();
+    let finished = record::replay(
+        profile,
+        &cfg.ride,
+        rustbike::ride::Resistance::of(cfg.difficulty.scale),
+        rustbike::ride::Physics {
+            mass_kg: cfg.rider.weight_kg + cfg.rider.bike_weight_kg,
+            cda_m2: cfg.rider.cda_m2,
+            max_descent_kmh: cfg.rider.max_descent_kmh,
+        },
+        cfg.record.record_gps,
+        cfg.profile.bin_size_m,
+        route.name.clone(),
+        1_700_000_000.0,
+        &frames,
+        &dir,
+    )
+    .expect("the replay must write a ride");
+
+    let journal = std::fs::read_to_string(&finished.journal).expect("read the journal");
+    let samples: Vec<rustbike::ride::Sample> = journal
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("a journal line"))
+        .collect();
+    assert!(samples.len() > 10, "samples = {}", samples.len());
+    let moving: Vec<&rustbike::ride::Sample> = samples.iter().filter(|s| !s.paused).collect();
+    assert!(!moving.is_empty(), "the ride moved");
+    let ridden = moving.iter().map(|s| s.speed_kmh).sum::<f64>() / moving.len() as f64;
+    assert!(
+        ridden > 25.0,
+        "200 W on the flat is {ridden:.1} km/h, not the 15 the trainer claims"
+    );
+    assert!(
+        moving.iter().all(|s| s.trainer_speed_kmh == 15.0),
+        "every sample remembers what the trainer said"
+    );
+
+    let tcx = std::fs::read_to_string(&finished.tcx).expect("read the tcx");
+    assert!(
+        tcx.contains("<ns3:Watts>"),
+        "a ride with power writes its watts"
+    );
 }

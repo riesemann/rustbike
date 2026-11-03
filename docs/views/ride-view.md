@@ -31,7 +31,13 @@ connected while the next route is chosen — is the normal case, not a fault.
   vertical scale fits itself to the route, and the strip is only as tall as the window leaves
   it. A faded marker for the best ride on this route walks along it when the archive has one.
 * **The telemetry row** — gear, time, distance, speed, power, cadence and heart rate, spread
-  across the window, driven by `[ui] text_scale`.
+  across the window, driven by `[ui] text_scale`. The **speed** is computed from the rider's power, not read
+  from the trainer: `m·dv/dt = P·η/v − m·g·sin α − ½·ρ·CdA·v²`, with `m` from `[rider]`, `CdA` from
+  `[rider] cda_m2` and a cap on the descent (`[rider] max_descent_kmh`). The trainer's own reported speed is
+  slope-blind — the same number climbing as on the flat — so it is not the one on the screen; it travels with
+  each recorded sample as `trainer_speed_kmh` instead. This is also why the ride is *slower* than it used to
+  be up a climb, and why the time a route takes now matches the time it takes outside. Without power (the
+  `--no-ble` demo) the reported speed is used.
 * **The side column** — what the road ahead does: the gradient in the next metres, the shifting
   hint with its excerpt of the profile, and the best-time comparison (a ring that shows "ahead
   of you" or "behind you", with the reference's best time and its date). Until a ride on this

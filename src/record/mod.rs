@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::Ride as RideConfig;
 use crate::record::splits::BinSplits;
-use crate::ride::{InputFrame, Resistance, RideEngine, Sample};
+use crate::ride::{InputFrame, Physics, Resistance, RideEngine, Sample};
 use crate::route::profile::ElevationProfile;
 
 /// Metadata of a ride, written as a sidecar next to the TCX.
@@ -285,6 +285,7 @@ pub fn replay(
     profile: ElevationProfile,
     ride_cfg: &RideConfig,
     resistance: Resistance,
+    physics: Physics,
     record_gps: bool,
     bin_size_m: f64,
     route_name: Option<String>,
@@ -303,7 +304,7 @@ pub fn replay(
         bin_size_m,
     );
     let mut recorder = Recorder::create(out_dir, meta, bin_size_m)?;
-    let mut engine = RideEngine::new(profile, ride_cfg, resistance, record_gps);
+    let mut engine = RideEngine::new(profile, ride_cfg, resistance, physics, record_gps);
     engine.start();
 
     let mut previous_t = 0.0;
@@ -337,7 +338,9 @@ pub fn simulate_frames(profile: &ElevationProfile, speed_kmh: f64) -> Vec<InputF
             t: t as f64,
             inputs: crate::ride::Inputs {
                 speed_kmh: speed,
-                power_w: Some(200),
+                // No power: these frames say how fast the ride goes, not how hard — a demo would otherwise
+                // be at the mercy of the physics, and its `--speed` flag would mean nothing.
+                power_w: None,
                 cadence_rpm: Some(85.0),
                 heart_rate_bpm: Some(140),
             },
@@ -382,6 +385,7 @@ mod tests {
         heart_rate_bpm: Option<u16>,
     ) -> Sample {
         Sample {
+            trainer_speed_kmh: 0.0,
             wall_s: distance_m / 10.0,
             elapsed_s: distance_m / 10.0,
             distance_m,

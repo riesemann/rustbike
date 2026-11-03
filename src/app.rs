@@ -17,7 +17,7 @@ use crate::ble::session::{Session, SessionEvent};
 use crate::compare::RouteReference;
 use crate::config::{Config, Setting, View};
 use crate::record::{Recorder, RideMeta, RideSummary};
-use crate::ride::{Inputs, Resistance, RideEngine, RideState};
+use crate::ride::{Inputs, Physics, Resistance, RideEngine, RideState};
 use crate::route::Route;
 use crate::route::climb::ClimbList;
 use crate::route::profile::{ElevationProfile, ProfileReading, ProfileSample};
@@ -921,10 +921,18 @@ impl RustbikeApp {
             scale: config.map.scale.clamp(map::MIN_SCALE, map::MAX_SCALE),
             ..MapState::new(FALLBACK_CENTER, FALLBACK_ZOOM, min_zoom, max_zoom)
         };
+        // The speed is computed from the rider's power, so the engine needs to know whose legs they are and
+        // what the bike in the wind looks like: the config carries both.
+        let physics = Physics {
+            mass_kg: config.rider.weight_kg + config.rider.bike_weight_kg,
+            cda_m2: config.rider.cda_m2,
+            max_descent_kmh: config.rider.max_descent_kmh,
+        };
         let mut engine = RideEngine::new(
             profile.clone(),
             &config.ride,
             resistance,
+            physics,
             config.record.record_gps,
         );
         // Ride from the start: with no trainer the fallback speed moves the
@@ -1406,7 +1414,7 @@ impl RustbikeApp {
         let inputs = self.ride_inputs();
         crate::mqtt::Snapshot {
             state: self.engine.state(),
-            speed_kmh: inputs.speed_kmh,
+            speed_kmh: self.engine.speed_kmh(),
             gradient_pct: self.engine.grade_sent_pct(),
             power_w: inputs.power_w,
             cadence_rpm: inputs.cadence_rpm,
@@ -1461,7 +1469,7 @@ impl RustbikeApp {
                 units.format_distance(self.engine.position_m()),
                 false,
             ),
-            ("Speed", units.format_speed(inputs.speed_kmh), false),
+            ("Speed", units.format_speed(self.engine.speed_kmh()), false),
             (
                 "Power",
                 inputs
@@ -2974,7 +2982,7 @@ impl RustbikeApp {
             state: self.engine.state(),
             gear: self.session.as_ref().map(|session| session.gear()),
             metres_per_turn: self.current_metres_per_turn(),
-            speed_kmh: inputs.speed_kmh,
+            speed_kmh: self.engine.speed_kmh(),
             power_w: inputs.power_w.map(|w| w as u32),
             cadence_rpm: inputs.cadence_rpm.map(|c| c as u32),
             heart_rate_bpm: inputs.heart_rate_bpm.map(|h| h as u32),
@@ -3172,13 +3180,12 @@ impl RustbikeApp {
             // match never has to ask what kind of ride it is showing.
             match self.view.for_ride(!self.profile_ride) {
                 View::Arcade => {
-                    let inputs = self.ride_inputs();
                     let (heading_deg, sun_azimuth_deg, course) = self.arcade_camera();
                     crate::ui::arcade::show(
                         ui,
                         &crate::ui::arcade::Arcade {
                             travelled_m: self.engine.position_m(),
-                            speed_kmh: inputs.speed_kmh,
+                            speed_kmh: self.engine.speed_kmh(),
                             gradient_pct: shown.map(|reading| reading.gradient_pct).unwrap_or(0.0),
                             units: Units::from_name(&self.config.ui.units),
                             paused: self.engine.state() != RideState::Running,
@@ -3217,7 +3224,7 @@ impl RustbikeApp {
                         ui,
                         &crate::ui::glider::Glider {
                             travelled_m: self.engine.position_m(),
-                            speed_kmh: inputs.speed_kmh,
+                            speed_kmh: self.engine.speed_kmh(),
                             power_w: inputs.power_w.map(|watts| watts as f64),
                             cadence_rpm: inputs.cadence_rpm,
                             gradient_pct: shown.map(|reading| reading.gradient_pct).unwrap_or(0.0),
@@ -5673,6 +5680,60 @@ mod tests {
                 .any(|(_, _, stroke)| stroke.color == profile_view::PLAYHEAD_COLOR),
             "with the rider's marker on it"
         );
+    }
+
+    /// Every screen shows the speed the **engine** computed, not the one the trainer claims — the same values
+    /// the HUD draws are what MQTT publishes, and the ride's own inputs are no longer read for it.
+    ///
+    /// The trainer is told 15 km/h while the rider pushes 200 W: only one of the two can be the truth, and the
+    /// screens have to show the one the ride is actually ridden at.
+    #[test]
+    fn the_screens_show_the_computed_speed_and_not_the_trainers_claim() {
+        let mut root = Root::new(
+            test_config("physics-on-screen"),
+            Options {
+                sim_speed_kmh: Some(15.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+        app.engine.tick(
+            1.0,
+            Inputs {
+                speed_kmh: 15.0,
+                power_w: Some(200),
+                cadence_rpm: Some(85.0),
+                heart_rate_bpm: Some(140),
+            },
+        );
+        assert_eq!(
+            app.ride_inputs().speed_kmh,
+            15.0,
+            "what the trainer says is still there, and still says 15"
+        );
+        let shown = app.mqtt_snapshot().speed_kmh;
+        assert_eq!(
+            shown,
+            app.engine.speed_kmh(),
+            "the screens read the engine, not the radio"
+        );
+        assert!(
+            (shown - 15.0).abs() > 1.0,
+            "and 200 W on this profile is not the 15 km/h the trainer claims: {shown:.1}"
+        );
+
+        // With no power to compute from, the reported speed is the one there is — the demo path stays as it is.
+        app.engine.tick(
+            1.0,
+            Inputs {
+                speed_kmh: 24.0,
+                power_w: None,
+                cadence_rpm: None,
+                heart_rate_bpm: None,
+            },
+        );
+        assert_eq!(app.mqtt_snapshot().speed_kmh, 24.0);
     }
 
     /// The keys of a box, spelled out once for the tests above.

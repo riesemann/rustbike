@@ -43,6 +43,7 @@ fn write_ride(dir: &Path, route: &Route, kmh: f64) -> (ElevationProfile, record:
         profile.clone(),
         &cfg.ride,
         rustbike::ride::Resistance::of(cfg.difficulty.scale),
+        rustbike::ride::Physics::default(),
         cfg.record.record_gps,
         cfg.profile.bin_size_m,
         route.name.clone(),

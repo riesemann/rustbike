@@ -170,6 +170,7 @@ mod tests {
 
     fn sample(i: usize) -> Sample {
         Sample {
+            trainer_speed_kmh: 0.0,
             wall_s: i as f64,
             elapsed_s: i as f64,
             distance_m: i as f64 * 20.0,

@@ -27,6 +27,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The speed is computed from the rider's power.** The trainer's reported speed is **slope-blind**: metres
+  per crank turn stayed at ~7.1 whatever the gradient (measured on the rider's own journals, 2026-10-31), so
+  a ride showing it showed the same number climbing as on the flat — the reported "unrealistic speed" was
+  that number, and uphill it was off by four times. The speed is integrated instead:
+  `m·dv/dt = P·η/v − m·g·sin α − ½·ρ·CdA·v²`, from what the rider actually pushes, with the mass and the
+  drag area from `[rider]` (new key `cda_m2`, 0.40 hoods / 0.32 drops; `ρ` and `η` are fixed). It is the
+  ridden speed that moves the ride along the route, that fills the session's moving time, that the HUD, the
+  views and MQTT show, and that the journal and the TCX carry; the trainer's own number is written beside it
+  as `trainer_speed_kmh`, because it is the evidence for why none of this is read from the device. **No
+  rolling resistance of its own** — the surface is already in the gradient the trainer is sent, and charging
+  it twice made the same ride 2–9 km/h slower than the rider rides it. A descent is capped by a second new
+  key (`max_descent_kmh`, 55 km/h): a rider brakes, and the model would otherwise run to its terminal speed.
+  Without power — the `--no-ble` demo, a ride with only a strap — nothing can be computed, so the reported
+  speed is used there and there alone. **Verified non-visually** against the rider's own recording of a real
+  route (14.7 km, +411/−523 m): replayed through the engine at his own watts, the ride lands at flat ~28 km/h,
+  8–12 % at 5–6 km/h and 40–55 km/h downhill, against his outdoor ride on the same file at 27, 6–7 and 41–48.
+
+- **A spike at a route's first point is dropped before the elevation is smoothed.** The smoothing is a moving
+  average, and an average cannot kill a single outlier — it spreads it over its window. At the *first* sample
+  of a file there is nothing in front of it to average against, so a route export that begins 114 m too high
+  (his own Falkenstein file does) became a **−45 % gradient** at the start: the app ramped the sent gradient
+  towards it and the physics, told a 19 % descent, ran the bike to its 55 km/h cap on flat ground for the first
+  half minute — measured on his recorded ride (61,6 min for the route, of which the first kilometre took 1,9
+  against 4,0 outdoors). A **median over the same window** now runs in front of the average, so a lone spike is
+  dropped wherever it sits; the ascent/descent figures of that route go from +396/−411 m to +398/−394 m and no
+  sample of a replayed ride exceeds ±25 % any more (was six). **One consequence to know about:** the route id
+  is a hash of the profile, so a route whose profile changes gets a **new** id — the best-time comparison
+  against rides recorded before starts over for those routes. That is what the id is for (a comparison against
+  a different profile would be meaningless), but it is one reset, not a silent one.
+
 - **A button's key is in its tooltip, not in its label.** Every label that carried one now says only what the
   button *does* — "Connect (o)" was a button named after a key — and the key it also answers to is a second,
   smaller fact, one a rider needs once on the way in, which is what a tooltip is for. The buttons that answer

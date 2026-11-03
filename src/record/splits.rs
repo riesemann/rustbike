@@ -94,6 +94,7 @@ mod tests {
     /// A sample at a given distance with the given moving time.
     fn sample(distance_m: f64, elapsed_s: f64) -> Sample {
         Sample {
+            trainer_speed_kmh: 0.0,
             wall_s: elapsed_s,
             elapsed_s,
             distance_m,

@@ -57,7 +57,14 @@ pub struct Sample {
     pub gradient_real_pct: f64,
     /// The gradient actually sent (after difficulty scaling and ramping).
     pub gradient_ridden_pct: f64,
+    /// The speed the ride is **ridden** at: integrated from the rider's power (see [`Physics`]), or the
+    /// trainer's own when there is no power to compute from.
     pub speed_kmh: f64,
+    /// What the trainer reported at the same moment. Kept because it is the evidence: metres per crank turn
+    /// stayed at ~7.1 at every gradient, which is why the ridden speed is computed at all. `0` in journals
+    /// written before this field existed.
+    #[serde(default)]
+    pub trainer_speed_kmh: f64,
     pub power_w: Option<i16>,
     pub cadence_rpm: Option<f64>,
     pub heart_rate_bpm: Option<u16>,
@@ -136,10 +143,83 @@ pub struct Tick {
     pub sample: Option<Sample>,
 }
 
+/// The physics of the ride: what the **speed** is computed from, because the trainer's own is unusable for it.
+///
+/// The KICKR's reported speed is **slope-blind**: metres per crank turn (`speed_kmh / cadence_rpm`) stayed at
+/// ~7.1 over every gear and both shifting paths, on the flat and at 8 % with the same cadence (measured
+/// 2026-10-31 on the rider's own journals). So "uphill 6 km/h, downhill 40" cannot come out of it. The speed
+/// is integrated here instead, from what the rider actually pushes:
+///
+/// ```text
+/// m·dv/dt = P·η/v − m·g·sin α − ½·ρ·CdA·v²
+/// ```
+///
+/// **No rolling resistance of its own.** The surface is already in the gradient the trainer is sent (the app
+/// sends its Crr out as an equivalent gradient), so the rider's watts are being pushed against a resistance
+/// that includes it; charging Crr a second time here made the same ride 2–9 km/h slower than the rider rides
+/// it (measured against his own Falkenstein journal: without it ø 22.1 km/h, uphill 6.8, downhill 42.5 — with
+/// his numbers 21 / 6.5 / 40).
+///
+/// The constants are physical, not configurable: a barometer is not what a ride needs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Physics {
+    /// The rider plus the bike, kg.
+    pub mass_kg: f64,
+    /// CdA in m².
+    pub cda_m2: f64,
+    /// The cap on the coasting speed downhill, km/h; `0` leaves the model to its terminal speed.
+    pub max_descent_kmh: f64,
+}
+
+/// Air density at 15 °C and sea level, kg/m³.
+pub const AIR_DENSITY: f64 = 1.225;
+/// What arrives at the wheel out of what the trainer measures at the cranks.
+pub const DRIVE_EFFICIENCY: f64 = 0.97;
+/// m/s².
+pub const GRAVITY: f64 = 9.80665;
+/// Below this speed the `P/v` term is meaningless — a standstill divides by nothing — so a crawling pace
+/// stands in. The first second of a ride is the one place the model is approximate.
+const CREEP_MPS: f64 = 1.0;
+
+impl Default for Physics {
+    /// A rider of 80 kg on a 9 kg bike in the hoods: what a config that has not been tuned means.
+    fn default() -> Self {
+        Self {
+            mass_kg: 89.0,
+            cda_m2: 0.40,
+            max_descent_kmh: 55.0,
+        }
+    }
+}
+
+impl Physics {
+    /// The speed after `dt` seconds at `power_w` on a slope of `gradient_pct`, starting from `speed_mps`.
+    ///
+    /// The equation is integrated rather than solved for its steady state, because a load that changes at
+    /// every raster edge has no steady state: the mass is what makes a rise in power take a moment, and what
+    /// lets a descent roll on after the rider stops pushing.
+    pub fn step(&self, speed_mps: f64, power_w: f64, gradient_pct: f64, dt: f64) -> f64 {
+        if dt <= 0.0 || self.mass_kg <= 0.0 || !self.mass_kg.is_finite() {
+            return speed_mps;
+        }
+        let alpha = (gradient_pct / 100.0).atan();
+        let slope = self.mass_kg * GRAVITY * alpha.sin();
+        let drag = 0.5 * AIR_DENSITY * self.cda_m2 * speed_mps * speed_mps;
+        let push = power_w.max(0.0) * DRIVE_EFFICIENCY / speed_mps.max(CREEP_MPS);
+        let next = (speed_mps + (push - slope - drag) / self.mass_kg * dt).max(0.0);
+        if self.max_descent_kmh > 0.0 {
+            next.min(self.max_descent_kmh / 3.6)
+        } else {
+            next
+        }
+    }
+}
+
 /// The ride engine.
 pub struct RideEngine {
     profile: ElevationProfile,
     resistance: Resistance,
+    physics: Physics,
     ramp_pct_per_s: f64,
     autopause_kmh: f64,
     autopause_watts: f64,
@@ -148,6 +228,8 @@ pub struct RideEngine {
 
     state: RideState,
     position_m: f64,
+    /// The ridden speed in m/s — the state the physics integrates, and what the next tick starts from.
+    speed_mps: f64,
     wall_s: f64,
     elapsed_s: f64,
     /// The grade currently sent, moved towards the target at the ramp rate.
@@ -162,11 +244,13 @@ impl RideEngine {
         profile: ElevationProfile,
         cfg: &RideConfig,
         resistance: Resistance,
+        physics: Physics,
         record_gps: bool,
     ) -> Self {
         Self {
             profile,
             resistance,
+            physics,
             ramp_pct_per_s: cfg.grade_ramp_pct_per_s,
             autopause_kmh: cfg.autopause_kmh,
             autopause_watts: cfg.autopause_watts,
@@ -174,6 +258,7 @@ impl RideEngine {
             record_gps,
             state: RideState::Idle,
             position_m: 0.0,
+            speed_mps: 0.0,
             wall_s: 0.0,
             elapsed_s: 0.0,
             grade_sent_pct: 0.0,
@@ -211,6 +296,12 @@ impl RideEngine {
         self.profile.total_distance_m
     }
 
+    /// The speed the ride is being **ridden** at, km/h — the one [`Physics`] integrates, and the one every
+    /// screen shows. The trainer's own is slope-blind; it travels with each sample as `trainer_speed_kmh`.
+    pub fn speed_kmh(&self) -> f64 {
+        self.speed_mps * 3.6
+    }
+
     /// The grade currently being sent.
     pub fn grade_sent_pct(&self) -> f64 {
         self.grade_sent_pct
@@ -236,6 +327,7 @@ impl RideEngine {
     pub fn restart(&mut self) {
         self.state = RideState::Running;
         self.position_m = 0.0;
+        self.speed_mps = 0.0;
         self.wall_s = 0.0;
         self.elapsed_s = 0.0;
         self.grade_sent_pct = 0.0;
@@ -262,11 +354,10 @@ impl RideEngine {
 
     /// Advance the ride by `dt` seconds with the trainer's current inputs.
     ///
-    /// Position is the integral of the **trainer's** speed (the requirement's
-    /// decision: taking the trainer's speed keeps the display and the trainer's
-    /// resistance from drifting apart). The slope is looked up by binary search
-    /// and moved towards its target at the ramp rate, so the trainer is not
-    /// jerked at every raster edge.
+    /// The order matters and is the one the world has: the grade is **sent** first, the speed is what the
+    /// rider's power buys **against that grade** ([`Physics`]), and the position is that speed over the step.
+    /// The slope is looked up by binary search and moved towards its target at the ramp rate, so the trainer
+    /// is not jerked at every raster edge.
     pub fn tick(&mut self, dt: f64, inputs: Inputs) -> Tick {
         if self.state != RideState::Running || dt <= 0.0 {
             return Tick {
@@ -277,15 +368,6 @@ impl RideEngine {
         let dt = dt.min(1.0); // a stalled frame must not teleport the ride
         self.wall_s += dt;
 
-        let speed_kmh = inputs.speed_kmh.max(0.0);
-        let autopaused = speed_kmh < self.autopause_kmh
-            && inputs.power_w.unwrap_or(0) as f64 <= self.autopause_watts;
-
-        if !autopaused {
-            self.position_m += speed_kmh / 3.6 * dt;
-            self.elapsed_s += dt;
-        }
-
         // Where are we, and how steep is it there?
         let reading = self.profile.at_distance(self.position_m);
         let real_gradient_pct = reading.map(|r| r.gradient_pct).unwrap_or(0.0);
@@ -295,6 +377,33 @@ impl RideEngine {
         let max_step = self.ramp_pct_per_s * dt;
         let delta = (target_pct - self.grade_sent_pct).clamp(-max_step, max_step);
         self.grade_sent_pct += delta;
+
+        // The ridden speed. With power it is integrated from it — the trainer's own is slope-blind and cannot
+        // tell a climb from a descent (see [`Physics`]) — and the gradient the trainer was just given is the
+        // resistance the watts are pushing against. Without power (a demo, a ride with only a strap) the
+        // reported speed is the only one there is, and the physics state follows it so a later frame that
+        // does have power does not jump.
+        let trainer_speed_kmh = inputs.speed_kmh.max(0.0);
+        let (speed_kmh, trainer_speed_kmh) = match inputs.power_w {
+            Some(watts) => {
+                self.speed_mps =
+                    self.physics
+                        .step(self.speed_mps, f64::from(watts), self.grade_sent_pct, dt);
+                (self.speed_mps * 3.6, trainer_speed_kmh)
+            }
+            None => {
+                self.speed_mps = trainer_speed_kmh / 3.6;
+                (trainer_speed_kmh, 0.0)
+            }
+        };
+
+        let autopaused = speed_kmh < self.autopause_kmh
+            && inputs.power_w.unwrap_or(0) as f64 <= self.autopause_watts;
+
+        if !autopaused {
+            self.position_m += speed_kmh / 3.6 * dt;
+            self.elapsed_s += dt;
+        }
 
         // Send the grade at the configured rate.
         self.since_grade += dt;
@@ -309,7 +418,13 @@ impl RideEngine {
         let mut sample = None;
         if self.since_sample >= 1.0 {
             self.since_sample -= 1.0;
-            sample = Some(self.sample(&inputs, real_gradient_pct, autopaused));
+            sample = Some(self.sample(
+                &inputs,
+                real_gradient_pct,
+                speed_kmh,
+                trainer_speed_kmh,
+                autopaused,
+            ));
         }
 
         // Finished when the end of the route is reached.
@@ -318,14 +433,27 @@ impl RideEngine {
             // Make sure the very last position is recorded even if the 1 Hz
             // boundary did not fall on it.
             if sample.is_none() {
-                sample = Some(self.sample(&inputs, real_gradient_pct, autopaused));
+                sample = Some(self.sample(
+                    &inputs,
+                    real_gradient_pct,
+                    speed_kmh,
+                    trainer_speed_kmh,
+                    autopaused,
+                ));
             }
         }
 
         Tick { grade, sample }
     }
 
-    fn sample(&self, inputs: &Inputs, real_gradient_pct: f64, paused: bool) -> Sample {
+    fn sample(
+        &self,
+        inputs: &Inputs,
+        real_gradient_pct: f64,
+        speed_kmh: f64,
+        trainer_speed_kmh: f64,
+        paused: bool,
+    ) -> Sample {
         let reading = self.profile.at_distance(self.position_m);
         let (lat, lon, elevation_m) = if self.record_gps {
             match reading {
@@ -344,7 +472,8 @@ impl RideEngine {
             elevation_m,
             gradient_real_pct: real_gradient_pct,
             gradient_ridden_pct: self.grade_sent_pct,
-            speed_kmh: inputs.speed_kmh.max(0.0),
+            speed_kmh,
+            trainer_speed_kmh,
             power_w: inputs.power_w,
             cadence_rpm: inputs.cadence_rpm,
             heart_rate_bpm: inputs.heart_rate_bpm,
@@ -398,8 +527,19 @@ mod tests {
             profile,
             &RideConfig::default(),
             Resistance::of(difficulty),
+            Physics::default(),
             true,
         )
+    }
+
+    /// The trainer's own speed, with no power to compute one from — the fallback path.
+    fn without_power(speed_kmh: f64) -> Inputs {
+        Inputs {
+            speed_kmh,
+            power_w: None,
+            cadence_rpm: None,
+            heart_rate_bpm: None,
+        }
     }
 
     fn inputs(speed_kmh: f64) -> Inputs {
@@ -412,13 +552,14 @@ mod tests {
     }
 
     #[test]
-    fn position_is_the_integral_of_the_trainer_speed() {
+    fn position_is_the_integral_of_the_ridden_speed() {
+        // Without power there is nothing to compute a speed from, so the reported one is the ridden one:
         // 36 km/h = 10 m/s; ten 1 s ticks -> 100 m.
         let route = ramp_route(0, 100, 0, 0.0, 10.0);
         let mut engine = engine(&route, 1.0);
         engine.start();
         for _ in 0..10 {
-            engine.tick(1.0, inputs(36.0));
+            engine.tick(1.0, without_power(36.0));
         }
         assert!(
             (engine.position_m() - 100.0).abs() < 1e-6,
@@ -501,7 +642,13 @@ mod tests {
             gear_offset_pct(24, 11, 0.0).abs() < 1e-9,
             "0 per gear switches it off"
         );
-        let mut engine = RideEngine::new(profile, &RideConfig::default(), gravel, true);
+        let mut engine = RideEngine::new(
+            profile,
+            &RideConfig::default(),
+            gravel,
+            Physics::default(),
+            true,
+        );
         engine.start();
         for _ in 0..60 {
             engine.tick(1.0, inputs(25.0));
@@ -525,7 +672,13 @@ mod tests {
     fn a_resistance_set_mid_ride_reaches_the_trainer() {
         let flat = ramp_route(0, 0, 20, 0.0, 10.0);
         let profile = ElevationProfile::from_route(&flat, &ProfileConfig::default());
-        let mut engine = RideEngine::new(profile, &RideConfig::default(), Resistance::NONE, true);
+        let mut engine = RideEngine::new(
+            profile,
+            &RideConfig::default(),
+            Resistance::NONE,
+            Physics::default(),
+            true,
+        );
         engine.start();
         for _ in 0..5 {
             engine.tick(1.0, inputs(25.0));
@@ -552,23 +705,138 @@ mod tests {
         let route = ramp_route(0, 100, 0, 5.0, 10.0);
         let mut engine = engine(&route, 1.0);
         engine.start();
-        engine.tick(1.0, inputs(30.0));
+        for _ in 0..10 {
+            engine.tick(1.0, inputs(30.0));
+        }
         let moved = engine.position_m();
-        assert!(moved > 0.0);
-        // Standing still: below the 3 km/h threshold, no power.
+        assert!(moved > 0.0, "the ride moved");
+
+        // Legs off on a climb: the bike runs out of speed, and only then does the ride pause — a rider who
+        // stops pedalling on the flat coasts, which is a thing the physics gets to say now.
         let idle = Inputs {
-            speed_kmh: 0.5,
+            speed_kmh: 0.0,
             power_w: Some(0),
-            cadence_rpm: None,
+            cadence_rpm: Some(0.0),
             heart_rate_bpm: None,
         };
-        let tick = engine.tick(1.0, idle);
+        let mut tick = engine.tick(1.0, idle);
+        for _ in 0..20 {
+            tick = engine.tick(1.0, idle);
+        }
+        assert!(
+            tick.sample.is_some_and(|sample| sample.paused),
+            "the ride has to pause once it stands"
+        );
+        let frozen = engine.position_m();
+        assert!(
+            frozen > moved,
+            "it coasted up the climb before it stopped: {frozen} against {moved}"
+        );
+        let _ = engine.tick(1.0, idle);
         assert_eq!(
             engine.position_m(),
-            moved,
+            frozen,
             "the position must freeze while auto-paused"
         );
-        assert!(tick.sample.unwrap().paused);
+    }
+
+    /// The ridden speed comes from the **power**, not from what the trainer reports — the trainer's is
+    /// slope-blind, and both numbers end up in the journal so the difference stays visible.
+    #[test]
+    fn the_speed_is_computed_from_the_power_and_not_taken_from_the_trainer() {
+        let route = ramp_route(0, 200, 0, 0.0, 10.0);
+        let mut engine = engine(&route, 1.0);
+        engine.start();
+        let mut last = None;
+        for _ in 0..30 {
+            last = engine.tick(1.0, inputs(15.0)).sample;
+        }
+        let sample = last.expect("a sample a second");
+        assert!(
+            sample.speed_kmh > 25.0,
+            "200 W on the flat is more than the 15 km/h the trainer claims: {}",
+            sample.speed_kmh
+        );
+        assert_eq!(
+            sample.trainer_speed_kmh, 15.0,
+            "and what the trainer said is recorded beside it"
+        );
+    }
+
+    /// The same power up a climb is slower than on the flat, and a descent is faster — the whole point of
+    /// computing the speed instead of reading it.
+    #[test]
+    fn a_climb_is_slower_and_a_descent_is_faster_at_the_same_power() {
+        let speed_on = |slope_pct: f64| {
+            let route = ramp_route(0, 400, 0, slope_pct, 10.0);
+            let mut engine = engine(&route, 1.0);
+            engine.start();
+            let mut last = None;
+            for _ in 0..60 {
+                last = engine.tick(1.0, inputs(15.0)).sample;
+            }
+            last.expect("a sample a second").speed_kmh
+        };
+        let (up, flat, down) = (speed_on(6.0), speed_on(0.0), speed_on(-6.0));
+        assert!(
+            up < flat && flat < down,
+            "6 % up {up:.1}, flat {flat:.1}, 6 % down {down:.1} km/h"
+        );
+        // And the climb is the one a rider recognises: ~200 W up 6 % is around 10 km/h, not 30.
+        assert!(
+            (5.0..15.0).contains(&up),
+            "200 W up a 6 % climb: {up:.1} km/h"
+        );
+    }
+
+    /// A descent stops at the configured cap: a rider brakes, and the model's own equilibrium would run to
+    /// its terminal speed.
+    #[test]
+    fn a_descent_stops_at_the_configured_cap() {
+        let steep = ramp_route(0, 600, 0, -8.0, 10.0);
+        let profile = ElevationProfile::from_route(&steep, &ProfileConfig::default());
+        let mut engine = RideEngine::new(
+            profile,
+            &RideConfig::default(),
+            Resistance::of(1.0),
+            Physics {
+                mass_kg: 89.0,
+                cda_m2: 0.40,
+                max_descent_kmh: 55.0,
+            },
+            true,
+        );
+        engine.start();
+        let mut fastest: f64 = 0.0;
+        for _ in 0..120 {
+            let idle = Inputs {
+                speed_kmh: 0.0,
+                power_w: Some(0),
+                cadence_rpm: Some(0.0),
+                heart_rate_bpm: None,
+            };
+            if let Some(sample) = engine.tick(1.0, idle).sample {
+                fastest = fastest.max(sample.speed_kmh);
+            }
+        }
+        assert!(
+            (50.0..=55.0).contains(&fastest),
+            "rolling down 8 %: {fastest:.1} km/h (the cap is 55)"
+        );
+    }
+
+    /// Without power the reported speed is the ridden one — and then there is nothing to write beside it.
+    #[test]
+    fn without_power_the_reported_speed_is_the_ridden_one() {
+        let route = ramp_route(0, 100, 0, 0.0, 10.0);
+        let mut engine = engine(&route, 1.0);
+        engine.start();
+        let sample = engine
+            .tick(1.0, without_power(21.0))
+            .sample
+            .expect("a sample a second");
+        assert_eq!(sample.speed_kmh, 21.0);
+        assert_eq!(sample.trainer_speed_kmh, 0.0);
     }
 
     #[test]
@@ -610,7 +878,7 @@ mod tests {
         let mut engine = engine(&route, 1.0);
         engine.start();
         for _ in 0..80 {
-            engine.tick(1.0, inputs(30.0));
+            engine.tick(1.0, without_power(30.0));
         }
         assert_eq!(
             engine.state(),
@@ -655,8 +923,13 @@ mod tests {
     fn gps_can_be_switched_off() {
         let route = ramp_route(0, 100, 0, 3.0, 10.0);
         let profile = ElevationProfile::from_route(&route, &ProfileConfig::default());
-        let mut engine =
-            RideEngine::new(profile, &RideConfig::default(), Resistance::of(1.0), false);
+        let mut engine = RideEngine::new(
+            profile,
+            &RideConfig::default(),
+            Resistance::of(1.0),
+            Physics::default(),
+            false,
+        );
         engine.start();
         let tick = engine.tick(1.0, inputs(25.0));
         let sample = tick.sample.expect("a sample");

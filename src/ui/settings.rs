@@ -389,6 +389,20 @@ impl SettingsScreen {
             now.rider.hr_max as f64,
             before.rider.hr_max as f64,
         );
+        number(
+            &mut out,
+            "rider",
+            "cda_m2",
+            now.rider.cda_m2,
+            before.rider.cda_m2,
+        );
+        number(
+            &mut out,
+            "rider",
+            "max_descent_kmh",
+            now.rider.max_descent_kmh,
+            before.rider.max_descent_kmh,
+        );
 
         // What the ride costs.
         number(
@@ -725,6 +739,26 @@ impl SettingsScreen {
                                 .speed(1.0),
                         );
                         help(ui, "0 = from the birth date", scale);
+                    });
+                    // The two numbers the **speed** is computed from. They sit with the rider because that is
+                    // whose they are: how much of him the wind sees, and how fast he dares come down.
+                    row(ui, "Drag area", |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.draft.rider.cda_m2)
+                                .range(0.20..=0.80)
+                                .speed(0.01)
+                                .max_decimals(2),
+                        );
+                        help(ui, "m2 the speed is computed from: 0.40 hoods, 0.32 drops", scale);
+                    });
+                    row(ui, "Brakes at", |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.draft.rider.max_descent_kmh)
+                                .range(0.0..=80.0)
+                                .speed(5.0)
+                                .max_decimals(0),
+                        );
+                        help(ui, "km/h downhill; 0 = roll on undisturbed", scale);
                     });
 
                     section(ui, "WHAT THE RIDE COSTS", scale);
@@ -1666,11 +1700,13 @@ mod tests {
         let (config, path) = scratch("form-help");
         let mut page = SettingsScreen::new(&config, &path);
         let ctx = egui::Context::default();
+        // Tall enough to have the whole form drawn: the page scrolls, so a field below the window is not
+        // painted at all — and this test reads two of the lowest notes on the page.
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::pos2(0.0, 0.0),
-                    egui::vec2(1200.0, 1100.0),
+                    egui::vec2(1200.0, 1400.0),
                 )),
                 ..Default::default()
             },

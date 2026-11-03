@@ -216,6 +216,11 @@ fn run_recording(
         profile,
         &config.ride,
         resistance,
+        rustbike::ride::Physics {
+            mass_kg: config.rider.weight_kg + config.rider.bike_weight_kg,
+            cda_m2: config.rider.cda_m2,
+            max_descent_kmh: config.rider.max_descent_kmh,
+        },
         config.record.record_gps,
         config.profile.bin_size_m,
         route.name.clone(),

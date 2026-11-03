@@ -451,10 +451,11 @@ shift, so a ride feels exactly as calibrated until then. Up is harder, as on the
     gear 14/24 is +1.2 % of gradient (0.40 % per gear; gear 11/24 is neutral)
 
 This is what the apps that support shifting on this trainer do as well ("shifts the gears and sets the
-trainer's resistance for each one"). The honest consequence: **the gear is the effort dial here, not
-the speed dial.** The trainer keeps its own ratio, so the reported speed does not follow the gear, and
-the log's metres-per-crank-turn line is now a constant of the trainer rather than something a shift
-moves. `d`/`D` still tune the same resistance by hand, for the ride's constant — the two are added.
+trainer's resistance for each one"). The honest consequence: **a gear is not a ratio here, it is a step of
+resistance** — the trainer keeps its own ratio, so its *reported* speed never follows a shift, and the log's
+metres-per-crank-turn line is a constant of the trainer rather than something a shift moves. What follows the
+shift is the **ridden** speed, through the watts: harder gear, same cadence, more power, more speed — the way
+a bike works. `d`/`D` still tune the same resistance by hand, for the ride's constant — the two are added.
 
 ### Why the log prints metres per crank turn
 
@@ -464,6 +465,33 @@ gear ratios never arrive. It is logged at the start of every ride, against the r
 (`[shifting] bike_m`, measured the same way from an outdoor file). On a trainer that applies the
 ratios it would move with the gear (`ratio × [shifting] wheel_m`); on this one it stays put, and that
 is the finding, printed rather than assumed.
+
+### Where the speed comes from
+
+Not from the trainer. Its reported speed is **slope-blind** — metres per crank turn stays at ~7.1 whatever
+the gradient — so a ride that shows it shows the same number climbing as on the flat, which is not a
+speedometer but a cadence display with a wheel size in it. The speed is computed here instead, from what
+the rider actually pushes:
+
+```text
+m·dv/dt = P·η/v − m·g·sin α − ½·ρ·CdA·v²
+```
+
+integrated per tick, with `m` the rider plus the bike (`[rider]`), `CdA` the drag area (`[rider] cda_m2`,
+0.40 hoods / 0.32 drops), `ρ = 1.225` and `η = 0.97` fixed. Up a climb that costs what a climb costs, and
+it is the *power* that buys speed, so the gear moves the speed after all — through the watts it makes you
+push, not through a ratio the trainer does not apply.
+
+**No rolling resistance of its own.** The surface is already in the gradient the trainer is sent (its Crr
+goes out as an equivalent gradient, above), so the watts are being pushed against it; charging it a second
+time in the physics made the same ride 2–9 km/h slower than the rider rides it. Measured against his own
+recorded Falkenstein ride, the numbers land where they should: flat ~28 km/h, 8–12 % at 5–6 km/h, descents
+40–55 — against his own outdoor ride on the same GPX at 27, 6–7 and 41–48.
+
+A descent is capped (`[rider] max_descent_kmh`, 55 km/h) because a rider brakes, and the model would
+otherwise run to its terminal speed. Without power — the `--no-ble` demo, a ride with only a strap — the
+reported speed is the only one there is, and it is used. The trainer's own number is not thrown away: it
+travels with every recorded sample as `trainer_speed_kmh`, beside the ridden one.
 
 ### Shifting at the handlebar
 

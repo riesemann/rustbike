@@ -24,7 +24,11 @@ A file you pass on the command line is ridden straight away:
 For each route the app builds, once:
 
 * a **smoothed elevation profile** (the raw GPX altitude is noisy — `smoothing_m` in
-  `[profile]`), from which the gradient is derived over a window (`gradient_window_m`),
+  `[profile]`), from which the gradient is derived over a window (`gradient_window_m`). The smoothing is a
+  **median first, then a moving average**: an average cannot kill a single outlier, it spreads it over the
+  window — and at the *first* point of a file there is nothing in front of it to average against, which is how
+  an export that starts 114 m too high became a −45 % cliff and a 55 km/h start. The median over the same
+  window drops a lone spike wherever it sits,
 * a **climb list** (a climb starts above `climb_threshold_pct`, needs `climb_min_gain_m` of
   gain, and ends after `climb_end_gap_m` of easier road),
 * a **100 m distance raster** (`bin_size_m`), which is what the progress bar and the

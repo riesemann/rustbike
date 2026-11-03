@@ -109,7 +109,14 @@ impl ElevationProfile {
         let distances: Vec<f64> = raw.iter().map(|r| r.distance_m).collect();
         let elevations: Vec<f64> = raw.iter().map(|r| r.elevation_m).collect();
         let segments: Vec<usize> = raw.iter().map(|r| r.segment).collect();
-        let smoothed = smooth(&distances, &elevations, &segments, cfg.smoothing_m);
+        // A median pass first: a moving average cannot remove a **single** outlier, it spreads it over the
+        // whole window, and at the first sample there is nothing in front of it to average against. The
+        // Falkenstein export starts 114 m too high (966 m, then 852 m), and the app took that literally — it
+        // ramped the sent gradient towards −45 % and the physics, told a 19 % descent, ran the bike to its
+        // 55 km/h cap on flat ground for the first half minute (measured on the rider's own ride,
+        // 2026-11-03). One median over the same window drops a lone spike wherever it sits.
+        let flattened = median(&distances, &elevations, &segments, cfg.smoothing_m);
+        let smoothed = smooth(&distances, &flattened, &segments, cfg.smoothing_m);
 
         // 3) gradient over a distance window, from the smoothed elevations
         let gradients = gradient(&distances, &smoothed, &segments, cfg.gradient_window_m);
@@ -332,6 +339,39 @@ fn smooth(distances: &[f64], values: &[f64], segments: &[usize], window_m: f64) 
         .collect()
 }
 
+/// Median of `values` over a ±`window_m / 2` distance window, never across a segment break.
+///
+/// The pre-pass in front of [`smooth`]: a mean is dragged by one bad sample, a median is not. The window is
+/// the same one, so a route with no spikes loses nothing but a little jitter.
+fn median(distances: &[f64], values: &[f64], segments: &[usize], window_m: f64) -> Vec<f64> {
+    let half = (window_m.max(0.0)) / 2.0;
+    let (group_start, group_end) = segment_group_bounds(segments);
+    let mut window: Vec<f64> = Vec::new();
+    (0..values.len())
+        .map(|i| {
+            let center = distances[i];
+            let lo = distances
+                .partition_point(|d| *d < center - half)
+                .max(group_start[i]);
+            let hi = distances
+                .partition_point(|d| *d <= center + half)
+                .min(group_end[i]);
+            if hi <= lo {
+                return values[i];
+            }
+            window.clear();
+            window.extend_from_slice(&values[lo..hi]);
+            window.sort_by(f64::total_cmp);
+            let mid = window.len() / 2;
+            if window.len() % 2 == 1 {
+                window[mid]
+            } else {
+                0.5 * (window[mid - 1] + window[mid])
+            }
+        })
+        .collect()
+}
+
 /// Gradient in percent over a ±`window_m / 2` distance window, never across a
 /// segment break.
 ///
@@ -470,6 +510,33 @@ mod tests {
             profile.max_gradient_pct
         );
         assert!(profile.ascent_m < 10.0, "ascent = {}", profile.ascent_m);
+    }
+
+    /// The spike the moving average cannot kill: at the **first** sample there is nothing in front of it to
+    /// average against, so a bad first elevation becomes a steep gradient *down* — the Falkenstein export
+    /// starts 114 m too high, and the app took it literally: it ramped the sent gradient towards −45 % and the
+    /// physics, told a 19 % descent, ran the bike to its 55 km/h cap on flat ground for the first half minute
+    /// (measured on the rider's own ride, 2026-11-03).
+    #[test]
+    fn a_spike_at_the_very_start_does_not_become_a_descent() {
+        let mut route = ramp(10.0, 0.0, 40);
+        // Exactly the shape of that export: the first point 114 m too high.
+        route.segments[0][0].ele = Some(614.0);
+        let profile = ElevationProfile::from_route(&route, &cfg());
+        let worst = profile
+            .samples
+            .iter()
+            .map(|sample| sample.gradient_pct)
+            .fold(0.0_f64, |acc, gradient| acc.max(gradient.abs()));
+        assert!(
+            worst < 5.0,
+            "the first sample must not turn into a cliff: worst gradient {worst:.1} %"
+        );
+        assert!(
+            (profile.samples[0].elevation_m - 500.0).abs() < 5.0,
+            "and the elevation is the one its neighbours have: {}",
+            profile.samples[0].elevation_m
+        );
     }
 
     #[test]

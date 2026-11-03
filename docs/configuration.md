@@ -16,7 +16,7 @@ Two rules the file follows:
 
 | Section | What it is for |
 | --- | --- |
-| `[rider]` | weight, bike weight, height, birth date, sex, FTP, max HR — the numbers used for the power-to-weight display and for estimating max HR when it is 0 |
+| `[rider]` | weight, bike weight, height, birth date, sex, FTP, max HR — the numbers used for the power-to-weight display and for estimating max HR when it is 0 — plus `cda_m2` and `max_descent_kmh`, which are what the **speed** is computed from (see [the ride view](views/ride-view.md)) |
 | `[surface]` + `[surface.crr]` | which surface the ride starts on (`street`/`gravel`/`mtb`), whether the resistance comes from the gradient or from the trainer's own Crr field, and what each surface costs in rolling resistance |
 | `[difficulty]` | `scale` multiplies the route's gradient — 0.5 means half the climbs |
 | `[trainer]` | the name the app looks for when it scans for the trainer |

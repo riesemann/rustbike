@@ -171,6 +171,8 @@ impl Config {
              sex = \"{}\"\n\
              ftp_w = {}\n\
              hr_max = {}   # 0 = estimate from age, later from the ride history\n\
+             cda_m2 = {}   # m2 - drag area; what the speed is computed from (0.40 hoods, 0.32 drops)\n\
+             max_descent_kmh = {}   # the speed the physics stops at downhill, 0 = no cap\n\
              \n\
              [surface]\n\
              kind = \"{}\"   # street | gravel | mtb - what the ride starts on\n\
@@ -303,6 +305,8 @@ impl Config {
             d.rider.sex,
             d.rider.ftp_w,
             d.rider.hr_max,
+            d.rider.cda_m2,
+            d.rider.max_descent_kmh,
             d.surface.kind.as_str(),
             d.surface.mode.as_str(),
             d.surface.crr.street,
@@ -435,6 +439,15 @@ pub struct Rider {
     pub sex: String,
     pub ftp_w: u16,
     pub hr_max: u16,
+    /// Frontal area times drag coefficient, in m² — what the **speed** is computed from (see
+    /// [`crate::ride::Physics`]). A gravel bike with the rider on the hoods is about 0.40; the drops sit
+    /// nearer 0.32. Rolling resistance is *not* here: the surface is already in the gradient the trainer is
+    /// sent (its Crr goes out as an equivalent gradient), and charging it a second time in the physics made
+    /// his own ride 2–9 km/h slower than he rides it.
+    pub cda_m2: f64,
+    /// The speed the physics stops at on a descent, km/h (`0` = no cap). A rider brakes; without a cap the
+    /// model rolls to its terminal speed — ~78 km/h at −8 % — which is nobody's gravel descent.
+    pub max_descent_kmh: f64,
 }
 
 impl Default for Rider {
@@ -447,6 +460,8 @@ impl Default for Rider {
             sex: "m".into(),
             ftp_w: 250,
             hr_max: 0,
+            cda_m2: 0.40,
+            max_descent_kmh: 55.0,
         }
     }
 }
