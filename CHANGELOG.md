@@ -154,6 +154,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   heading, where it read as part of the heading and took the width the table's own right-aligned numbers are read
   against. It is small print at the **right** end now, a few pixels above the line the table stands on.
 
+- **The README says where to calibrate the rolling resistance — and stops quoting the trainer's number as the
+  app's own.** The surface's cost is a *constant* surcharge, so a route with real climbs hides it (2 % against
+  8 % is a tenth of the load) while a route without any is decided by it: on a flat 17.8 km test route at 118 W
+  of the rider's own power, `gravel` at 0.020 gives 18.0 km/h, the 0.012 default 21.8 and asphalt's 0.005 25.5 —
+  against the 22.9 km/h he rode that route at outdoors. Calibrate on the flattest route, not the hardest. And the
+  speed section had credited the app with a flat ~28 km/h, which is the slope-blind number the *trainer* reports
+  (it travels beside every sample as `trainer_speed_kmh`); it now carries the measured climbs — 8 % at 7.3 km/h
+  against his 7.2, 12 % at 5.9 against 6.0 on the same GPX. The Home Assistant reference still called the
+  published speed the trainer's, which it has not been since the speed came from the power.
+
 ### Fixed
 
 - **The ride list announced itself in the foot, and the line stayed there.** Opening it wrote *history: 93

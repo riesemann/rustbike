@@ -487,8 +487,11 @@ push, not through a ratio the trainer does not apply.
 **No rolling resistance of its own.** The surface is already in the gradient the trainer is sent (its Crr
 goes out as an equivalent gradient, above), so the watts are being pushed against it; charging it a second
 time in the physics made the same ride 2–9 km/h slower than the rider rides it. Measured against his own
-recorded Falkenstein ride, the numbers land where they should: flat ~28 km/h, 8–12 % at 5–6 km/h, descents
-40–55 — against his own outdoor ride on the same GPX at 27, 6–7 and 41–48.
+recorded Falkenstein ride, the climbs land where they should — 8 % at 7.3 km/h against his 7.2, 12 % at 5.9
+against 6.0 on the same GPX — and the flat stretches land where the **surface** puts them: 20.8 km/h against
+18.9 outdoors on that route's short flat pieces, and 21.8 km/h at 118 W on a long flat one. The slope-blind
+number the trainer would have reported instead is not the app's speed and travels beside every sample as
+`trainer_speed_kmh` — on that Falkenstein ride it claimed 27.7 km/h on the flat.
 
 A descent is capped (`[rider] max_descent_kmh`, 55 km/h) because a rider brakes, and the model would
 otherwise run to its terminal speed. Without power — the `--no-ble` demo, a ride with only a strap — the
@@ -835,6 +838,14 @@ flat), while this is what makes the speed realistic. `[surface] mode = "crr"` se
 FTMS's own Crr field instead, as the specification says; the gradient is the channel this
 app has *seen* the trainer obey, which is why it is the default. Both at once would count
 the same resistance twice, so it is one or the other.
+
+**That constant is what decides a flat route, and a climb hides it.** Against 8 % of real gradient, 2 % of
+surface is a tenth of the load and goes unnoticed; on a route without climbs it *is* the ride. Measured on a
+flat 17.8 km test route at 118 W of the rider's own power: `gravel` at **0.020** gives 18.0 km/h, the
+**0.012** default gives 21.8, and asphalt's 0.005 gives 25.5 — against the 22.9 km/h the same rider rode it
+outdoors. So **calibrate the surface on your flattest route, not on your hardest one**: a value that feels
+right in the mountains can leave a flat ride kilometres per hour slow. `0.005`/`0.012`/`0.020` are what a
+fresh file is written with, so a value that has drifted off can simply be taken out of the line.
 
 ### Setting it by feel
 

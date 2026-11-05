@@ -42,8 +42,8 @@ Twenty of them, on one device card:
 | --- | --- | --- |
 | Ride state | `idle` / `running` / `paused` / `finished`, as an enum with a picker in HA | — |
 | Ride running | `ON` while the ride is running (binary) | — |
-| Speed | the trainer's speed | km/h |
-| Gradient | the gradient the rider *feels* (route plus the surface's constant term) | % |
+| Speed | the ridden speed, computed from the rider's power — not the trainer's | km/h |
+| Gradient | the gradient the rider *feels* (route × difficulty, plus the surface's and the gear's constant terms) | % |
 | Power | the trainer's power | W |
 | Cadence | cadence | rpm |
 | Heart rate | from the strap, `unknown` without one | bpm |
