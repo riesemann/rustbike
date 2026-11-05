@@ -27,6 +27,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Saving the settings answers in a box, and the page's foot stops naming the file.** *Save* (and `s`)
+  wrote the file and left a line under the buttons — `…/config.toml  -  only what you change is written,
+  in place`, and `saved ui.text_scale` beside it — where the one thing a rider was looking for (the path
+  of the file that was written) sat as small print, and the sentence about the writer was a claim about
+  the app's own text rather than about the save. Both are gone: the file it wrote and the keys that went
+  into it come back as a **box over the page**, read away with **OK**, which is where a path belongs — it
+  is an answer to a keystroke, not a state of the page. The page's foot keeps what it is for: the reminder
+  that something is unsaved, and what a key capture took. A save with nothing to write answers too
+  (*Nothing to save*) instead of leaving the keystroke unanswered, and `s` and the foot's button are now
+  the one call, so neither can say something the other does not.
+
 - **The speed is computed from the rider's power.** The trainer's reported speed is **slope-blind**: metres
   per crank turn stayed at ~7.1 whatever the gradient (measured on the rider's own journals, 2026-10-31), so
   a ride showing it showed the same number climbing as on the flat — the reported "unrealistic speed" was

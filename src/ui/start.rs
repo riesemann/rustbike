@@ -703,6 +703,10 @@ impl StartScreen {
     /// Importing lives here (`i`, and the button on the page): it is something done to the library
     /// once, not a step of every ride. The page only asks for it — the library belongs to this screen,
     /// so the work and the answer stay here.
+    ///
+    /// Saving is answered the same way: the page asks, this screen writes the file and **shows what came
+    /// back in a box** — both ways in (`s` and the page's own button) are the one call, so the answer
+    /// cannot differ between them.
     fn settings_ui(&mut self, ui: &mut Ui) -> StartAction {
         let mut action = StartAction::None;
         let mut save = false;
@@ -732,17 +736,30 @@ impl StartScreen {
                 }
             });
         }
-        let Some(settings) = self.settings.as_mut() else {
-            return action;
-        };
-        if save {
-            settings.save();
+        // What the page's save answered, as the box it is shown in. Collected inside the borrow of the page
+        // and put up after it, because the page is borrowed from this screen (a `&mut self.settings`) while
+        // `self.dialog` is to be set.
+        let mut answered_save = None;
+        {
+            let Some(settings) = self.settings.as_mut() else {
+                return action;
+            };
+            if save {
+                answered_save = Some(settings.save());
+            }
+            match settings.ui(ui) {
+                SettingsAction::Save => answered_save = Some(settings.save()),
+                SettingsAction::Back => leave = true,
+                SettingsAction::Quit => action = StartAction::Quit,
+                SettingsAction::Import => import = true,
+                SettingsAction::None => {}
+            }
         }
-        match settings.ui(ui) {
-            SettingsAction::Back => leave = true,
-            SettingsAction::Quit => action = StartAction::Quit,
-            SettingsAction::Import => import = true,
-            SettingsAction::None => {}
+        // The answer to a save is news, not a question: one button, and `enter`, `escape` or a click beside
+        // it all read it. The path of the file is in it — that line used to be small print under the page's
+        // buttons.
+        if let Some((title, message)) = answered_save {
+            self.dialog = Some((Dialog::notice(title, message), Ask::Nothing));
         }
         if import {
             self.import();
@@ -3415,6 +3432,101 @@ mod tests {
         assert!(
             says(&output, "imported 1 route(s)"),
             "the home screen keeps the line"
+        );
+    }
+
+    /// Saving on the settings page answers in a **box** — the file's path, and what was written into it —
+    /// and the page's foot carries neither any more ("bei klick auf Save-Button soll diese Info in einer
+    /// Dialogbox erscheinen", "der Text ... kann ganz raus"). Both ways in are walked here, `s` and the
+    /// page's own Save button: they end in the one call now, and a rider may use either.
+    #[test]
+    fn saving_the_settings_answers_in_a_box() {
+        let (config, config_path, _library, _shelf) = scratch("settings-save-box");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let says = |output: &egui::FullOutput, needle: &str| {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(needle),
+                _ => false,
+            })
+        };
+        let file = config_path.display().to_string();
+
+        // `c` opens the page; its foot is a panel, so it settles over a few frames.
+        let _ = frame(&mut screen, key(egui::Key::C));
+        for _ in 0..3 {
+            let _ = frame(&mut screen, vec![]);
+        }
+        assert!(screen.settings.is_some(), "the page is up");
+        assert!(screen.dialog.is_none(), "and nothing has been answered yet");
+
+        // `s` — a save that had nothing to write still answers, and the box names the file.
+        let _ = frame(&mut screen, key(egui::Key::S));
+        assert!(screen.dialog.is_some(), "s answers");
+        let _ = frame(&mut screen, vec![]);
+        let output = frame(&mut screen, vec![]);
+        assert!(says(&output, "Nothing to save"), "the box has its title");
+        assert!(says(&output, &file), "and it names the file: {file}");
+        assert!(says(&output, "OK"), "and one button to read it");
+        // News, not a question: `enter` reads it, and the page is still there behind it.
+        let _ = frame(&mut screen, key(egui::Key::Enter));
+        assert!(screen.dialog.is_none(), "the box is read");
+        assert!(screen.settings.is_some(), "and the page is still open");
+
+        // The page's own button is the second way in, and it ends in the same box.
+        let output = frame(&mut screen, vec![]);
+        let save = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Save" => Some(text.pos),
+                _ => None,
+            })
+            .expect("the Save button is drawn");
+        let at = save + egui::vec2(4.0, 4.0);
+        let click = |pressed| {
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
+        let _ = frame(&mut screen, click(true));
+        let _ = frame(&mut screen, click(false));
+        assert!(screen.dialog.is_some(), "the button answers too");
+        let _ = frame(&mut screen, vec![]);
+        let output = frame(&mut screen, vec![]);
+        assert!(says(&output, "Nothing to save"), "with the same box");
+        // The small print that used to stand under the buttons is gone: the path is the box's business.
+        assert!(
+            !says(&output, "only what you change is written"),
+            "the foot's small print is gone"
         );
     }
 

@@ -31,6 +31,15 @@ pub enum SettingsAction {
     /// page only *asks* — which is what keeps one owner for the files and one place the answer is
     /// printed.
     Import,
+    /// The rider pressed *Save* on the page's foot.
+    ///
+    /// The page does not answer by itself either: **the answer to a save is a box**, and a box belongs to
+    /// the screen that owns this page — [`crate::ui::dialog::Dialog::keys`] has to take `enter`/`escape`
+    /// out of the frame *before* the page behind it is drawn, which is not something a page can do for
+    /// itself. So the page only *asks*, the screen calls [`SettingsScreen::save`] and shows what came
+    /// back — the same shape as the import above, and both ways to save (`s` and the button) end in that
+    /// one call.
+    Save,
 }
 
 /// How long a key capture waits for a press. Generous on purpose: the rider reads the button's
@@ -602,12 +611,24 @@ impl SettingsScreen {
         out
     }
 
-    /// Write what changed, in place. `None` when there was nothing to write.
-    pub fn save(&mut self) -> Option<String> {
+    /// Write what changed, in place, and say what happened — as the **box** the screen puts over the page:
+    /// its title, and the line under it.
+    ///
+    /// The answer is a box and not a line in this page's own foot, because it answers a keystroke rather
+    /// than describing a state: a rider presses Save and is owed the file's name and what was written into
+    /// it. What the foot keeps is the page's **state** ("something is unsaved") and what a key capture has
+    /// to say. The path travels in the box — it used to stand under the buttons as small print, one line a
+    /// rider had to *find* the one time he needed it, and "only what you change is written, in place" is
+    /// gone with it.
+    pub fn save(&mut self) -> (String, String) {
+        let path = self.path.display().to_string();
         let values = self.changed();
         if values.is_empty() {
-            self.note("nothing changed - the file was left alone".into(), false);
-            return None;
+            println!("nothing changed - the file was left alone");
+            return (
+                "Nothing to save".to_string(),
+                format!("the file was left alone\n{path}"),
+            );
         }
         match Config::set_values(&self.path, &values) {
             Ok(()) => {
@@ -616,19 +637,15 @@ impl SettingsScreen {
                     .map(|(section, key, _)| format!("{section}.{key}"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                // The file is named in the foot already, and the README says where it lives: repeating
-                // the path in the answer about *one key* is a line about the file, not about the save.
+                println!("saved {what} in {path}");
                 let line = format!("saved {what}");
-                println!("saved {what} in {}", self.path.display());
-                self.note(line.clone(), false);
                 self.original = self.draft.clone();
-                Some(line)
+                ("Settings saved".to_string(), format!("{line}\n{path}"))
             }
             Err(err) => {
                 let line = format!("could not save the settings: {err:#}");
                 println!("{line}");
-                self.note(line.clone(), true);
-                Some(line)
+                ("Settings not saved".to_string(), format!("{line}\n{path}"))
             }
         }
     }
@@ -667,17 +684,18 @@ impl SettingsScreen {
         // does (save, import) beside the way back. Reserved **before** anything else is laid out, so it
         // is the scroll area above that gives way, not the corner that moves — the same shape the home
         // screen and a picker keep, through the same helper.
-        let path = self.path.display().to_string();
         // What the foot has to say this frame. The foot is laid out **before** the form (so the form gives
         // way to it, not the other way round), which means this is the state from before the page handled
         // the keystroke that is being handled right now — hence the repaint request below.
         let note = self.foot_note();
         let (save, import, back) =
             crate::ui::style::foot_panel(ui, "settings-footnote", &mut self.foot_height, |ui| {
-                foot(ui, &path, scale, note.as_deref())
+                foot(ui, scale, note.as_deref())
             });
         if save {
-            self.save();
+            // The screen writes the file and shows the answer: a save answers with a box, and a box has to
+            // take the keys out of the frame before this page is drawn — see `SettingsAction::Save`.
+            action = SettingsAction::Save;
         }
         if back {
             action = SettingsAction::Back;
@@ -1188,13 +1206,16 @@ impl SettingsScreen {
     }
 }
 
-/// The page's foot: what the page does (save, import), the way out, and the small print about the file
-/// it writes.
+/// The page's foot: what the page does (save, import), the way out, and the one small line the page
+/// has to say about itself.
 ///
 /// Drawn inside the shared [`crate::ui::style::foot_panel`], in the same corner as every other page's
-/// controls, at the same size; the small print is smaller than everything else on purpose — it is the one
-/// line a rider looks for once. The three bools are `true` when the rider pressed that button this frame.
-fn foot(ui: &mut Ui, path: &str, scale: f32, note: Option<&str>) -> (bool, bool, bool) {
+/// controls, at the same size; the line is smaller than everything else on purpose — it is the page's
+/// **state**, not an answer (an answer is the box the screen puts over the page, see
+/// [`SettingsScreen::save`]). The file's own path used to stand here as small print; it belongs in that
+/// box, where a rider sees it when he asks for it. The three bools are `true` when the rider pressed that
+/// button this frame.
+fn foot(ui: &mut Ui, scale: f32, note: Option<&str>) -> (bool, bool, bool) {
     let mut save = false;
     let mut import = false;
     let mut back = false;
@@ -1227,14 +1248,9 @@ fn foot(ui: &mut Ui, path: &str, scale: f32, note: Option<&str>) -> (bool, bool,
         });
     });
     ui.add_space(4.0);
-    crate::ui::style::status_line(
-        ui,
-        &format!("{path}  -  only what you change is written, in place"),
-        scale,
-    );
-    // The page's own answer — what it saved, what went wrong, and the reminder that something is still
-    // unsaved — sits **here**, in the foot with the controls that produced it, small. It used to sit in the
-    // form just above the Save button, which is where a status line reads as another field of the form.
+    // The page's own answer — what a key capture took, and the reminder that something is still unsaved —
+    // sits **here**, in the foot with the controls that produced it, small. The answer to a *save* is not
+    // here: that is a box over the page (see [`SettingsScreen::save`]).
     if let Some(note) = note {
         crate::ui::style::status_line(ui, note, scale);
     }
@@ -1530,8 +1546,13 @@ mod tests {
         );
         assert!(page.unsaved());
 
-        let line = page.save().expect("a line about the save");
-        assert!(line.contains("rider.weight_kg"), "{line}");
+        let (title, message) = page.save();
+        assert!(message.contains("rider.weight_kg"), "{message}");
+        assert_eq!(title, "Settings saved");
+        assert!(
+            message.contains(&path.display().to_string()),
+            "the box names the file it wrote: {message}"
+        );
         assert!(!page.unsaved(), "the draft is what the file says now");
 
         let text = std::fs::read_to_string(&path).expect("readable");
@@ -1843,7 +1864,7 @@ mod tests {
             26,
             "a field was added to the page without being added here: {written:?}"
         );
-        page.save().expect("a line about the save");
+        page.save();
 
         let text = std::fs::read_to_string(&path).expect("readable");
         let back: Config = toml::from_str(&text)
@@ -1961,15 +1982,21 @@ mod tests {
         );
     }
 
-    /// The file's footnote is smaller than a label and sits in the bottom-left corner ("kleiner machen
-    /// und links unten anzeigen"). Both are geometry, so both are read off the text that is drawn: its
-    /// font size, its left edge and where it ends vertically.
+    /// The foot carries the page's **state**, not the file. The config's own path stood under the buttons
+    /// as small print, with "only what you change is written, in place" beside it; both are gone — the path
+    /// now travels in the box a save answers with, where a rider reads it the one time he asks
+    /// ("bei klick auf Save-Button soll diese Info in einer Dialogbox erscheinen"). What is left in the
+    /// corner is the small line every page keeps: the reminder that something is unsaved. Its size and its
+    /// place are geometry, so they are read off the text that is drawn.
     #[test]
-    fn the_file_footnote_is_small_and_sits_at_the_bottom_left() {
+    fn the_foot_carries_the_state_and_not_the_path() {
         use crate::ui::style::{PAGE_PAD, ROOT_PT};
 
-        let (config, path) = scratch("footnote");
+        let (config, path) = scratch("foot-state");
         let mut page = SettingsScreen::new(&config, &path);
+        // One edit, so the foot has its line: the reminder is the page's state, and a state is what the
+        // foot is for now.
+        page.draft.rider.weight_kg = 79.5;
         let ctx = egui::Context::default();
         let screen = egui::vec2(1200.0, 900.0);
         let mut frame = || {
@@ -2005,6 +2032,14 @@ mod tests {
             "the strip carries its buttons and its line, not one control: {second} px"
         );
         let (output, _) = frame();
+        let drawn: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
         let (left, bottom, size) = output
             .shapes
             .iter()
@@ -2013,7 +2048,7 @@ mod tests {
                     if text
                         .galley
                         .text()
-                        .contains("only what you change is written") =>
+                        .contains("unsaved changes - s writes them") =>
                 {
                     Some((
                         text.pos.x,
@@ -2023,7 +2058,7 @@ mod tests {
                 }
                 _ => None,
             })
-            .expect("the footnote has to be drawn");
+            .expect("the page's state line has to be drawn");
 
         let help = 12.0 * config.ui.text_scale.clamp(0.6, 4.0);
         assert!(
@@ -2032,7 +2067,7 @@ mod tests {
         );
         assert!(
             size < help,
-            "and smaller than every other small line on the page ({help} px), it is the footnote: {size}"
+            "and smaller than every other small line on the page ({help} px): {size}"
         );
         assert!(
             (left - PAGE_PAD).abs() < 1.5,
@@ -2046,23 +2081,33 @@ mod tests {
             "it sits at the bottom: it ends at {bottom:.1} of {:.0}",
             screen.y
         );
+        // And the file is not named anywhere on the page any more: the path is the box's business.
+        let file = path.display().to_string();
+        assert!(
+            !drawn.iter().any(|line| line.contains(&file)),
+            "the page still names its file: {drawn:?}"
+        );
+        assert!(
+            !drawn
+                .iter()
+                .any(|line| line.contains("only what you change is written")),
+            "the small print about the writer is gone: {drawn:?}"
+        );
     }
 
-    /// A page that was opened and left alone writes nothing at all — not even the file.
+    /// A page that was opened and left alone writes nothing at all — not even the file — and says so in the
+    /// box rather than leaving the save unanswered.
     #[test]
     fn a_page_nobody_touched_writes_nothing() {
         let (config, path) = scratch("untouched");
         let mut page = SettingsScreen::new(&config, &path);
-        assert_eq!(page.save(), None);
-        assert!(!path.exists(), "no file, because there was nothing to say");
+        let (title, message) = page.save();
+        assert_eq!(title, "Nothing to save");
         assert!(
-            page.status
-                .as_deref()
-                .unwrap_or("")
-                .contains("nothing changed"),
-            "and the page says so: {:?}",
-            page.status
+            message.contains("left alone"),
+            "the box says the save did nothing: {message}"
         );
+        assert!(!path.exists(), "no file, because there was nothing to say");
     }
 
     /// The page opens on the config it was given, which is what makes it a settings page rather than
@@ -2175,11 +2220,13 @@ mod tests {
         );
     }
 
-    /// What the page has to say sits in its **foot**, under the buttons that produced it — not in the form
-    /// above the Save button ("unsaved changes ... steht über dem Save button"). And it always says what is
-    /// true *now*: after an edit, the reminder is the line again, not the "saved …" of the save before it.
+    /// The reminder that something is unsaved is the page's **state**, and it sits in its foot, under the
+    /// buttons it belongs to — not in the form above the Save button ("unsaved changes ... steht über dem
+    /// Save button"). It also always says what is true *now*: after a save the reminder is gone, and the
+    /// first edit brings it back. What a save **answers** is not in this foot at all — it is the box the
+    /// screen puts over the page (`StartScreen::settings_ui`), which is why it is not looked for here.
     #[test]
-    fn the_pages_own_answer_is_written_in_its_foot() {
+    fn the_unsaved_reminder_is_the_foots_line_and_a_save_does_not_take_its_place() {
         let (config, path) = scratch("foot-note");
         Config::ensure_file(&path).expect("the template");
         let mut page = SettingsScreen::new(&config, &path);
@@ -2211,7 +2258,7 @@ mod tests {
         };
         let unsaved = "unsaved changes - s writes them, esc leaves them alone";
         // The foot is a panel and egui clips it to last frame's height, so the settled frame is the third
-        // one — the same three frames the footnote test walks through.
+        // one — the same three frames the foot test walks through.
         page.draft.rider.weight_kg = 79.5;
         for _ in 0..3 {
             let _ = frame(&mut page);
@@ -2224,28 +2271,26 @@ mod tests {
             "the note belongs under the button, not above it ({note} vs {save})"
         );
 
-        // A save answers with what it wrote — and the file's own path is *not* part of it: the foot names
-        // the file already, and the status is about the keys.
-        page.save().expect("a line about the save");
-        assert_eq!(
-            page.status.as_deref(),
-            Some("saved rider.weight_kg"),
-            "the answer names the key it wrote, not the file"
-        );
+        // The save answers — with a box, which this page never draws itself. The page's own foot does not
+        // take the answer's place: what it says about the save is nothing, and the reminder simply has
+        // nothing to remind of any more.
+        let (title, message) = page.save();
+        assert_eq!(title, "Settings saved");
+        assert!(message.starts_with("saved rider.weight_kg"), "{message}");
         for _ in 0..3 {
             let _ = frame(&mut page);
         }
         let output = frame(&mut page);
         assert!(
-            line_of(&output, "saved rider.weight_kg").is_some(),
-            "the status is in the foot too"
+            line_of(&output, "saved rider.weight_kg").is_none(),
+            "the save's answer is a box, not a line in the foot"
         );
         assert!(
             line_of(&output, unsaved).is_none(),
-            "and it takes the reminder's place once the file is what the page says"
+            "and the file is what the page says now, so there is nothing unsaved"
         );
 
-        // The next edit takes it back: a line about a save is stale the moment the draft moves on.
+        // The next edit is the truth again.
         page.draft.rider.weight_kg = 80.5;
         for _ in 0..3 {
             let _ = frame(&mut page);
@@ -2253,11 +2298,7 @@ mod tests {
         let output = frame(&mut page);
         assert!(
             line_of(&output, unsaved).is_some(),
-            "the reminder is the truth again after an edit"
-        );
-        assert!(
-            line_of(&output, "saved rider.weight_kg").is_none(),
-            "and the 'saved ...' of the save before it is gone"
+            "the reminder is back after an edit"
         );
     }
 
@@ -2506,7 +2547,7 @@ mod tests {
             "the device moved, and the purpose it left is blanked rather than deleted"
         );
 
-        page.save().expect("a line about the save");
+        page.save();
         let back = Config::load(&path).expect("the file the page wrote parses");
         assert_eq!(
             back.devices.roles.get("strap").map(String::as_str),

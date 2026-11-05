@@ -742,7 +742,10 @@ library is done once rather than before every ride.
 It edits a **draft** and writes **only what you changed**, in place — the same writer the
 feel-tuned resistance uses — so the file keeps its comments, a page nobody touched writes nothing at
 all, and **Esc** leaves with the changes unsaved (the home screen then runs with what the file really
-says). *Save* — the amber button in the page's foot, `s` in its tooltip — writes them.
+says). *Save* — the amber button in the page's foot, `s` in its tooltip — writes them, and answers with
+a **box** over the page: the file that was written, and which keys went into it, read away with **OK**.
+The file's path used to stand under those buttons as small print; that line is gone, and the box is
+where a rider sees the path the one time he asks for it.
 
 **Bluetooth devices** is the one group there that is not a form: *scan* starts a bounded scan and lists
 what the radio sees — name, address, signal strength. Under each device stand the purposes it can
