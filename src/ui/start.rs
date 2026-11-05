@@ -1489,12 +1489,20 @@ impl StartScreen {
                 .show(ui, |ui| {
                     connect.ui(ui, scale, busy);
                     if !live {
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new("nothing connected yet - press Connect")
-                                .size(BODY_PT * scale)
-                                .weak(),
-                        );
+                        // The line under the rows keeps **the page's own padding**, like the rows above it
+                        // ("der Text steht zu nah an der linken Linie - füge das padding hinzu"): flush
+                        // against the panel's edge it reads as if it had fallen out of the layout, and the
+                        // same inset is what makes it read as part of the column. The air above it comes on
+                        // top of that inset, so the comment is not glued to the last row it is about
+                        // ("gleich noch einen Abstand nach oben").
+                        crate::ui::style::padded(ui, |ui| {
+                            ui.add_space(CONNECT_NOTE_GAP * scale);
+                            ui.label(
+                                RichText::new("nothing connected yet - press Connect")
+                                    .size(BODY_PT * scale)
+                                    .weak(),
+                            );
+                        });
                     }
                 });
         }
@@ -1998,6 +2006,10 @@ const SURFACE_KEYS: [(egui::Key, &str); 3] = [
 /// The hardware's column on the right, and how wide it is before the rider's scaling.
 const CONNECT_W: f32 = 300.0;
 const CONNECT_PANEL_ID: &str = "connection-panel";
+/// The air between the column's device rows and the line under them ("nothing connected yet - press
+/// Connect"), before the rider's scaling — on top of the page's own padding, which [`crate::ui::style::padded`]
+/// puts around that line like everything else this screen lays out.
+const CONNECT_NOTE_GAP: f32 = 8.0;
 
 /// The one small line in the bottom-left corner of a page: what it last answered, or the fault it hit.
 ///
@@ -3041,6 +3053,73 @@ mod tests {
         screen.toggle_connection();
         assert!(screen.session.is_none(), "no session for a synthetic ride");
         assert!(screen.connect.is_some(), "and the panel stays up");
+    }
+
+    /// The connection test below is about what the column *says*; this one is about where it says it: the
+    /// line under the rows keeps the **page's own padding** and gets air above it ("im Connect Panel:
+    /// 'nothing connected yet - press Connect' steht der Text zu nah an der linken Linie - füge das padding
+    /// hinzu und gleich noch einen Abstand nach oben"). Flush against the panel's edge it reads as if it had
+    /// fallen out of the layout, and the air separates the comment from the row it is about.
+    #[test]
+    fn the_columns_note_is_inset_like_its_rows_and_keeps_air_above() {
+        use crate::ui::style::PAGE_PAD;
+
+        let (config, config_path, _library, _shelf) = scratch("connect-note");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        // The column as the Connect button leaves it before anything has answered: no session and no device,
+        // which is exactly the state that line is about (`connected()` is false, so it is drawn).
+        screen.connect = Some(Connect::new(None, None));
+        let width = 1440.0;
+
+        let ctx = egui::Context::default();
+        let frame = |screen: &mut StartScreen| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(width, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let _ = frame(&mut screen);
+        let output = frame(&mut screen);
+        let text = |needle: &str| -> (egui::Pos2, egui::Vec2) {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == needle => {
+                        Some((text.pos, text.galley.size()))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{needle} was not drawn"))
+        };
+
+        // The column's own content — its heading and its rows — starts at the page's padding inside the
+        // panel; the note has to land on the same edge as the heading ("füge das padding hinzu").
+        let (head_at, _) = text("CONNECTION");
+        let (note_at, _) = text("nothing connected yet - press Connect");
+        assert!(
+            (note_at.x - head_at.x).abs() < 1.5,
+            "the note keeps the same inset as the rest of the column: {} against {}",
+            note_at.x,
+            head_at.x
+        );
+        // And it keeps air above the row it comments on, on top of that inset.
+        let (row_at, row_size) = text("Shifter");
+        let gap = note_at.y - (row_at.y + row_size.y);
+        assert!(
+            gap > PAGE_PAD,
+            "the note hangs {gap} px under the rows, which is not the air that was asked for (at least {PAGE_PAD})"
+        );
     }
 
     /// The connection is the start screen's business now ("baue auf die Startseite den Verbindungsteil"):
