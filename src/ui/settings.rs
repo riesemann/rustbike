@@ -1086,7 +1086,7 @@ impl SettingsScreen {
                         if crate::ui::style::tip(
                             ui.button("+ level"),
                             "one step higher, keeping the speed",
-                            crate::ui::style::ROW_PT * scale,
+                            crate::ui::style::TIP_PT * scale,
                         )
                         .clicked()
                         {
@@ -1116,7 +1116,7 @@ impl SettingsScreen {
                             if crate::ui::style::tip(
                                 ui.add_enabled(count > 1, egui::Button::new("-")),
                                 "drop this level",
-                                crate::ui::style::ROW_PT * scale,
+                                crate::ui::style::TIP_PT * scale,
                             )
                             .clicked()
                             {

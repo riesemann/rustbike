@@ -621,11 +621,24 @@ pub fn toggle_value<T: PartialEq>(ui: &mut Ui, value: &mut T, this: T, label: &s
     response
 }
 
+/// The size of a **tooltip's** line, before the rider's own scaling.
+///
+/// One tier below a list row ([`ROW_PT`]) and the same size as a page's own small print (the `help` line
+/// beside a form field, also 12 pt): a tooltip is a small fact a rider needs once — which key also works,
+/// why this row cannot be picked — read while the pointer happens to be there, so it is the quiet tier of
+/// the app rather than the row's own. It used to be drawn at [`ROW_PT`], i.e. as large as a list row
+/// ("jetzt noch die Schriftgröße aller Tooltips kleiner").
+///
+/// One constant for **every** tooltip: a key's and a sentence's have to look like the same thing, and a size
+/// passed per call site is a size that drifts. (The table draws its rows at the font it is handed — that is
+/// [`ROW_PT`] × the rider's scale — and takes this tier out of that font, since it has no scale of its own.)
+pub const TIP_PT: f32 = 12.0;
+
 /// The shape of every tooltip in the app: one line, in the app's plate over the page.
 ///
-/// `size` is the line's own size — the caller's scaling, applied. One function, because a tooltip that carries
-/// a *key* and one that carries a *sentence* have to look like the same thing, and because `on_hover_text`
-/// would draw it in the style's root size, which is not the rider's `text_scale`.
+/// `size` is the line's own size — the caller's scaling, applied, out of [`TIP_PT`]. One function, because a
+/// tooltip that carries a *key* and one that carries a *sentence* have to look like the same thing, and
+/// because `on_hover_text` would draw it in the style's root size, which is not the rider's `text_scale`.
 pub fn tip(response: egui::Response, text: impl Into<String>, size: f32) -> egui::Response {
     let text = text.into();
     response.on_hover_ui(|ui| {
@@ -638,7 +651,7 @@ pub fn tip(response: egui::Response, text: impl Into<String>, size: f32) -> egui
 /// "Connect (o)" is a button named after a key: the label says what the button does, and which key does the
 /// same is a second, smaller fact — one a rider needs once, on the way in, which is what a tooltip is for.
 pub fn shortcut(response: egui::Response, keys: &str, scale: f32) -> egui::Response {
-    tip(response, shortcut_text(keys), ROW_PT * scale)
+    tip(response, shortcut_text(keys), TIP_PT * scale)
 }
 
 /// What a key's tooltip says. One owner of the wording, so a test can pin it without a pointer.
@@ -880,6 +893,82 @@ mod tests {
         assert!(
             style_tier < control,
             "and that tier is the smaller one: {style_tier} against a control's {control}"
+        );
+    }
+
+    /// **Every tooltip reads at one size**, and that size is a step below a list row's ([`ROW_PT`]): a
+    /// tooltip is a fact read in passing — which key also works, why a row cannot be picked — not a row
+    /// ("jetzt noch die Schriftgröße aller Tooltips kleiner"). It was drawn at [`ROW_PT`] before, i.e. as
+    /// large as the list row it hangs from.
+    ///
+    /// Measured on the tooltip egui actually draws: the pointer comes to rest on a button and the clock runs
+    /// past egui's own delay. A screen's own harness cannot do this (a panel and a scroll area keep the hover
+    /// from registering — see the note in `ui::start`'s shortcut test), which is why this lives with the
+    /// shape: the size is the style's business, not a page's.
+    #[test]
+    fn a_tooltip_is_read_one_tier_below_a_list_row() {
+        let scale = 1.5;
+        let ctx = egui::Context::default();
+        let mut button = Rect::NOTHING;
+        let mut drawn: Vec<(String, f32)> = Vec::new();
+        let mut pending: Vec<egui::Event> = Vec::new();
+        let mut time = 0.0_f64;
+
+        // Frames until the tooltip is up — it waits for a pointer that is **still**, so the pointer is parked
+        // once (after the first frame knows where the button is) and only the clock moves after that.
+        for frame in 0..10 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(400.0, 200.0),
+                    )),
+                    events: std::mem::take(&mut pending),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| {
+                    scoped(ui, ROOT_PT * scale, |ui| {
+                        button = shortcut(ui.button("Connect"), "o", scale).rect;
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            if frame == 0 {
+                pending.push(egui::Event::PointerMoved(button.center()));
+            }
+            time += 0.2;
+            drawn = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some((
+                        text.galley.text().to_string(),
+                        text.galley.job.sections[0].format.font_id.size,
+                    )),
+                    _ => None,
+                })
+                .collect();
+            if drawn.iter().any(|(line, _)| line.starts_with("Key: ")) {
+                break;
+            }
+        }
+
+        let (text, size) = drawn
+            .iter()
+            .find(|(line, _)| line.starts_with("Key: "))
+            .map(|(line, size)| (line.clone(), *size))
+            .unwrap_or_else(|| panic!("the tooltip is drawn once the pointer rests: {drawn:?}"));
+        assert_eq!(text, "Key: o", "the key's wording, from its one owner");
+        assert!(
+            (size - TIP_PT * scale).abs() < 0.01,
+            "the tooltip reads at {size} px; the tooltip's own tier ([TIP_PT] {TIP_PT}) says {}",
+            TIP_PT * scale
+        );
+        assert!(
+            size < ROW_PT * scale,
+            "and it is smaller than a list row: {size} px against {}",
+            ROW_PT * scale
         );
     }
 

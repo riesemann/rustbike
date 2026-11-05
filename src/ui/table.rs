@@ -242,9 +242,13 @@ pub fn show(
                     outcome.double_clicked = Some(index);
                 }
                 if let Some(hint) = rows.hint(index) {
-                    // A row's reason for being unreadable, in the app's own tooltip shape — in the row's own
-                    // size, so a hint looks like the key a button shows.
-                    crate::ui::style::tip(response, hint, font.size);
+                    // A row's reason for being unreadable, in the app's own tooltip shape — and in the
+                    // **tooltip tier** ([`crate::ui::style::TIP_PT`]), not the row's own size: every tooltip
+                    // in the app reads at that one size. The table has no scale of its own, and it does not
+                    // need one: the rows are drawn at the font it was handed, which *is* [`crate::ui::style::ROW_PT`]
+                    // × the rider's scale, so the tooltip's tier is that much of it.
+                    let size = font.size * (crate::ui::style::TIP_PT / crate::ui::style::ROW_PT);
+                    crate::ui::style::tip(response, hint, size);
                 }
             }
         });

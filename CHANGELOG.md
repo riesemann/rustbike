@@ -102,7 +102,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   helper, because a tooltip that carries a key and one that carries a sentence have to look like the same
   thing — the key's own line reads `Key: o`: the page's own navy at 92 % over the page, a hairline, an 8 px corner (a step rounder than a control,
   because it is not one), a soft shadow, a little more air than a button has — and it wears the rider's own
-  text size, which `on_hover_text` would not have. The keys themselves have not moved: every one of them still
+  text size, which `on_hover_text` would not have. **The size is one constant for every tooltip**
+  (`style::TIP_PT`, 12 pt — a step below a list row's `ROW_PT`, and the same tier as a form field's help
+  line): a key or a reason is a fact read in passing, not a row, so it is not drawn at the size of the list
+  row it hangs from, which is what `ROW_PT` made it ("jetzt noch die Schriftgröße aller Tooltips kleiner").
+  The keys themselves have not moved: every one of them still
   works.
 
 - **A choice on the settings page is a control, and a checkbox's box follows the text.** Two halves of one

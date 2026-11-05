@@ -1675,7 +1675,7 @@ impl StartScreen {
                             let _ = crate::ui::style::tip(
                                 response.inner.clone(),
                                 "a route from a file only - a built-in session has no place to draw",
-                                crate::ui::style::ROW_PT * scale,
+                                crate::ui::style::TIP_PT * scale,
                             );
                         } else if response.inner.clicked() {
                             picked_view = Some(view);

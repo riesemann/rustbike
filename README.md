@@ -579,7 +579,9 @@ the fallback for a picture that will not decode, because a headless home screen 
 Bracketed after a name is the key that does the same thing. On screen it is **not** in the label — a label
 says what a button *does* — but in that button's **tooltip**, which is one small plate the app draws the
 same way everywhere: the page's own navy a step translucent over it, a hairline, a 8 px corner (a step
-rounder than a control, because it is not one) and a little more air than a button has.
+rounder than a control, because it is not one), a little more air than a button has, and its line read at
+one size for every tooltip in the app — 12 pt before your own *Text size*, a step below a list row, because
+a tooltip is a fact you read in passing and not a row you read.
 
 ```
 REAL ROUTE (r)      your own files         →  the picker, then back here with one picked
