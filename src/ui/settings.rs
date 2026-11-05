@@ -1158,8 +1158,12 @@ impl SettingsScreen {
                             crate::ui::style::button(
                                 ui,
                                 crate::ui::style::Variant::Secondary,
-                                RichText::new("Import routes")
-                                    .size(crate::ui::style::CONTROL_PT * scale),
+                                // **No size given**: a control that stands beside the page's *fields* is read
+                                // at the style's own tier, a step below a control's label (`CONTROL_PT`) —
+                                // the same lesson the toggles taught („der Text der Toggles sind jetzt zu
+                                // groß": 18 pt had been passed, the widget reads `body_pt`). This button
+                                // stands beside the count of the library, not beside the page's action.
+                                "Import routes",
                             ),
                             "i",
                             scale,
@@ -1788,6 +1792,24 @@ mod tests {
             "the group says how many routes the library holds: {drawn:?}"
         );
         assert!(drawn.iter().any(|line| line == "Import routes"));
+        // And its label is **not** a control's label: the button stands beside the page's fields, so it is
+        // read at the style's own tier like the toggles next to it („der Text der Toggles sind jetzt zu
+        // groß" — the same complaint, the same answer).
+        let label = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Import routes" => {
+                    Some(text.galley.job.sections[0].format.font_id.size)
+                }
+                _ => None,
+            })
+            .expect("the button is drawn");
+        let control = crate::ui::style::CONTROL_PT * page.draft.ui.text_scale.clamp(0.6, 4.0);
+        assert!(
+            label < control,
+            "the import button is labelled like the page's own action: {label} px against a control's {control}"
+        );
 
         // The button is the page's ask: what it does with the answer (the desktop's own dialog, then the
         // copy) is the screen's business.
