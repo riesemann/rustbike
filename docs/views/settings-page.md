@@ -83,17 +83,16 @@ key in the tooltip (see [`home-screen.md`](home-screen.md)).
 
 * **`s` (or the Save button) writes what you changed** — one line at a time, and only the lines
   whose value you moved. Every other line, including its comment, is left exactly as it was.
-* The footnote at the bottom left names the file it writes — and, under it, what the page last
-  **did**: what was saved, what a key capture heard, and the reminder that something is still
-  unsaved (*unsaved changes - s writes them, esc leaves them alone*). That answer belongs in the foot
-  with the buttons that produced it, small, not in the form above the Save button, where it reads as
-  another field of the form.
-* The line **always says what is true now**: a `saved mqtt.enabled` is replaced by the unsaved reminder
-  the moment the draft moves again, because a line about a save that the next edit has overtaken is a
-  line about a state the page is not in any more. A **fault** stays until an action replaces it — the
-  rider does not undo an error by typing. The saved line names the **keys** it wrote, not the file: the
-  footnote beside it already names the file.
-* Leave with `esc` and unsaved changes are *not* written; the status line says so before you do.
+* **The answer is a box over the page**: the keys that were written, and the file they went into —
+  `Settings saved` / `saved mqtt.enabled` / `/home/…/config.toml`, read away with `OK`. A save with nothing
+  to write answers too (*Nothing to save*), and one that failed says so there (*Settings not saved*), with the
+  reason. The path lives in that box and nowhere else on the page.
+* What the page's **foot** keeps is its own *state*, not its answers: the reminder that something is still
+  unsaved (*unsaved changes - s writes them, esc leaves them alone*), and what a key capture heard.
+* The unsaved reminder **always says what is true now**: it appears the moment the draft moves and is gone
+  the moment the file is what the page says. A **fault** stays until an action replaces it — the rider does
+  not undo an error by typing.
+* Leave with `esc` and unsaved changes are *not* written; the reminder says so before you do.
 * A change is in effect for the **next** ride, without restarting the app. The ride view keeps
   working from the copy it started with.
 * Typing in a field is typing: `s`, `i` and `q` are only commands while no field has the keyboard.

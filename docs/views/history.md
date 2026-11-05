@@ -31,6 +31,7 @@ from the built-in profile when the ride was one, otherwise from the ride's own r
 | click | pick a row |
 | double click, `enter` | take that route |
 | the *Choose* button | the same, for the row the cursor is on |
+| `d`, the *Delete* button | delete that ride — it asks first |
 | `esc` | back where you came from |
 
 **A picked row is a route, not a ride.** It hands the route over to the home screen, which names it —
@@ -39,7 +40,18 @@ way to a route, beside the two pickers, and picking a route and starting one are
 wherever the route came from. A row picks the same route, not the same day: the ride starts from the
 beginning.
 
-**Opened from the home screen** it can take a route (that is what its *Choose* button is for) and the
-picked route survives `esc`/`h`: leaving the list just means "not yet". **Opened during a ride it is
+**A ride can be deleted here**, on the row the cursor is on — `d`, or the *Delete* button beside *Choose*.
+It is asked before it is done: the box names the ride in the row's own words
+(`2026-10-24 10:49 · Falkenstein - 14.7 km`) and says what goes, and *Keep* or `escape` leaves every file
+where it is. Answering *Delete* removes **the whole ride** — its `.tcx`, its `.meta.json` and the `.jsonl`
+it was written through — because one ride is three files and a rider who deletes a ride means the ride. The
+sidecar goes last (it *is* the index this list is read from), so a deletion that fails half-way leaves a
+ride that is still listed; the list is then read again, and the marker stays where you were, so "that one
+too" is not a hunt through the list every time. This exists on the page you open from the home screen
+only — see the last paragraph.
+
+**Opened from the home screen** it can take a route (that is what its *Choose* button is for), delete one,
+and the picked route survives `esc`/`h`: leaving the list just means "not yet". **Opened during a ride it is
 read-only**: `enter` cannot mean "ride this one instead" while a ride is running, so there the table
-is simply there to be read — `e` ends the current ride first.
+is simply there to be read — `e` ends the current ride first. And there is no delete there either: `d` is
+the resistance while riding, and a question would pull the window back out of the compact HUD.

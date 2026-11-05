@@ -92,6 +92,42 @@ fn read_sidecar(path: &Path) -> Result<RideMeta> {
     serde_json::from_str(&text).context("not a ride sidecar")
 }
 
+/// Delete one archived ride: its ride file, its sidecar and the journal it was written through.
+///
+/// Called with the ride's **sidecar**, because that is the name all three files were written under and the
+/// file this module lists rides by. Three files are one ride, and removing only the one a rider can see
+/// would leave either a row that comes back (the sidecar *is* the index, [`list_rides`]) or a file nobody
+/// can see again — the journal of a ride that is no longer in the list.
+///
+/// The **sidecar goes last**, and that is the whole of the ordering: it is the index entry, so a deletion
+/// that fails half-way leaves a ride that is still listed (and can be deleted again) rather than a row
+/// whose ride file is gone. A file that is not there is not an error — an archive written before journals
+/// existed, or one that was cleaned up by hand, is a ride a rider may still want to delete. What it
+/// returns is what it actually removed, for the log.
+pub fn delete_ride(sidecar: &Path) -> Result<Vec<PathBuf>> {
+    let name = sidecar
+        .file_name()
+        .and_then(|name| name.to_str())
+        .with_context(|| format!("not a ride sidecar: {}", sidecar.display()))?;
+    let stem = name
+        .strip_suffix(".meta.json")
+        .with_context(|| format!("not a ride sidecar: {}", sidecar.display()))?;
+    let dir = sidecar.parent().unwrap_or(Path::new("."));
+
+    let mut gone = Vec::new();
+    for suffix in [".jsonl", ".tcx", ".meta.json"] {
+        let path = dir.join(format!("{stem}{suffix}"));
+        match std::fs::remove_file(&path) {
+            Ok(()) => gone.push(path),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(err).with_context(|| format!("cannot delete {}", path.display()));
+            }
+        }
+    }
+    Ok(gone)
+}
+
 /// The offset ride times are displayed in, or UTC when the system will not say
 /// (a container without a timezone, say). The list is still correct, just in UTC.
 pub fn local_offset() -> UtcOffset {
@@ -188,6 +224,57 @@ mod tests {
             history.unreadable
         );
         assert!((history.total_distance_m() - 6000.0).abs() < 1e-9);
+    }
+
+    /// Deleting a ride takes **all three** of its files — the ride, its record and the journal it was
+    /// written through — and leaves every other ride alone. A file that is not there (an archive from
+    /// before journals, one cleaned up by hand) is not an error, and what is gone is `rides/`-local, so
+    /// nothing outside the archive is touched.
+    #[test]
+    fn deleting_a_ride_takes_its_three_files_and_nothing_else() {
+        let dir = scratch("delete");
+        sidecar(&dir, "ride-100", 1_700_000_100.0, 1000.0);
+        sidecar(&dir, "ride-200", 1_700_000_200.0, 2000.0);
+        std::fs::write(dir.join("ride-100.jsonl"), "{}\n").unwrap();
+        // A second ride with no journal at all, and a file that is none of the three.
+        let keep = dir.join("notes.txt");
+        std::fs::write(&keep, "mine").unwrap();
+
+        let ride = list_rides(&dir)
+            .expect("list")
+            .rides
+            .into_iter()
+            .find(|ride| ride.sidecar.ends_with("ride-100.meta.json"))
+            .expect("the ride is listed");
+        let gone = delete_ride(&ride.sidecar).expect("delete it");
+
+        let mut names: Vec<String> = gone
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["ride-100.jsonl", "ride-100.meta.json", "ride-100.tcx"],
+            "the ride, its record and its journal"
+        );
+        for name in &names {
+            assert!(!dir.join(name).exists(), "{name} is gone");
+        }
+        assert!(keep.exists(), "a file that is not part of a ride stays");
+        let left = list_rides(&dir).expect("list again");
+        assert_eq!(left.rides.len(), 1, "the other ride is still there");
+        assert!(left.rides[0].sidecar.ends_with("ride-200.meta.json"));
+
+        // Deleting it a second time is nothing to do, not a fault: the ride has no journal any more either.
+        let again = delete_ride(&dir.join("ride-100.meta.json")).expect("nothing left to delete");
+        assert!(again.is_empty(), "nothing was removed: {again:?}");
+        // And a path that is not a sidecar is refused rather than guessed at.
+        assert!(
+            delete_ride(&dir.join("ride-100.tcx")).is_err(),
+            "a file that is not a ride's record is not a ride"
+        );
+        assert!(keep.exists(), "and nothing was deleted while refusing");
     }
 
     /// A fresh installation has no `rides/` at all, and that is not a fault.

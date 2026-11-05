@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A ride can be deleted out of the archive.** The ride list on the start screen (`h`) offers it on the row
+  the marker is on: `d`, or a *Delete* button beside *Choose*. It asks first — the box names the ride in the
+  row's own words (`2026-10-24 10:49 · Falkenstein - 14.7 km`), and *Keep* or `escape` leaves every file
+  where it is — and answering *Delete* takes **the whole ride**: its TCX, its record and the journal it was
+  written through. One ride is three files, and a rider who deletes a ride means the ride: the sidecar *is*
+  the index the list is built from, so a leftover one is a row that comes back on the next look, and a
+  leftover journal is a file nobody can see again. The sidecar is therefore deleted **last**, so a deletion
+  that fails half-way leaves a ride that is still listed rather than a row whose ride file is gone. The list
+  is then read again, and the marker stays where the rider was — "that one too" should not be a hunt through
+  the list every time. The list inside the **ride view** does not offer it: there `d` tunes the resistance,
+  `enter` would end the ride, and a box would take the window back out of the compact HUD mid-ride, so that
+  list stays a look-up.
+
 - **The home screen's head is the mark, not its printed name.** The artwork stands at the top where the screen
   used to write "rustbike" in 42 pt, and the line that sat under it (`pick a route, the surface and the view,
   start the ride`) is gone with it — the sections below say the same thing in the order a ride is set up in, so

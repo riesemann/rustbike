@@ -34,6 +34,19 @@ pub enum HistoryAction {
     /// what happens with it, and on the start screen that means "this is the route you are about to
     /// ride", exactly like a row picked on a picker.
     Pick(Picked),
+    /// Delete one ride out of the archive.
+    ///
+    /// The list does not delete anything itself, for the same reason it does not ride anything: the files
+    /// belong to the page that owns the list ([`crate::history::delete_ride`]), and **a delete is a
+    /// question before it is an action** — asked in a box, and a box has to take its keys out of the frame
+    /// before the list is drawn, which is not something a list can do for itself. So the row only *asks*,
+    /// and the answer travels back with what the question has to name: the ride's sidecar (the file the
+    /// list is built from) and the words the row itself shows (`2026-10-24 10:49 · Falkenstein - 14.7 km`),
+    /// so the box names the ride the rider has his eye on.
+    Delete {
+        sidecar: PathBuf,
+        what: String,
+    },
 }
 
 /// A route a ride was on, as something that can be picked up again.
@@ -67,6 +80,19 @@ struct Row {
     picture: Vec<f64>,
     /// What this row hands over if it is picked: the route, not the ride.
     picked: Picked,
+    /// The ride's own record file, which is what a question about *this* row is about
+    /// ([`HistoryAction::Delete`]). Kept on the row rather than looked up again, because the row is what
+    /// the rider is pointing at.
+    sidecar: PathBuf,
+}
+
+impl Row {
+    /// The row in words, for a question that has to name it: when, where, how far — the three cells a
+    /// rider reads a ride by, in the order they are drawn. Read off the row's own cells, so a question can
+    /// never name a ride with other words than the line the rider picked.
+    fn describe(&self) -> String {
+        format!("{} · {} · {}", self.cells[0], self.cells[1], self.cells[2])
+    }
 }
 
 /// The table's columns, in the order they are drawn — declared in the shared table's own vocabulary: when and
@@ -114,6 +140,12 @@ pub struct HistoryScreen {
     bests: HashMap<String, RouteReference>,
     /// Which row the rider has picked: what `enter` acts on, and what the selected plate marks.
     selected: usize,
+    /// What this page has to say about the last thing that was done to the archive — the deletion its
+    /// owner carried out for it ([`HistoryScreen::say`]).
+    ///
+    /// It answers an action rather than describing a state, so it does not survive the list being read:
+    /// [`HistoryScreen::load`] clears it, and the owner says the new line after the read.
+    status: Option<String>,
     /// How tall the foot of the page was last time it was drawn.
     ///
     /// egui lays a panel out from the height it had **last frame**, so the frame in which the foot grows
@@ -142,6 +174,7 @@ impl HistoryScreen {
             pictures: HashMap::new(),
             bests: HashMap::new(),
             selected: 0,
+            status: None,
             foot_height: 0.0,
         }
     }
@@ -174,6 +207,8 @@ impl HistoryScreen {
         self.foot_height = 0.0;
         self.failed = None;
         self.unreadable.clear();
+        // What the page had to say was about the archive as it *was*; the read is the newer truth.
+        self.status = None;
         self.profile_ids = crate::training::profiles_by_route_id(&config.profile);
         self.rows.clear();
         self.bests.clear();
@@ -255,10 +290,41 @@ impl HistoryScreen {
                 gap_colour,
                 picture,
                 picked: self.picked_from(ride, name),
+                sidecar: ride.sidecar.clone(),
             });
         }
         self.rows = rows;
         self.rides = rides;
+    }
+
+    /// Say something in this page's foot: what its owner did to the archive on its behalf.
+    pub fn say(&mut self, text: String) {
+        self.status = Some(text);
+    }
+
+    /// Read the archive again, and leave the rider where he was.
+    ///
+    /// Deleting a row changes the archive, and the sidecars **are** the index ([`crate::history`]), so the
+    /// list is read again rather than one row dropped — anything else would be a list of the disk as it
+    /// was. What it keeps is the rider's place: a delete that threw him back to the first row would make
+    /// "that one too" a hunt through the list every time. Clamped, because the row he was on may have been
+    /// the last one.
+    pub fn reload(&mut self, config: &Config, dir: &Path) {
+        let selected = self.selected;
+        self.load(config, dir);
+        self.selected = selected.min(self.rows.len().saturating_sub(1));
+    }
+
+    /// The question about the selected row, as an action for the page that owns the list.
+    ///
+    /// The **row** is what carries the answer, so the question cannot be about a different ride than the
+    /// one under the marker: its sidecar names the files, and its own words name it in the box.
+    fn delete_action(&self) -> HistoryAction {
+        let row = &self.rows[self.selected];
+        HistoryAction::Delete {
+            sidecar: row.sidecar.clone(),
+            what: row.describe(),
+        }
     }
 
     /// What a ride in the list can be ridden again as.
@@ -333,6 +399,7 @@ impl HistoryScreen {
 
         if pickable {
             let mut move_by = 0i64;
+            let mut delete = false;
             ui.input(|input| {
                 if input.key_pressed(egui::Key::Escape) {
                     action = HistoryAction::Close;
@@ -343,7 +410,13 @@ impl HistoryScreen {
                 if input.key_pressed(egui::Key::ArrowUp) || input.key_pressed(egui::Key::K) {
                     move_by -= 1;
                 }
+                if input.key_pressed(egui::Key::D) {
+                    delete = true;
+                }
             });
+            if delete && !self.rows.is_empty() {
+                action = self.delete_action();
+            }
             if move_by != 0 && !self.rows.is_empty() {
                 let last = self.rows.len() - 1;
                 self.selected = if move_by < 0 {
@@ -403,12 +476,17 @@ impl HistoryScreen {
         // sichtbar"). The settings page keeps its footnote the same way.
         // The page's controls and its lines live in the bottom strip, through the shared helper: what a
         // rider can do here (take a route, leave) sits in the same corner as on every other page.
-        let (pick, back) =
+        let (pick, delete, back) =
             crate::ui::style::foot_panel(ui, "history-foot", &mut self.foot_height, |ui| {
                 // A ride that cannot be read is named, not hidden: the file is on disk, so a rider who
                 // sees the count and not the ride would ask.
                 // A fault, and a ride that cannot be read, are status lines like everything else in a
                 // foot: same size, same corner — the colour is what makes them a fault.
+                // What the page itself has to say — that a ride was deleted — sits here, above the controls
+                // it is an answer to, like every page's small status line.
+                if let Some(status) = &self.status {
+                    crate::ui::style::status_line(ui, status, scale);
+                }
                 if let Some(failed) = &self.failed {
                     crate::ui::style::status_error(
                         ui,
@@ -423,10 +501,11 @@ impl HistoryScreen {
                 // it — and only when there *is* something above: `foot_panel` has already put the page's own
                 // inset above the first row, and a second gap on top of it would make this page's foot sit
                 // lower than every other page's.
-                if self.failed.is_some() || !self.unreadable.is_empty() {
+                if self.status.is_some() || self.failed.is_some() || !self.unreadable.is_empty() {
                     ui.add_space(6.0);
                 }
                 let mut pick = false;
+                let mut delete = false;
                 let mut back = false;
                 ui.horizontal(|ui| {
                     if pickable {
@@ -441,6 +520,21 @@ impl HistoryScreen {
                                 scale,
                             ),
                             "Enter",
+                            scale,
+                        )
+                        .clicked();
+                        // The other thing a row is for: **deleting it**. The outlined control and not the
+                        // amber plate — the amber one is the page's own action, and a delete is a question
+                        // before it is an action (the box is the page's, [`HistoryAction::Delete`]).
+                        delete = crate::ui::style::shortcut(
+                            crate::ui::style::button_enabled(
+                                ui,
+                                !self.rows.is_empty(),
+                                crate::ui::style::Variant::Secondary,
+                                egui::RichText::new("Delete")
+                                    .size(crate::ui::style::CONTROL_PT * scale),
+                            ),
+                            "d",
                             scale,
                         )
                         .clicked();
@@ -461,7 +555,7 @@ impl HistoryScreen {
                 // („kann Raus - ist nicht immer wahr und jetzt unnötig"). What the keys do is the two buttons
                 // right here and the table above; where the rides live is not a question this page is opened
                 // for. A **fault** above the buttons stays — that one is the page's own state, not a hint.
-                (pick, back)
+                (pick, delete, back)
             });
 
         // The table itself: the heading row, the rows, and what the pointer did to them — one drawing for
@@ -493,6 +587,8 @@ impl HistoryScreen {
             });
         if back {
             action = HistoryAction::Close;
+        } else if delete && !self.rows.is_empty() {
+            action = self.delete_action();
         } else if (entered || pick) && !self.rows.is_empty() {
             action = HistoryAction::Pick(self.rows[self.selected].picked.clone());
         }
@@ -1069,6 +1165,133 @@ mod tests {
             action,
             HistoryAction::None,
             "inside a ride, enter is not a route"
+        );
+    }
+
+    /// Reading the archive again keeps the rider's **place** in it: a delete must not throw him back to the
+    /// first row (then "that one too" is a hunt through the list every time) — and the place is clamped,
+    /// because the row he was on may have been the last one there is.
+    #[test]
+    fn reloading_keeps_the_riders_place_and_clamps_it() {
+        let (config, _) = two_rides("reload-place");
+        let dir = config.data_dir().join("rides");
+        let mut screen = HistoryScreen::new();
+        screen.load(&config, &dir);
+        assert_eq!(screen.rows.len(), 2);
+
+        // A third ride arrives on disk: without keeping the place, the row under the marker becomes a
+        // different ride on the next read.
+        screen.selected = 1;
+        write_ride(
+            &dir,
+            "ride-new",
+            "Even newer",
+            "not-a-profile",
+            1_800_000_000.0,
+            1_000.0,
+        );
+        screen.reload(&config, &dir);
+        assert_eq!(screen.rows.len(), 3, "the new ride is in the list");
+        assert_eq!(screen.selected, 1, "and the rider is where he was");
+
+        // Delete down to one row: the place he had is not there any more, so it lands on the last one.
+        std::fs::remove_file(dir.join("ride-new.meta.json")).unwrap();
+        std::fs::remove_file(dir.join("ride-file.meta.json")).unwrap();
+        screen.reload(&config, &dir);
+        assert_eq!(screen.rows.len(), 1);
+        assert_eq!(screen.selected, 0, "clamped to the last row there is");
+    }
+
+    /// **Deleting** is asked for, never done here: `d` — and the button beside *Choose* — hand the row's own
+    /// record and its own words back to the page that owns the archive, so the question can only be about
+    /// the ride the rider is pointing at. Inside a ride the same key is the resistance, and that list is a
+    /// look-up: nothing is asked for there.
+    #[test]
+    fn deleting_a_row_is_asked_for_with_the_rows_own_words() {
+        let (config, _) = two_rides("delete-key");
+        let dir = config.data_dir().join("rides");
+        let mut screen = HistoryScreen::new();
+        screen.load(&config, &dir);
+        let ctx = egui::Context::default();
+        let units = Units::from_name(&config.ui.units);
+        let (_, action) = frame(&ctx, &mut screen, &config, true, vec![]);
+        assert_eq!(
+            action,
+            HistoryAction::None,
+            "an untouched list asks nothing"
+        );
+
+        // The marker walks with the arrows, and the question is about the row he walked to.
+        let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(Key::ArrowDown)]);
+        assert_eq!(action, HistoryAction::None, "walking is not asking");
+        let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(Key::D)]);
+        let HistoryAction::Delete { sidecar, what } = action else {
+            panic!("d asks about the row under the marker: {action:?}");
+        };
+        assert_eq!(
+            sidecar,
+            dir.join("ride-file.meta.json"),
+            "the row's own record, which is what names its files"
+        );
+        assert!(
+            what.contains("Somewhere else"),
+            "the row's own words: {what}"
+        );
+        assert!(
+            what.contains(&units.format_distance(5_400.0)),
+            "and how far it was: {what}"
+        );
+        assert_eq!(screen.rows.len(), 2, "asking deletes nothing by itself");
+
+        // The mouse asks the same thing — a row that answers the pointer everywhere else has to here.
+        let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
+        let at = texts(&shapes)
+            .iter()
+            .find(|text| text.galley.text() == "Delete")
+            .map(|text| text.pos + vec2(4.0, 4.0))
+            .expect("the Delete button is drawn");
+        let _ = frame(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            vec![Event::PointerMoved(at)],
+        );
+        let _ = frame(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            vec![Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        let (_, action) = frame(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            vec![Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        assert!(
+            matches!(action, HistoryAction::Delete { .. }),
+            "the button asks too: {action:?}"
+        );
+
+        // Inside a ride, `d` is the resistance and this page is a look-up.
+        let (_, action) = frame(&ctx, &mut screen, &config, false, vec![key(Key::D)]);
+        assert_eq!(
+            action,
+            HistoryAction::None,
+            "the ride view's list only reads"
         );
     }
 

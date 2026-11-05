@@ -162,6 +162,12 @@ enum Ask {
     Quit,
     /// Nothing: a box that only has to be read.
     Nothing,
+    /// Deleting the ride whose **sidecar** is named here, and what to call it in the report — the words of
+    /// the row the question named, so the deletion is about that ride and the line after it says which.
+    Delete {
+        sidecar: std::path::PathBuf,
+        what: String,
+    },
 }
 
 /// The start screen's state.
@@ -663,6 +669,7 @@ impl StartScreen {
             return action;
         };
         let mut picked = None;
+        let mut delete = None;
         match crate::ui::style::padded(ui, |ui| history.show(ui, &self.config, true)) {
             HistoryAction::None => {}
             HistoryAction::Close => leave = true,
@@ -675,8 +682,23 @@ impl StartScreen {
             HistoryAction::Pick(Picked::Profile(profile)) => {
                 picked = Some(Choice::Profile(profile));
             }
+            // Deleting is asked before it is done, and the question names the ride: what a rider presses is
+            // one row of a table of identical-looking rows, so the box has to say *which* one goes.
+            HistoryAction::Delete { sidecar, what } => {
+                delete = Some((sidecar, what));
+            }
         }
-        if let Some(choice) = picked {
+        if let Some((sidecar, what)) = delete {
+            self.dialog = Some((
+                Dialog::question(
+                    "Delete this ride?",
+                    format!("{what}\nits ride file, its record and its journal are deleted"),
+                    "Delete",
+                    "Keep",
+                ),
+                Ask::Delete { sidecar, what },
+            ));
+        } else if let Some(choice) = picked {
             self.take_route(choice);
         } else if leave {
             self.history = None;
@@ -696,6 +718,34 @@ impl StartScreen {
     /// A route that cannot be ridden is still not a ride: that is a line in the foot with the reason.
     fn start_asked(&mut self) -> StartAction {
         self.start()
+    }
+
+    /// Delete one ride out of the archive, and read the list again.
+    ///
+    /// The list is read again rather than the deleted row dropped out of it: the sidecars **are** the index
+    /// (`crate::history`), so the files going away is what "deleted" means, and a list that kept a row the
+    /// disk no longer has would be this screen lying about the archive. A deletion that fails says so —
+    /// a row that went without a word would leave the rider guessing whether his ride is gone.
+    fn delete_ride(&mut self, sidecar: &std::path::Path, what: &str) {
+        match crate::history::delete_ride(sidecar) {
+            Ok(gone) => {
+                // The files are the detail; the terminal is where detail lives ("Interna gehören ins
+                // Terminal").
+                println!(
+                    "deleted {}",
+                    gone.iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                let dir = self.config.data_dir().join("rides");
+                if let Some(history) = self.history.as_mut() {
+                    history.reload(&self.config, &dir);
+                    history.say(format!("deleted {what}"));
+                }
+            }
+            Err(err) => self.complain(format!("could not delete the ride: {err:#}")),
+        }
     }
 
     /// The settings page, while it is open: its keys, and then the page itself.
@@ -1250,6 +1300,7 @@ impl StartScreen {
         {
             match ask {
                 Ask::Quit => action = StartAction::Quit,
+                Ask::Delete { sidecar, what } => self.delete_ride(&sidecar, &what),
                 Ask::Nothing => {}
             }
         }
@@ -3433,6 +3484,125 @@ mod tests {
             says(&output, "imported 1 route(s)"),
             "the home screen keeps the line"
         );
+    }
+
+    /// Deleting a ride out of the archive: `h` opens the list, `d` **asks**, and only the answer deletes —
+    /// and then the whole ride goes (the ride, its record and its journal), not just the file a rider can
+    /// see. The list is read again afterwards, because the sidecars *are* the index, so the files going away
+    /// is what "deleted" means; the page reports which ride it was, and the way out of the box leaves every
+    /// file where it is.
+    #[test]
+    fn deleting_a_ride_asks_first_and_takes_the_whole_ride() {
+        let (config, config_path, _library, _shelf) = scratch("history-delete");
+        let rides = config.data_dir().join("rides");
+        std::fs::create_dir_all(&rides).unwrap();
+        let route = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/route.gpx");
+        // Two rides, so that "gone" and "still there" can both be checked.
+        for (stem, name, started) in [
+            ("ride-1", "Somewhere", 1_700_000_000.0),
+            ("ride-2", "Elsewhere", 1_700_000_100.0),
+        ] {
+            let mut meta = crate::record::RideMeta::new(
+                "not-a-profile".into(),
+                Some(name.into()),
+                started,
+                1.0,
+                true,
+                1200.0,
+                100.0,
+            );
+            meta.distance_m = 12_400.0;
+            std::fs::write(
+                rides.join(format!("{stem}.meta.json")),
+                serde_json::to_string(&meta).unwrap(),
+            )
+            .unwrap();
+            std::fs::copy(&route, rides.join(format!("{stem}.tcx"))).unwrap();
+            std::fs::write(rides.join(format!("{stem}.jsonl")), "{}\n").unwrap();
+        }
+        let all = |stem: &str| -> Vec<bool> {
+            [".tcx", ".meta.json", ".jsonl"]
+                .iter()
+                .map(|suffix| rides.join(format!("{stem}{suffix}")).exists())
+                .collect()
+        };
+
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let says = |output: &egui::FullOutput, needle: &str| {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(needle),
+                _ => false,
+            })
+        };
+
+        let _ = frame(&mut screen, key(egui::Key::H));
+        assert!(screen.history.is_some(), "h opens the ride list");
+        let _ = frame(&mut screen, vec![]);
+
+        // `d` asks; nothing is gone yet, and the box names the ride — a table of rides looks alike.
+        let _ = frame(&mut screen, key(egui::Key::D));
+        assert!(screen.dialog.is_some(), "d asks before it deletes");
+        let _ = frame(&mut screen, vec![]);
+        let output = frame(&mut screen, vec![]);
+        assert!(says(&output, "Delete this ride?"), "the box asks");
+        assert!(says(&output, "Elsewhere"), "and names the ride it means");
+        assert!(
+            says(&output, "Delete"),
+            "with the two answers of a question"
+        );
+        assert_eq!(all("ride-2"), vec![true, true, true], "and deletes nothing");
+
+        // The way out leaves every file where it is.
+        let _ = frame(&mut screen, key(egui::Key::Escape));
+        assert!(screen.dialog.is_none(), "escape reads the box away");
+        assert_eq!(
+            all("ride-2"),
+            vec![true, true, true],
+            "and the ride is untouched"
+        );
+
+        // Asked again and answered: the whole ride goes.
+        let _ = frame(&mut screen, key(egui::Key::D));
+        let _ = frame(&mut screen, key(egui::Key::Enter));
+        assert!(screen.dialog.is_none(), "the answer closes the box");
+        assert_eq!(all("ride-2"), vec![false, false, false], "the ride is gone");
+        assert_eq!(
+            all("ride-1"),
+            vec![true, true, true],
+            "and the other ride is not"
+        );
+
+        // The page says which one went, and the caption counts what is left.
+        let _ = frame(&mut screen, vec![]);
+        let output = frame(&mut screen, vec![]);
+        assert!(says(&output, "deleted"), "the list reports the deletion");
+        assert!(says(&output, "Elsewhere"), "naming the ride: it is gone");
+        assert!(says(&output, "1 rides"), "and the caption counts one");
     }
 
     /// Saving on the settings page answers in a **box** — the file's path, and what was written into it —

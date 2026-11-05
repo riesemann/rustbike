@@ -173,11 +173,13 @@ there, which is why they are only the fallback.
 
 ### One small line in the foot
 
-Every screen keeps the same small print in its foot: its own status — where its files live, what it last
-did — and a fault in the colour a fault is written in. One size (`FOOTNOTE_PT`, ten points before the
-rider's own scaling), one corner, and smaller than anything the screen lists: it is the state of a
+Every screen keeps the same small print in its foot: its own **state** — that something is unsaved, what a
+capture took, which file could not be read — and a fault in the colour a fault is written in. One size
+(`FOOTNOTE_PT`, ten points before the rider's own scaling), one corner, and smaller than anything the
+screen lists: it is the state of a
 screen, not its content. A status line is what a screen says about *itself*; a box (below) is a screen
-asking **you** something, and the two are deliberately not the same thing.
+asking **you** something, and the two are deliberately not the same thing — which is also why an answer
+to a keystroke (a save that wrote which keys, and where) is a box and not a line here.
 
 The strip carries the page's own inset **above** its controls, and that is the page's padding (`PAGE_PAD`,
 the same 22 px the page keeps at every edge). Not a decoration: the panel ends at the page's edge, so the
@@ -668,6 +670,16 @@ file the rider has since moved or deleted is no reason for the list to be useles
 surface and difficulty it is ridden with are the ones the home screen is showing, as for any
 other route picked there. Inside a ride (`h` in the keys above) the list is read and not
 picked: `enter` there would mean ending the ride in progress.
+
+**A ride can also be deleted from it** — `d`, or the *Delete* button beside *Choose*, on the row the
+cursor is on (the marker walks with `up`/`down` as anywhere in a list). It is **asked before it is done**:
+the box names the ride (`2026-10-24 10:49 · Falkenstein - 14.7 km` — the row's own words) and says what
+goes, and *Keep* or `escape` leaves every file where it is. Answering *Delete* removes **the whole ride**:
+its TCX, its record (`…meta.json`) and the journal it was written through (`…jsonl`). One ride is three
+files, and the sidecars *are* the index this list is built from — so afterwards the list is read again
+rather than one row dropped, which is also why the deleted row cannot come back on the next look. The
+ride list of the **ride view** does not offer it: there `d` is the resistance and `enter` would end the
+ride, so that list stays a look-up.
 
 The picker of the real routes is the **library**: the files themselves, nothing else — no index, no
 database, so a file dropped into the folder is there on the next look. **Importing** moved to the
