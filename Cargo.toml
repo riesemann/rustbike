@@ -18,6 +18,11 @@ futures = "0.3.34"
 gpx = "0.10.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 keepawake = "0.6"
+# The desktop's own directory dialog (for the route import), through the XDG
+# **portal** — pure Rust (`ashpd`, `pollster`), no GTK in the tree. The portal is
+# what puts that window on screen, which is why the settings page asks whether the
+# desktop has one at all before a button leads to it.
+rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
 roxmltree = "0.21.1"
 # Plain TCP (no TLS yet): the broker is named without a protocol, and rustls would
 # pull in a whole certificate stack for a LAN connection that does not need one.

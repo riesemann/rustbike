@@ -216,7 +216,6 @@ impl Config {
              [paths]\n\
              data_dir = \"{}\"\n\
              export_dir = \"{}\"   # empty = <data_dir>/exports (the end screen copies there)\n\
-             import_dir = \"{}\"   # where the start screen's `i` looks for GPX/TCX files\n\
              \n\
              [strava]\n\
              client_id = \"{}\"\n\
@@ -332,7 +331,6 @@ impl Config {
             d.ui.overlay_passthrough,
             d.paths.data_dir,
             d.paths.export_dir,
-            d.paths.import_dir,
             d.strava.client_id,
             d.profile.smoothing_m,
             d.profile.gradient_window_m,
@@ -1006,17 +1004,12 @@ pub struct Paths {
     /// Where the end screen copies a finished ride to (TCX + sidecar). Empty
     /// means `<data_dir>/exports`, which is the documented default.
     pub export_dir: String,
-    /// Where the start screen looks for route files to copy into the library
-    /// (`<data_dir>/routes`) when `i` is pressed. Empty means "nothing to import
-    /// from" — the library can still be filled by hand.
-    pub import_dir: String,
 }
 impl Default for Paths {
     fn default() -> Self {
         Self {
             data_dir: "~/.local/share/rustbike".into(),
             export_dir: String::new(),
-            import_dir: "~/Dokumente/GPX-Data".into(),
         }
     }
 }

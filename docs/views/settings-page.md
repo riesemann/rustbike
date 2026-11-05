@@ -50,11 +50,13 @@ rider who is riding harder than his curve allows does not have to open the confi
 lifts a level's speed. Which fan it is about is the `fan` assignment above; with no fan assigned, the group
 has nothing to act on.
 
-**Importing routes happens here.** The *Import routes* button in the foot of the page — or `i` —
-copies every route file out of the configured import directory that the library does not have yet,
-and answers with a box ("3 routes saved", or that there was nothing new). It sits on this page
-rather than on the home screen because it is done once, not before every ride; the line after it
-stays as the screen's status line, so it is on the home screen's foot when you go back. The files
+**Importing routes happens here**, in the *Routes* group of the form — the *Import routes* button beside
+how many routes the library holds, or `i`. It opens the **desktop's own file dialog** and copies every
+route file out of the folder you pick that the library does not have yet, then answers with a box
+("3 routes saved", or that there was nothing new); the line after it stays as the screen's status line, so
+it is on the home screen's foot when you go back. There is no import directory in the config for it: the
+folder is what the dialog is for. On a desktop with **no file dialog** (no `xdg-desktop-portal`), the line
+where the button stands says so instead of leading to a button that could only do nothing. The files
 themselves and where they come from: [Routes](../routes.md).
 
 **The two kinds of control on this page.** A field takes a value you type; a **choice** (`no`/`yes`,
@@ -71,13 +73,14 @@ dropdown are menu items and keep a menu's look.
 | Key | Does |
 | --- | --- |
 | `s` | save what you changed |
-| `i` | import routes from the import directory |
+| `i` | import routes — opens the desktop's file dialog to pick the folder |
 | `esc` | back to the home screen, unsaved changes left alone |
 | `q` | quit the app — it asks first |
 
-The foot is split like the home screen's: **Save** on the left (what this page itself does), and
-**Import routes** with **Back** at the right end (the library, and the way out) — every one of them with its
-key in the tooltip (see [`home-screen.md`](home-screen.md)).
+The foot is split like the home screen's: **Save** on the left (what this page itself does) and **Back** at
+the right end — both with their key in the tooltip (see [`home-screen.md`](home-screen.md)). **Import
+routes** is a button of the *Routes* group in the form now, beside the count of the library
+("der `Import Routes` Button muss in die Config (zu Routes) wandern").
 
 **How it saves**
 

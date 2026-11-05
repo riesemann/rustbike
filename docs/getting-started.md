@@ -49,7 +49,7 @@ Every key in it may be omitted (the defaults apply), and a file you point at you
 | What | Where |
 | --- | --- |
 | Configuration | `~/.config/rustbike/config.toml` |
-| Your routes | `~/.local/share/rustbike/routes` (GPX/TCX; the *Import routes* button on the settings page pulls them out of the import directory) |
+| Your routes | `~/.local/share/rustbike/routes` (GPX/TCX; the *Import routes* button on the settings page copies them in from a folder you pick in the desktop's file dialog) |
 | Your rides | `~/.local/share/rustbike/rides` (one set of files per ride, see [Configuration](configuration.md#paths)) |
 
 Both directories are plain files: copying them somewhere is the whole backup. Nothing here

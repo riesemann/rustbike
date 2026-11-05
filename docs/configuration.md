@@ -43,10 +43,11 @@ Two rules the file follows:
 | Key | Meaning |
 | --- | --- |
 | `data_dir` | where routes and rides live. Default `~/.local/share/rustbike` |
-| `import_dir` | what the *Import routes* button on the settings page copies routes from |
 | `export_dir` | where a ride's export lands when you ask for one on the end screen |
 
-Three directories, all of them plain files — that is the whole backup story.
+Two directories, and both are plain files — that is the whole backup story. There is no key for the
+**import**: the *Import routes* button opens the desktop's own file dialog, and the folder is what that
+dialog is for. An `import_dir` left over from an older version is ignored.
 
 ### `[shifting]`, the one to look at if the numbers feel wrong
 

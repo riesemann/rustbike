@@ -682,12 +682,14 @@ ride list of the **ride view** does not offer it: there `d` is the resistance an
 ride, so that list stays a look-up.
 
 The picker of the real routes is the **library**: the files themselves, nothing else — no index, no
-database, so a file dropped into the folder is there on the next look. **Importing** moved to the
-settings page (the *Import routes* button, or `i` there), because it is something done to the library
-once rather than a step of every ride: it copies every route file out of `[paths] import_dir`
-(`~/Dokumente/GPX-Data` by default) that the library does not have yet — never overwriting what is
-there, because the rider's own copy wins. No file dialog: one key, no new dependency, and the originals
-stay where they are.
+database, so a file dropped into the folder is there on the next look. **Importing** lives on the
+settings page, in the *Routes* group (the *Import routes* button, or `i`), because it is something done to
+the library once rather than a step of every ride: it asks the **desktop's own file dialog** for a folder
+and copies every route file in it that the library does not have yet — never overwriting what is there,
+because the rider's own copy wins, and never walking into subdirectories (the folder is a shelf, not a tree).
+There is nothing to configure for it: no import directory in the config, because the folder is what the
+dialog is for, and the portal remembers the last one for the next time. The number of routes the library
+holds is written beside that button.
 
 ### Training profiles
 
@@ -747,9 +749,10 @@ the map's place.
 `c` — or the **Config** button — opens a second page: the rider (weight, bike, birth date, maximum
 heart rate), what the ride costs (the three rolling resistances and the difficulty), the display
 (units, text size, the compact HUD's size), the gearing the trainer is told
-about (start gear, its implied wheel, your bike's metres per crank turn) and where routes are
-imported from — plus the **Import routes** button itself (key `i`, in its tooltip), because pulling new files into the
-library is done once rather than before every ride.
+about (start gear, its implied wheel, your bike's metres per crank turn) and the **library** — how many
+routes it holds, beside the *Import routes* button (key `i`, in its tooltip), which opens the desktop's
+file dialog to pick the folder to copy from. Pulling new files into the library is done once rather than
+before every ride, which is why it is here and not on the home screen.
 
 It edits a **draft** and writes **only what you changed**, in place — the same writer the
 feel-tuned resistance uses — so the file keeps its comments, a page nobody touched writes nothing at

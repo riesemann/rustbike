@@ -6,11 +6,10 @@
 //! sidecars *are* the index), and a file the user drops in by hand has to show up
 //! without a second step.
 //!
-//! **Import** copies from a second directory ([`crate::config::Paths::import_dir`],
-//! `~/Dokumente/GPX-Data` by default) instead of opening a file dialog: no new
-//! dependency, it works over the keyboard, and the files stay where the user keeps
-//! them — the library keeps its own copy, so editing or deleting the original
-//! cannot break a route the archive refers to.
+//! **Import** copies from a directory the rider picks in the desktop's own dialog
+//! ([`crate::pick`]) instead of from a path in the config: the files stay where the
+//! rider keeps them, and the library keeps its own copy, so editing or deleting
+//! the original cannot break a route the archive refers to.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -237,6 +236,22 @@ fn is_route_file(path: &Path) -> bool {
             .as_deref(),
         Some("gpx") | Some("tcx")
     )
+}
+
+/// How many route files a library directory holds.
+///
+/// Counted rather than read: a settings page wants to say "47 routes", and
+/// [`Library::load`] parses every file to say what each one *is*. A missing directory is zero — a fresh
+/// installation has no library yet. Directories and files that are not routes are not counted, exactly as
+/// [`Library::load`] leaves them out, so the two cannot disagree about what "the library" is.
+pub fn count_routes(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.path().is_file() && is_route_file(&entry.path()))
+        .count()
 }
 
 #[cfg(test)]

@@ -139,7 +139,7 @@ the chip's own label, and fades with a chip that cannot be pressed.
 
 **Where its data comes from**
 
-The routes directory (`[paths] data_dir` + `/routes`) and the import directory. The list of real
+The routes directory (`[paths] data_dir` + `/routes`). The list of real
 routes is read from disk every time the picker opens, so a file dropped into the folder is there on
 the next look. See [Routes](../routes.md).
 

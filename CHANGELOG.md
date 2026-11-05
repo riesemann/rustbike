@@ -22,6 +22,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `enter` would end the ride, and a box would take the window back out of the compact HUD mid-ride, so that
   list stays a look-up.
 
+- **Importing routes asks the desktop, not the config.** The *Import routes* button moved out of the
+  page's foot into the **Routes group of the form**, where the line about importing used to stand, and it
+  now opens the **system's own file dialog** (through the XDG desktop portal, the first new dependency in
+  this project — pure Rust, no GTK) instead of copying out of a directory named in `config.toml`. So the
+  rider picks the folder his routes are in, and `[paths] import_dir` has nothing left to say and is gone
+  (a line left over in an older file is ignored). The dialog's own memory of the last directory is what
+  remembers it — nothing of the app's to go stale. Beside the button the group says **how many routes the
+  library holds**. A desktop without such a portal has no dialog to offer, which is why that is asked
+  *before* the button leads anywhere: the line then says `this desktop has no file dialog to import with`
+  rather than a button that does nothing. Verified non-visually: the dialog itself cannot be pressed from
+  a test, so the tests drive the copy behind it, the group's button (which asks — `SettingsAction::Import`)
+  and the count; the choice of the folder is the rider's to check.
+
 - **The home screen's head is the mark, not its printed name.** The artwork stands at the top where the screen
   used to write "rustbike" in 42 pt, and the line that sat under it (`pick a route, the surface and the view,
   start the ride`) is gone with it — the sections below say the same thing in the order a ride is set up in, so

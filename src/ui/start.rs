@@ -231,7 +231,6 @@ pub struct StartScreen {
     status: Option<String>,
     /// Whether that line is a fault: the same line, in the colour faults are written in.
     status_is_error: bool,
-    import_dir: PathBuf,
     profile_cfg: ProfileConfig,
     /// The difficulty and surface the config starts with: what a choice made here is
     /// compared against before it is written back.
@@ -299,7 +298,6 @@ impl StartScreen {
             view: config.ui.view,
             status: None,
             status_is_error: false,
-            import_dir: crate::config::expand_tilde(&config.paths.import_dir),
             profile_cfg: config.profile.clone(),
             configured_difficulty: difficulty,
             configured_kind: surface_override.unwrap_or(config.surface.kind),
@@ -836,7 +834,6 @@ impl StartScreen {
         self.configured_kind = config.surface.kind;
         self.profile_cfg = config.profile.clone();
         self.scale = config.ui.text_scale.clamp(0.6, 4.0);
-        self.import_dir = crate::config::expand_tilde(&config.paths.import_dir);
         self.config = config;
     }
 
@@ -1075,18 +1072,45 @@ impl StartScreen {
         }
     }
 
-    /// Pull what the library lacks out of the import directory.
+    /// Pull what the library lacks out of a directory the rider picks.
     ///
     /// It lives on the settings page now (the button there and `i`), because importing is something
     /// done to the library once rather than a step of every ride — but the library belongs to this
     /// screen, so the work and the answer are here and the page only asks for it.
+    ///
+    /// The **directory is the desktop's question now, not the config's**: it comes from the system's own
+    /// dialog ([`crate::pick`]), which is why `[paths] import_dir` is gone — the rider picks the folder he
+    /// keeps his routes in, and the portal remembers it for him. That call blocks until it is answered,
+    /// which is also why it lives here on the start screen: nothing is pedalling while it is up.
     fn import(&mut self) {
-        let summary = self
-            .library
-            .import(&self.import_dir.clone(), &self.profile_cfg);
+        // A desktop without a file-dialog portal answers "nothing chosen" for a dialog it never showed —
+        // and "the button did nothing" is the one report this project keeps out of its screens.
+        if !crate::pick::portal_available() {
+            let line = "no file dialog on this desktop: nothing to ask for a directory".to_string();
+            println!("{line}");
+            self.complain(line);
+            return;
+        }
+        let Some(dir) = crate::pick::directory() else {
+            // Closed without choosing one. Not an event, so nothing on the screen — but it is the answer to
+            // "did that button do anything?", and that answer belongs in the terminal.
+            println!("import: no directory chosen - nothing imported");
+            return;
+        };
+        self.import_from(&dir);
+    }
+
+    /// Copy what the library lacks out of `dir`, and answer.
+    fn import_from(&mut self, dir: &std::path::Path) {
+        let summary = self.library.import(dir, &self.profile_cfg);
         // The real-route picker lands on what came in: the imports are the new rows.
         self.file_cursor = self.library.first_usable().unwrap_or(0);
-        let line = summary.describe(&self.import_dir);
+        let line = summary.describe(dir);
+        // The settings page counts the library it just filled: the count is its line, and it was read
+        // before the files were there.
+        if let Some(settings) = self.settings.as_mut() {
+            settings.refresh_library_count();
+        }
         // The line is the record, in the foot of the screen; the box is the news, because a rider who
         // pressed `i` is owed an answer bigger than a corner ("Strecke gespeichert").
         let title = match &summary.error {
@@ -1732,9 +1756,8 @@ impl StartScreen {
                 if kind == Kind::Real && self.library.is_empty() {
                     ui.label(
                         RichText::new(format!(
-                            "no routes yet - put GPX/TCX files into {}, or import them on the config page (from {})",
-                            self.library.dir.display(),
-                            self.import_dir.display()
+                            "no routes yet - put GPX/TCX files into {}, or import them on the config page",
+                            self.library.dir.display()
                         ))
                         .size(BODY_PT * scale)
                         .weak(),
@@ -2053,8 +2076,9 @@ mod tests {
         )
     }
 
-    /// A config whose library and import directory live in the scratch area, so the
-    /// test never touches the rider's own routes.
+    /// A config whose library lives in the scratch area, so the test never touches the rider's own
+    /// routes. The shelf it hands back is a directory to import **from**, which the tests drive by hand:
+    /// the real path goes through the desktop's file dialog, and no test can press that.
     fn scratch(name: &str) -> (Config, PathBuf, PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!("rustbike-start-{name}"));
         let _ = std::fs::remove_dir_all(&root);
@@ -2065,7 +2089,6 @@ mod tests {
         let config = Config {
             paths: Paths {
                 data_dir: root.to_string_lossy().to_string(),
-                import_dir: shelf.to_string_lossy().to_string(),
                 ..Paths::default()
             },
             ..Config::default()
@@ -3420,7 +3443,9 @@ mod tests {
         std::fs::write(shelf.join("loop.gpx"), gpx("Loop")).unwrap();
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         let ctx = egui::Context::default();
-        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        // Tall on purpose: the whole settings form has to be drawn, and its *Routes* group — where the
+        // import button lives now — sits far down a scrolling page.
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 4000.0));
         let key = |key| {
             vec![egui::Event::Key {
                 key,
@@ -3451,18 +3476,39 @@ mod tests {
             })
         };
 
-        // `c` opens the config page, and `i` on it imports. Nothing is imported off the home screen.
+        // `i` on the home screen imports nothing: that lives on the config page (and it is the one thing
+        // there that needs a window of its own, see below).
         let _ = frame(&mut screen, key(egui::Key::I));
         assert!(screen.dialog.is_none(), "i alone does not import any more");
         assert!(screen.library.is_empty(), "and the library is still empty");
         let _ = frame(&mut screen, key(egui::Key::C));
         assert!(screen.settings.is_some(), "c opens the config page");
-        let _ = frame(&mut screen, key(egui::Key::I));
+
+        // The page carries the import as a **button in its Routes group**, beside how many routes the
+        // library holds. Pressing it (or `i`) goes on to the desktop's own file dialog, and **no test can
+        // press that**: the work behind it is driven by hand here, and the directory the rider picks is the
+        // rider's to check.
+        for _ in 0..2 {
+            let _ = frame(&mut screen, vec![]);
+        }
+        let output = frame(&mut screen, vec![]);
+        assert!(says(&output, "Import routes"), "the button is on the page");
+        assert!(
+            says(&output, "no routes yet"),
+            "with what the library holds"
+        );
+
+        screen.import_from(&shelf);
         assert!(screen.dialog.is_some(), "the import answers");
         assert_eq!(screen.library.routes.len(), 1, "and the file is in");
         let _ = frame(&mut screen, vec![]);
         let output = frame(&mut screen, vec![]);
         assert!(says(&output, "route saved"), "and says what happened");
+        assert!(
+            !says(&output, "no routes yet"),
+            "and the page counts the library it just filled"
+        );
+        assert!(says(&output, "1 route"), "one route, not none");
         // The record stays as the screen's status line, in the one small line every page keeps in that
         // corner — the config page's own foot is about the file it writes.
         assert!(
@@ -4006,7 +4052,9 @@ mod tests {
         assert!(screen.library.is_empty(), "nothing is in the library yet");
         assert_eq!(screen.picker_len(Kind::Real), 0, "and nothing to pick");
 
-        screen.import();
+        // The import itself, from the shelf the test keeps: the real path picks the directory in the
+        // desktop's dialog, which no test can press (see the import test above).
+        screen.import_from(&shelf);
         assert_eq!(screen.library.routes.len(), 1);
         let entry = &screen.library.routes[0];
         assert_eq!(entry.name, "Loop");
@@ -4106,7 +4154,7 @@ mod tests {
 
         // The same for one of the rider's own routes — after the import has had its say, since an import
         // answers with a box of its own.
-        screen.import();
+        screen.import_from(&shelf);
         assert!(screen.dialog.is_some(), "the import answers");
         let _ = frame(&mut screen, key(egui::Key::Enter));
         assert!(screen.dialog.is_none(), "and its box is read");

@@ -7,9 +7,10 @@ what the road does. Files live in the routes directory (`~/.local/share/rustbike
 default) and are read from there every time the route picker opens: dropping a file into
 that folder is all it takes.
 
-The *Import routes* button on the settings page (or `i` there) copies every readable route out of the directory named by
-`[paths] import_dir` (by file name, never overwriting one that is already there). The
-app suggests `~/Dokumente/GPX-Data`; anything else works too.
+The *Import routes* button on the settings page (or `i` there) opens the **desktop's own file dialog** and
+copies every readable route out of the folder you pick (by file name, never overwriting one that is already
+there, and never walking into subdirectories). There is nothing to configure for it: your routes stay where
+you keep them, and the app keeps its own copy in the library.
 
 A file that cannot be read is listed **with its reason** and refuses to start — the app would
 rather say "this one is broken" than ride a route it only half understood. Common reasons:

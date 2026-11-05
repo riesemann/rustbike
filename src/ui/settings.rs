@@ -119,6 +119,17 @@ pub struct SettingsScreen {
     found: Vec<crate::ble::DeviceInfo>,
     /// What the last scan came to, as the page says it.
     scan_note: Option<String>,
+    /// How many routes the library holds, as the ROUTES group reports it.
+    ///
+    /// Read when the page is opened and after an import
+    /// ([`SettingsScreen::refresh_library_count`]) — never per frame: it looks at the library directory,
+    /// and a form redraws sixty times a second.
+    library_count: usize,
+    /// Whether this desktop offers a file dialog at all ([`crate::pick::portal_available`]).
+    ///
+    /// Decided once, with the page: it is a question about the machine, not about the frame — and it is
+    /// asked so that the import button can say why it cannot work here instead of doing nothing.
+    portal: bool,
 }
 
 impl SettingsScreen {
@@ -139,6 +150,8 @@ impl SettingsScreen {
             scan: None,
             found: Vec::new(),
             scan_note: None,
+            library_count: crate::library::count_routes(&config.data_dir().join("routes")),
+            portal: crate::pick::portal_available(),
         }
     }
 
@@ -256,6 +269,15 @@ impl SettingsScreen {
     fn note(&mut self, text: String, fault: bool) {
         self.status = Some(text);
         self.status_fault = fault;
+    }
+
+    /// Ask the library directory again how many routes are in it — after an import has put some there.
+    ///
+    /// The page cannot count them from what it imported: the files land in the library, and a rider who
+    /// dropped a file in by hand while the page was open is the same case. One question to the disk
+    /// answers both.
+    pub fn refresh_library_count(&mut self) {
+        self.library_count = crate::library::count_routes(&self.draft.data_dir().join("routes"));
     }
 
     /// What the foot says under the page's buttons.
@@ -600,14 +622,6 @@ impl SettingsScreen {
             }
         }
 
-        // Where routes come from.
-        text(
-            &mut out,
-            "paths",
-            "import_dir",
-            &now.paths.import_dir,
-            &before.paths.import_dir,
-        );
         out
     }
 
@@ -681,14 +695,14 @@ impl SettingsScreen {
         let scale = self.draft.ui.text_scale.clamp(0.6, 4.0);
 
         // The page's controls live in its foot, in the same corner as every other page's: what the page
-        // does (save, import) beside the way back. Reserved **before** anything else is laid out, so it
+        // does (save) beside the way back. Reserved **before** anything else is laid out, so it
         // is the scroll area above that gives way, not the corner that moves — the same shape the home
         // screen and a picker keep, through the same helper.
         // What the foot has to say this frame. The foot is laid out **before** the form (so the form gives
         // way to it, not the other way round), which means this is the state from before the page handled
         // the keystroke that is being handled right now — hence the repaint request below.
         let note = self.foot_note();
-        let (save, import, back) =
+        let (save, back) =
             crate::ui::style::foot_panel(ui, "settings-footnote", &mut self.foot_height, |ui| {
                 foot(ui, scale, note.as_deref())
             });
@@ -699,9 +713,6 @@ impl SettingsScreen {
         }
         if back {
             action = SettingsAction::Back;
-        }
-        if import {
-            action = SettingsAction::Import;
         }
 
         // The header is the page's name and nothing else: a control up here would be a second place a
@@ -767,7 +778,11 @@ impl SettingsScreen {
                                 .speed(0.01)
                                 .max_decimals(2),
                         );
-                        help(ui, "m2 the speed is computed from: 0.40 hoods, 0.32 drops", scale);
+                        help(
+                            ui,
+                            "m2 the speed is computed from: 0.40 hoods, 0.32 drops",
+                            scale,
+                        );
                     });
                     row(ui, "Brakes at", |ui| {
                         ui.add(
@@ -980,7 +995,10 @@ impl SettingsScreen {
                         let state = &self.shifter_state.1;
                         let colour = if state.usable() {
                             crate::ui::style::GREEN
-                        } else if matches!(state, crate::input::Readiness::Off | crate::input::Readiness::Missing) {
+                        } else if matches!(
+                            state,
+                            crate::input::Readiness::Off | crate::input::Readiness::Missing
+                        ) {
                             crate::ui::style::GREY
                         } else {
                             crate::ui::style::FAULT
@@ -1047,11 +1065,19 @@ impl SettingsScreen {
                                 .speed(0.5)
                                 .max_decimals(1),
                         );
-                        help(ui, "seconds a level has to hold before the fan follows", scale);
+                        help(
+                            ui,
+                            "seconds a level has to hold before the fan follows",
+                            scale,
+                        );
                     });
                     row(ui, "When idle", |ui| {
                         ui.checkbox(&mut self.draft.fan.off_when_idle, "");
-                        help(ui, "off before a ride, after one, and while nobody pedals", scale);
+                        help(
+                            ui,
+                            "off before a ride, after one, and while nobody pedals",
+                            scale,
+                        );
                     });
                     // One row per level, in the page's own shape — the watts that reach it and the speed
                     // it asks for. The highest level the watts have reached is the one the fan runs at,
@@ -1106,20 +1132,42 @@ impl SettingsScreen {
                     }
 
                     section(ui, "ROUTES", scale);
-                    row(ui, "Import from", |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.draft.paths.import_dir)
-                                .margin(crate::ui::style::field_margin(ui))
-                                .desired_width(360.0)
-                                .hint_text("~/Dokumente/GPX-Data"),
-                        );
-                    });
-                    row(ui, "Import", |ui| {
+                    // The library is a **directory**, so what a rider wants from this group is a way to
+                    // put files into it and how many are in it — not a path to type. The directory is
+                    // chosen in the desktop's own dialog when the button is pressed (see
+                    // [`crate::pick`]), which is why there is no field for it any more.
+                    row(ui, "Library", |ui| {
                         help(
                             ui,
-                            "the Import button in the foot (or i) copies what is new into the library",
+                            &format!(
+                                "{}{}",
+                                match self.library_count {
+                                    0 => "no routes yet".to_string(),
+                                    1 => "1 route".to_string(),
+                                    many => format!("{many} routes"),
+                                },
+                                if self.portal {
+                                    ""
+                                } else {
+                                    " - this desktop has no file dialog to import with"
+                                }
+                            ),
                             scale,
                         );
+                        if crate::ui::style::shortcut(
+                            crate::ui::style::button(
+                                ui,
+                                crate::ui::style::Variant::Secondary,
+                                RichText::new("Import routes")
+                                    .size(crate::ui::style::CONTROL_PT * scale),
+                            ),
+                            "i",
+                            scale,
+                        )
+                        .clicked()
+                        {
+                            action = SettingsAction::Import;
+                        }
                     });
                     section(ui, "MQTT (HOME ASSISTANT)", scale);
                     row(ui, "Publish", |ui| {
@@ -1213,15 +1261,18 @@ impl SettingsScreen {
 /// controls, at the same size; the line is smaller than everything else on purpose — it is the page's
 /// **state**, not an answer (an answer is the box the screen puts over the page, see
 /// [`SettingsScreen::save`]). The file's own path used to stand here as small print; it belongs in that
-/// box, where a rider sees it when he asks for it. The three bools are `true` when the rider pressed that
+/// box, where a rider sees it when he asks for it. The two bools are `true` when the rider pressed that
 /// button this frame.
-fn foot(ui: &mut Ui, scale: f32, note: Option<&str>) -> (bool, bool, bool) {
+///
+/// The **Import routes** button used to stand at the right end of this strip; it lives in the *Routes*
+/// group of the form now ("Der `Import Routes` Button muss in die Config (zu Routes) wandern — da steht eh
+/// schon ein Text, der damit ersetzt werden kann"), beside the library it fills.
+fn foot(ui: &mut Ui, scale: f32, note: Option<&str>) -> (bool, bool) {
     let mut save = false;
-    let mut import = false;
     let mut back = false;
     ui.horizontal(|ui| {
         // The page's own action on the left, where the eye starts reading and where the home screen keeps
-        // its ride; what is about the *library* or about leaving at the right end — the same two ends as
+        // its ride; the way out at the right end — the same two ends as
         // on the home screen ("auf der Config-Seite die buttons auch links und rechts aufteilen"). In a
         // right-to-left layout the first widget is the rightmost, so the way out goes in first.
         save = crate::ui::style::shortcut(
@@ -1232,19 +1283,6 @@ fn foot(ui: &mut Ui, scale: f32, note: Option<&str>) -> (bool, bool, bool) {
         .clicked();
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             back = crate::ui::style::back_button(ui, "esc", scale);
-            // What this page does to the library: copy the new route files in. It is here rather than on
-            // the home screen, because it is done once — a rider who came to ride should not have to step
-            // over the shelf every time.
-            import = crate::ui::style::shortcut(
-                crate::ui::style::button(
-                    ui,
-                    crate::ui::style::Variant::Secondary,
-                    RichText::new("Import routes").size(crate::ui::style::CONTROL_PT * scale),
-                ),
-                "i",
-                scale,
-            )
-            .clicked();
         });
     });
     ui.add_space(4.0);
@@ -1254,7 +1292,7 @@ fn foot(ui: &mut Ui, scale: f32, note: Option<&str>) -> (bool, bool, bool) {
     if let Some(note) = note {
         crate::ui::style::status_line(ui, note, scale);
     }
-    (save, import, back)
+    (save, back)
 }
 
 /// A group heading on the page. The air around it comes from [`crate::ui::style::section_label`], which
@@ -1615,12 +1653,15 @@ mod tests {
         let mut page = SettingsScreen::new(&config, &path);
         let ctx = egui::Context::default();
         let width = 1200.0;
+        // Tall enough that the whole form is drawn: the *Routes* group sits far down the page, and what is
+        // below the fold in a scrolling form is not drawn at all.
+        let height = 4000.0;
         let mut frame = || {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::pos2(0.0, 0.0),
-                        egui::vec2(width, 900.0),
+                        egui::vec2(width, height),
                     )),
                     ..Default::default()
                 },
@@ -1636,29 +1677,149 @@ mod tests {
         let _ = frame();
         let output = frame();
 
-        let at_x = |needle: &str| -> f32 {
+        let drawn = |needle: &str| -> (f32, f32) {
             output
                 .shapes
                 .iter()
                 .find_map(|clipped| match &clipped.shape {
-                    egui::Shape::Text(text) if text.galley.text() == needle => Some(text.pos.x),
+                    egui::Shape::Text(text) if text.galley.text() == needle => {
+                        Some((text.pos.x, text.pos.y))
+                    }
                     _ => None,
                 })
                 .unwrap_or_else(|| panic!("{needle} was not drawn"))
         };
+        let foot_line = height * 0.95;
         assert!(
-            at_x("Save") < width * 0.3,
+            drawn("Save").0 < width * 0.3,
             "Save is the page's own action, on the left: {}",
-            at_x("Save")
+            drawn("Save").0
         );
         assert!(
-            at_x("Import routes") > width * 0.55,
-            "Import routes is about the library, at the right end: {}",
-            at_x("Import routes")
+            drawn("Back").0 > width * 0.6,
+            "and the way out at the right end, as on the home screen: {}",
+            drawn("Back").0
         );
         assert!(
-            at_x("Back") > at_x("Import routes"),
-            "with the way out at its right, as on the home screen"
+            drawn("Save").1 > foot_line,
+            "both of them in the bottom strip: y={}",
+            drawn("Save").1
+        );
+        // The **Import routes** button is not in this strip any more: it belongs to the *Routes* group of
+        // the form ("der `Import Routes` Button muss in die Config (zu Routes) wandern"), up where the text
+        // about the import used to be.
+        assert!(
+            drawn("Import routes").1 < foot_line,
+            "Import routes is no longer a button of the foot: y={}",
+            drawn("Import routes").1
+        );
+        assert!(
+            drawn("Import routes").0 > width * 0.1 && drawn("Import routes").0 < width * 0.9,
+            "it stands in the form's own column: x={}",
+            drawn("Import routes").0
+        );
+    }
+
+    /// The **Routes** group is where the import lives now — the button that asks for one, and how many
+    /// routes the library holds beside it ("Der `Import Routes` Button muss in die Config (zu Routes)
+    /// wandern … Status-Text an dieser Stelle, der anzeigt wie viele Strecken bereits importiert sind").
+    ///
+    /// The count is read from the library directory when the page opens, and read **again** after an import
+    /// (the screen does that, [`SettingsScreen::refresh_library_count`]) — a page that only counted once
+    /// would report the library as it was before the files landed.
+    #[test]
+    fn the_routes_group_carries_the_import_button_and_the_count() {
+        let (config, path) = scratch("routes-group");
+        let mut page = SettingsScreen::new(&config, &path);
+        assert_eq!(page.library_count, 0, "a fresh library holds nothing");
+        page.portal = true;
+        page.library_count = 47;
+
+        let ctx = egui::Context::default();
+        // The page is passed in rather than captured, so the test can go on touching it between frames.
+        let frame = |page: &mut SettingsScreen, events: Vec<egui::Event>| {
+            let mut action = SettingsAction::None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        // Tall on purpose: the form scrolls, and a group below the fold is not drawn at all.
+                        egui::vec2(1200.0, 4000.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    action = page.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            (output, action)
+        };
+        let texts = |output: &egui::FullOutput| -> Vec<String> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let at = |output: &egui::FullOutput, wanted: &str| -> Option<egui::Pos2> {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == wanted => Some(text.pos),
+                    _ => None,
+                })
+        };
+
+        let (output, action) = frame(&mut page, vec![]);
+        assert_eq!(
+            action,
+            SettingsAction::None,
+            "an untouched page asks nothing"
+        );
+        let drawn = texts(&output);
+        assert!(
+            drawn.iter().any(|line| line == "47 routes"),
+            "the group says how many routes the library holds: {drawn:?}"
+        );
+        assert!(drawn.iter().any(|line| line == "Import routes"));
+
+        // The button is the page's ask: what it does with the answer (the desktop's own dialog, then the
+        // copy) is the screen's business.
+        let button = at(&output, "Import routes").expect("the button is drawn");
+        let at_pos = button + egui::vec2(4.0, 4.0);
+        let click = |pressed| {
+            vec![egui::Event::PointerButton {
+                pos: at_pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let _ = frame(&mut page, vec![egui::Event::PointerMoved(at_pos)]);
+        let _ = frame(&mut page, click(true));
+        let (_, action) = frame(&mut page, click(false));
+        assert_eq!(
+            action,
+            SettingsAction::Import,
+            "the button asks for the import"
+        );
+
+        // And a desktop with no file dialog says so where the button stands, instead of leading to one
+        // that can only do nothing.
+        page.portal = false;
+        let (output, _) = frame(&mut page, vec![]);
+        let drawn = texts(&output);
+        assert!(
+            drawn
+                .iter()
+                .any(|line| line == "47 routes - this desktop has no file dialog to import with"),
+            "{drawn:?}"
         );
     }
 
@@ -1775,7 +1936,7 @@ mod tests {
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::pos2(0.0, 0.0),
-                    egui::vec2(1200.0, 1100.0),
+                    egui::vec2(1200.0, 4000.0),
                 )),
                 ..Default::default()
             },
@@ -1786,9 +1947,9 @@ mod tests {
         output.textures_delta.clear();
 
         let control = crate::ui::style::ROOT_PT * crate::ui::style::CONTROL_HEIGHT_EM;
-        // Both fields, told apart by their own widths: 150 px for the birth date, 360 for the import
-        // directory. The fill says it is a field and not the outlined button of the same width.
-        for width in [150.0, 360.0] {
+        // Two fields out of the form, told apart by their own widths: 150 px for the birth date, 220 for
+        // the broker. The fill says it is a field and not the outlined button of the same width.
+        for width in [150.0, 220.0] {
             let height = output
                 .shapes
                 .iter()
@@ -1846,7 +2007,6 @@ mod tests {
         page.draft.devices.shifter_up_key = 163;
         page.draft.devices.shifter_down_key = 165;
         page.draft.devices.shifter_grab = false;
-        page.draft.paths.import_dir = "/tmp/gpx".into();
         page.draft.mqtt.enabled = true;
         page.draft.mqtt.broker = "192.168.1.44".into();
         page.draft.mqtt.port = 1884;
@@ -1861,7 +2021,7 @@ mod tests {
         let written = page.changed();
         assert_eq!(
             written.len(),
-            26,
+            25,
             "a field was added to the page without being added here: {written:?}"
         );
         page.save();
