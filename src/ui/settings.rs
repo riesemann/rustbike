@@ -132,6 +132,13 @@ pub struct SettingsScreen {
     found: Vec<crate::ble::DeviceInfo>,
     /// What the last scan came to, as the page says it.
     scan_note: Option<String>,
+    /// How the Strava connection stands, as the STRAVA group reports it.
+    ///
+    /// Read when the page is **opened**, like the library count and the input devices: a token is a file,
+    /// and this form redraws sixty times a second. Nothing on this page changes it either — an upload that
+    /// found no token closes the page and puts its own box up (`StartScreen::ask_to_authorize`), so by the
+    /// time the page is next up the state is re-read.
+    strava: crate::strava::Connection,
     /// How many routes the library holds, as the ROUTES group reports it.
     ///
     /// Read when the page is opened and after an import
@@ -163,6 +170,10 @@ impl SettingsScreen {
             scan: None,
             found: Vec::new(),
             scan_note: None,
+            strava: crate::strava::connection(
+                &crate::strava::Client::from_config(config),
+                crate::strava::now_unix(),
+            ),
             library_count: crate::library::count_routes(&config.data_dir().join("routes")),
             portal: crate::pick::portal_available(),
         }
@@ -534,6 +545,16 @@ impl SettingsScreen {
         // password, so there is nothing to diff.
         if now.mqtt.enabled != before.mqtt.enabled {
             out.push(("mqtt", "enabled", Setting::Bool(now.mqtt.enabled)));
+        }
+
+        // The upload. Its two flags and nothing else: the client id and the secret are values the rider
+        // entered into the file himself (a page that wrote them would have to show them), and the token is
+        // the app's own file, which this page never touches.
+        if now.strava.enabled != before.strava.enabled {
+            out.push(("strava", "enabled", Setting::Bool(now.strava.enabled)));
+        }
+        if now.strava.trainer != before.strava.trainer {
+            out.push(("strava", "trainer", Setting::Bool(now.strava.trainer)));
         }
         text(
             &mut out,
@@ -1146,6 +1167,43 @@ impl SettingsScreen {
                     if add_level {
                         self.add_level();
                     }
+
+                    section(ui, "STRAVA", scale);
+                    // What the group shows before its rows are drawn: the two things a rider cannot enter
+                    // here. The client id belongs in the config file (and the secret *must* stay there — a
+                    // value that reaches a screen has been shown), and the state of the token is the app's.
+                    let app = self.draft.strava.client_id.trim().to_string();
+                    let app_line = if app.is_empty() {
+                        "none yet - see [strava] in the config file".to_string()
+                    } else {
+                        format!("{app} (the secret stays in the config file)")
+                    };
+                    let connection_line = self.strava.describe();
+                    row(ui, "Upload", |ui| {
+                        crate::ui::style::toggle_value(
+                            ui,
+                            &mut self.draft.strava.enabled,
+                            false,
+                            "off",
+                        );
+                        crate::ui::style::toggle_value(
+                            ui,
+                            &mut self.draft.strava.enabled,
+                            true,
+                            "on",
+                        );
+                        help(ui, "offer the upload square in the ride list", scale);
+                    });
+                    row(ui, "Activity", |ui| {
+                        ui.checkbox(&mut self.draft.strava.trainer, "");
+                        help(ui, "mark the uploaded ride as ridden on a trainer", scale);
+                    });
+                    row(ui, "Application", |ui| {
+                        help(ui, &app_line, scale);
+                    });
+                    row(ui, "Connection", |ui| {
+                        help(ui, &connection_line, scale);
+                    });
 
                     section(ui, "ROUTES", scale);
                     // The library is a **directory**, so what a rider wants from this group is a way to
@@ -2046,6 +2104,8 @@ mod tests {
         page.draft.devices.shifter_up_key = 163;
         page.draft.devices.shifter_down_key = 165;
         page.draft.devices.shifter_grab = false;
+        page.draft.strava.enabled = false;
+        page.draft.strava.trainer = false;
         page.draft.mqtt.enabled = true;
         page.draft.mqtt.broker = "192.168.1.44".into();
         page.draft.mqtt.port = 1884;
@@ -2060,7 +2120,7 @@ mod tests {
         let written = page.changed();
         assert_eq!(
             written.len(),
-            25,
+            27,
             "a field was added to the page without being added here: {written:?}"
         );
         page.save();
@@ -2071,6 +2131,149 @@ mod tests {
         assert_eq!(
             back, page.draft,
             "the file has to give back exactly what the page showed"
+        );
+    }
+
+    /// The STRAVA group: the two decisions it can make, the app it is registered as, and **the state of
+    /// the connection** — which is what it is for. The client id and the secret are the file's (a rider
+    /// enters them there, and a value that reaches a screen has been shown), so the group reports them
+    /// instead of typing them back in.
+    #[test]
+    fn the_strava_group_reports_the_application_and_the_connection() {
+        let (config, path) = scratch("strava-group");
+        let token = crate::strava::token_path(&config.data_dir());
+
+        let ctx = crate::ui::style::headless_context();
+        let frame = |page: &mut SettingsScreen| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(1200.0, 4000.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = page.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let texts = |output: &egui::FullOutput| -> Vec<String> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // Nothing registered yet: the group says so, and names where the two values go.
+        let mut page = SettingsScreen::new(&config, &path);
+        let drawn = texts(&frame(&mut page));
+        for label in ["STRAVA", "Upload", "Activity", "Application", "Connection"] {
+            assert!(drawn.iter().any(|line| line == label), "{label}: {drawn:?}");
+        }
+        assert!(
+            drawn
+                .iter()
+                .any(|line| line == "none yet - see [strava] in the config file"),
+            "{drawn:?}"
+        );
+        assert!(
+            drawn.iter().any(|line| {
+                line == "no API application yet - put client_id and client_secret into [strava]"
+            }),
+            "and the state of the connection with it: {drawn:?}"
+        );
+
+        // Registered, still nothing authorized.
+        let mut registered = config.clone();
+        registered.strava.client_id = "123456".into();
+        registered.strava.client_secret = "not-a-secret-in-a-test".into();
+        let mut page = SettingsScreen::new(&registered, &path);
+        let drawn = texts(&frame(&mut page));
+        assert!(
+            drawn
+                .iter()
+                .any(|line| line == "123456 (the secret stays in the config file)"),
+            "the group names the application it is registered as: {drawn:?}"
+        );
+        assert!(
+            drawn
+                .iter()
+                .any(|line| line == "not connected - the first upload opens the browser"),
+            "registered but never authorized: {drawn:?}"
+        );
+        assert!(
+            !drawn.iter().any(|line| line.contains("not-a-secret")),
+            "and never the secret: {drawn:?}"
+        );
+
+        // A token that is good: the state carries the hour it runs out, and nothing else about it.
+        let client = crate::strava::Client::from_config(&registered);
+        let mut token_written = crate::strava::Tokens {
+            access_token: "bearer-in-a-test".into(),
+            refresh_token: "refresh-in-a-test".into(),
+            expires_at: crate::strava::now_unix() + 21_600,
+            scope: crate::strava::SCOPE.into(),
+        };
+        crate::strava::save_tokens(&token, &token_written).expect("write the token");
+        let mut page = SettingsScreen::new(&registered, &path);
+        assert_eq!(
+            page.strava,
+            crate::strava::connection(&client, crate::strava::now_unix()),
+            "the page reads the connection when it is opened"
+        );
+        let drawn = texts(&frame(&mut page));
+        let line = drawn
+            .iter()
+            .find(|line| line.starts_with("connected until "))
+            .unwrap_or_else(|| panic!("the connection is one line in the group: {drawn:?}"));
+        assert_eq!(
+            line.chars().filter(char::is_ascii_digit).count(),
+            4,
+            "a clock reading: {line}"
+        );
+        for secret in ["bearer-in-a-test", "refresh-in-a-test"] {
+            assert!(
+                !drawn.iter().any(|shown| shown.contains(secret)),
+                "the token must never reach the page: {secret}"
+            );
+        }
+
+        // And a token whose hours are up is not a broken connection: the next upload renews it.
+        token_written.expires_at = crate::strava::now_unix() - 60;
+        crate::strava::save_tokens(&token, &token_written).expect("write the token");
+        let mut page = SettingsScreen::new(&registered, &path);
+        let drawn = texts(&frame(&mut page));
+        assert!(
+            drawn
+                .iter()
+                .any(|line| line == "connected - renews itself on the next upload"),
+            "{drawn:?}"
+        );
+
+        // The group's two decisions are the page's to write, and only when they changed.
+        let mut page = SettingsScreen::new(&registered, &path);
+        assert!(
+            page.changed().is_empty(),
+            "an untouched page writes nothing"
+        );
+        page.draft.strava.enabled = false;
+        assert_eq!(
+            page.changed(),
+            vec![("strava", "enabled", crate::config::Setting::Bool(false)),]
+        );
+        page.draft.strava.trainer = false;
+        assert_eq!(
+            page.changed().len(),
+            2,
+            "the trainer flag is the second: {:?}",
+            page.changed()
         );
     }
 

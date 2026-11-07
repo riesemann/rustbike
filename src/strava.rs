@@ -518,6 +518,69 @@ impl Problem {
     }
 }
 
+/// How the connection stands, as a page can show it — **never the token itself**, only its state.
+///
+/// Four states and not three, because "the app is not registered" and "registered but never authorized"
+/// are different things to do about it, and because a token that has merely come due is not a broken
+/// connection: the next upload renews it without a browser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Connection {
+    /// No client id and secret in the config: nothing can be asked for yet.
+    Unconfigured,
+    /// Registered, but nothing has been authorized: the next upload offers the browser.
+    Never,
+    /// A token that is still good — it renews by itself, so there is nothing to do.
+    Valid { until_unix: i64 },
+    /// A token whose six hours are up (or nearly): the next upload renews it in place.
+    Due,
+}
+
+/// The state of the connection, read from the config's path and the token file.
+pub fn connection(client: &Client, now_unix: i64) -> Connection {
+    if !client.configured() {
+        return Connection::Unconfigured;
+    }
+    match load_tokens(&client.token_path) {
+        None => Connection::Never,
+        Some(tokens) if tokens.needs_refresh(now_unix) => Connection::Due,
+        Some(tokens) => Connection::Valid {
+            until_unix: tokens.expires_at,
+        },
+    }
+}
+
+impl Connection {
+    /// The line a screen shows for it.
+    ///
+    /// It names the **state**: a description built from [`Connection::describe`] carries no part of the
+    /// token, and the test pins that (`the_connection_line_never_carries_the_token`) — a status line is
+    /// read by whoever walks past the screen, and a credential that reaches a screen has been shown.
+    pub fn describe(&self) -> String {
+        match *self {
+            Connection::Unconfigured => {
+                "no API application yet - put client_id and client_secret into [strava]".to_string()
+            }
+            Connection::Never => "not connected - the first upload opens the browser".to_string(),
+            Connection::Due => "connected - renews itself on the next upload".to_string(),
+            Connection::Valid { until_unix } => {
+                format!("connected until {}", clock(until_unix))
+            }
+        }
+    }
+}
+
+/// A moment as a clock reading in the rider's own offset — or in UTC where the system will not say,
+/// which is the same fallback [`crate::history`] uses for the ride list.
+fn clock(unix: i64) -> String {
+    match time::OffsetDateTime::from_unix_timestamp(unix) {
+        Ok(moment) => {
+            let moment = moment.to_offset(crate::history::local_offset());
+            format!("{:02}:{:02}", moment.hour(), moment.minute())
+        }
+        Err(_) => "?".to_string(),
+    }
+}
+
 /// One thing to do, self-contained: which ride, and the connection it is to be done over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Job {
@@ -1297,6 +1360,80 @@ mod tests {
         // A damaged file is "no token", not a fault: the way on is the browser, not an error message.
         std::fs::write(&path, "{ truncated").expect("damage it");
         assert!(load_tokens(&path).is_none());
+    }
+
+    /// The four states of the connection, read from what is really on disk — and every line names the
+    /// **state**, never a token.
+    #[test]
+    fn the_connection_line_never_carries_the_token() {
+        let dir = std::env::temp_dir().join("rustbike-strava-connection");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut client = client();
+        client.token_path = token_path(&dir);
+        let now = 1_800_000_000;
+
+        // Not registered.
+        let mut unregistered = client.clone();
+        unregistered.client_id = String::new();
+        let line = connection(&unregistered, now).describe();
+        assert_eq!(connection(&unregistered, now), Connection::Unconfigured);
+        assert!(line.contains("[strava]"), "{line}");
+
+        // Registered, nothing authorized.
+        assert_eq!(connection(&client, now), Connection::Never);
+        assert!(
+            connection(&client, now)
+                .describe()
+                .contains("first upload opens the browser"),
+            "{}",
+            connection(&client, now).describe()
+        );
+
+        // A token that is good for six hours.
+        let mut written = tokens();
+        written.expires_at = now + 21_600;
+        save_tokens(&client.token_path, &written).expect("write the token");
+        assert_eq!(
+            connection(&client, now),
+            Connection::Valid {
+                until_unix: now + 21_600
+            }
+        );
+        let line = connection(&client, now).describe();
+        assert!(line.starts_with("connected until "), "{line}");
+        assert_eq!(
+            line.matches(':').count(),
+            1,
+            "a clock reading, not a date: {line}"
+        );
+        assert!(
+            clock(now + 21_600).len() == 5 && clock(now + 21_600).contains(':'),
+            "{}",
+            clock(now + 21_600)
+        );
+
+        // And one whose hours are up: renewed in place, no browser.
+        written.expires_at = now - 60;
+        save_tokens(&client.token_path, &written).expect("write the token");
+        assert_eq!(connection(&client, now), Connection::Due);
+        assert!(
+            connection(&client, now)
+                .describe()
+                .contains("renews itself"),
+            "{}",
+            connection(&client, now).describe()
+        );
+
+        // No line of any state carries a part of what is on disk.
+        for state in [&unregistered, &client] {
+            let line = connection(state, now).describe();
+            for secret in [&written.access_token, &written.refresh_token] {
+                assert!(
+                    !line.contains(secret.as_str()),
+                    "a credential reached the line: {line}"
+                );
+            }
+        }
     }
 
     /// The exchange and the renewal against a mock server: the right grant type, the right fields, and the
