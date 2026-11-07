@@ -10,16 +10,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **A ride can be uploaded to Strava, from the row it is listed on.** The ride list on the start screen
-  (`h`) puts an *Upload* button at the end of every row: it asks first — the box names the ride in the
-  row's own words and says what the activity will be called — and a ride Strava already has wears
-  *Uploaded* instead of a button, so nothing is ever handed over twice. The permission is asked for once,
+  (`h`) ends every row in two squares — an **upload** and a **delete**, each in a column of its own, each a
+  single pictogram with the meaning in its tooltip and the word in the heading above it. Neither has a
+  keyboard shortcut: the two things that act on a single row are pressed on that row. The upload asks first
+  — the box names the ride in the row's own words and says what the activity will be called — and a ride
+  Strava already has wears a **tick**, greyed out, where its button was, so nothing is ever handed over
+  twice. The permission is asked for once,
   in the browser, with **`scope=activity:write` and nothing else** — no read scope, no athlete name, no
   list of activities — and the token lands in `<data_dir>/strava-token.json` (`0600`), never in the config
   and never in a ride's file. The upload runs in a worker of its own, so it survives closing the list and
   starting a ride; the archive is marked only once Strava has answered that the file became an activity
   (the upload endpoint only queues it — `GET /uploads/{id}` is what says so), which is what makes a failed
-  or interrupted upload repeatable. `u` does the same for the row under the cursor. Configured in
-  `[strava]`: `enabled`, `client_id`, `client_secret`, `redirect_port`, `trainer`.
+  or interrupted upload repeatable. Configured in `[strava]`: `enabled`, `client_id`, `client_secret`,
+  `redirect_port`, `trainer`.
+
+### Changed
+
+- **The ride list's *Delete* moved out of the foot and into the row it deletes.** `d` and the *Delete*
+  button beside *Choose* are gone; the row carries its own square, so an action that only ever applies to
+  one ride stands on that ride. The foot keeps what belongs to the **page** — taking a route, and the way
+  out — and `d` on this page no longer means anything (it is still the resistance inside a ride).
 
 ## [0.8.0] - 2026-11-07
 

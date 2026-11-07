@@ -31,8 +31,8 @@ from the built-in profile when the ride was one, otherwise from the ride's own r
 | click | pick a row |
 | double click, `enter` | take that route |
 | the *Choose* button | the same, for the row the cursor is on |
-| `d`, the *Delete* button | delete that ride — it asks first |
-| `u`, the row's own *Upload* button | upload that ride to Strava — it asks first |
+| the row's own **upload** square | upload that ride to Strava — it asks first |
+| the row's own **delete** square | delete that ride — it asks first |
 | `esc` | back where you came from |
 
 **A picked row is a route, not a ride.** It hands the route over to the home screen, which names it —
@@ -41,12 +41,16 @@ way to a route, beside the two pickers, and picking a route and starting one are
 wherever the route came from. A row picks the same route, not the same day: the ride starts from the
 beginning.
 
-**A ride can be uploaded to Strava from here**, on the row the cursor is on — `u`, or the *Upload*
-button at the **end of the row**, which is the one thing on this page that belongs to a single row rather
-than to the page. It is asked before it is done, and the box names the ride in the row's own words and says
-what the activity will be called. Once Strava has it, the row says **Uploaded** where the button was, and
-that is the end of the offer: a second upload of the same ride is exactly what the button is not for. A ride
-being handed over says *Uploading* and cannot be pressed again.
+**Every row ends in two squares** — an **upload** and a **delete**, each in a column of its own, with the
+heading above it saying which is which. Each is one pictogram and nothing else: a word beside it made the
+row's own button heavier than the row it belongs to, so what it does is in its **tooltip**. **Neither has a
+keyboard shortcut**: the two things that act on a single row are pressed on that row.
+
+**A ride can be uploaded to Strava from here**, on the row the cursor is on, with the row's own upload
+square. It is asked before it is done, and the box names the ride in the row's own words and says what the
+activity will be called. Once Strava has it, that square wears a **tick** and is greyed out — that is the end
+of the offer, because a second upload of the same ride is exactly what the button is not for — and while a
+ride is on its way the square is greyed too.
 
 Uploading is the only thing this app asks Strava for permission to do, and it asks for it **once**: the
 first upload with no token behind it puts up a box offering to connect, a browser opens on Strava's own
@@ -56,7 +60,7 @@ while it runs — and the row is marked as uploaded only when Strava has confirm
 activity, so an upload that fails leaves the ride exactly as it was and can simply be done again. See
 [Configuration](../configuration.md#strava-uploading-a-ride) for the two values you have to enter yourself.
 
-**A ride can be deleted here**, on the row the cursor is on — `d`, or the *Delete* button beside *Choose*.
+**A ride can be deleted here**, on the row the cursor is on, with the row's own delete square.
 It is asked before it is done: the box names the ride in the row's own words
 (`2026-10-24 10:49 · Falkenstein - 14.7 km`) and says what goes, and *Keep* or `escape` leaves every file
 where it is. Answering *Delete* removes **the whole ride** — its `.tcx`, its `.meta.json` and the `.jsonl`
@@ -66,8 +70,9 @@ ride that is still listed; the list is then read again, and the marker stays whe
 too" is not a hunt through the list every time. This exists on the page you open from the home screen
 only — see the last paragraph.
 
-**Opened from the home screen** it can take a route (that is what its *Choose* button is for), delete one,
-and the picked route survives `esc`/`h`: leaving the list just means "not yet". **Opened during a ride it is
-read-only**: `enter` cannot mean "ride this one instead" while a ride is running, so there the table
-is simply there to be read — `e` ends the current ride first. And there is no delete there either: `d` is
-the resistance while riding, and a question would pull the window back out of the compact HUD.
+**Opened from the home screen** it can take a route (that is what its *Choose* button is for), upload one
+and delete one, and the picked route survives `esc`/`h`: leaving the list just means "not yet". **Opened
+during a ride it is read-only**: `enter` cannot mean "ride this one instead" while a ride is running, so
+there the table is simply there to be read — `e` ends the current ride first. Its rows carry **neither
+square** there: `d` is the resistance while riding, a question would pull the window back out of the compact
+HUD, and the archive is not the ride's to change.

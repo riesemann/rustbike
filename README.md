@@ -145,8 +145,6 @@ space    pause / resume. Idle or finished, it starts a new ride (with a fresh
          ride file); a finished ride's banner goes with it
 b        on the end screen: Back to the start page (the next thing a rider wants)
 h        the ride history, newest first — and Escape gets back out of it
-u        in that list: upload the ride under the cursor to Strava. It asks first, and
-         a ride Strava already has offers nothing to upload (see below)
 f        fit the route into the map (leaves the navigation view)
 n        the navigation view: course up, tilted
 r        retry tiles that failed to load
@@ -691,25 +689,31 @@ surface and difficulty it is ridden with are the ones the home screen is showing
 other route picked there. Inside a ride (`h` in the keys above) the list is read and not
 picked: `enter` there would mean ending the ride in progress.
 
-**A ride can also be deleted from it** — `d`, or the *Delete* button beside *Choose*, on the row the
-cursor is on (the marker walks with `up`/`down` as anywhere in a list). It is **asked before it is done**:
-the box names the ride (`2026-10-24 10:49 · Falkenstein - 14.7 km` — the row's own words) and says what
-goes, and *Keep* or `escape` leaves every file where it is. Answering *Delete* removes **the whole ride**:
-its TCX, its record (`…meta.json`) and the journal it was written through (`…jsonl`). One ride is three
-files, and the sidecars *are* the index this list is built from — so afterwards the list is read again
-rather than one row dropped, which is also why the deleted row cannot come back on the next look. The
-ride list of the **ride view** does not offer it: there `d` is the resistance and `enter` would end the
-ride, so that list stays a look-up.
+**Every row ends in two squares** — an **upload** and a **delete**, one in each of the two columns the
+table reserves for them (headings `upload` and `delete`, and both squares the same size). Each is a single
+pictogram: an earlier version carried the word beside it, and the button came out heavier than the row it
+belongs to; the word lives in the heading above and in the **tooltip**, which says what happens rather than
+which key does it. **Neither has a keyboard shortcut.** They are painted into the row rather than laid out
+as widgets (`src/ui/table.rs`, `RowControls`), because the row is already one allocated rect with a click
+sense and a widget inside it would advance the layout a second time — and the room they need is reserved in
+the row's own layout, so a row that changes state does not move the columns beside it.
 
-**A ride can be uploaded to Strava from it too** — the *Upload* button at the **end of a row**, or `u`
-for the row the cursor is on. It is the one control of the app that belongs to a single row rather than to
-the page, which is why it is painted into the row rather than laid out as a widget: the row is already one
-allocated rect with a click sense ([`src/ui/table.rs`](src/ui/table.rs), `RowControls`), and the width it
-needs is reserved in the row's own layout (`the_button_does_not_move_the_rows`) so a row that changes state
-does not move the columns beside it. It asks before it acts, like the delete, and the box names the ride and
-says what the activity will be called. A row Strava already has wears *Uploaded* instead of the button —
-the whole point of the feature is that a ride is not handed over twice — and a row being handed over says
-*Uploading* and cannot be pressed again.
+**A ride can also be deleted from it**, with the row's own delete square (the marker walks with
+`up`/`down` as anywhere in a list, and the mouse works too). It is **asked before it is done**: the box
+names the ride (`2026-10-24 10:49 · Falkenstein - 14.7 km` — the row's own words) and says what goes, and
+*Keep* or `escape` leaves every file where it is. Answering *Delete* removes **the whole ride**: its TCX, its
+record (`…meta.json`) and the journal it was written through (`…jsonl`). One ride is three files, and the
+sidecars *are* the index this list is built from — so afterwards the list is read again rather than one row
+dropped, which is also why the deleted row cannot come back on the next look. The ride list of the **ride
+view** carries neither square: there `d` is the resistance, `enter` would end the ride, and the archive is
+not the ride's to change.
+
+**A ride can be uploaded to Strava from it too** — the **upload** square at the end of its row. It asks
+before it acts, like the delete beside it, and the box names the ride and says what the activity will be
+called. A ride Strava already has wears the **tick**, greyed out, where its upload button was — the whole
+point of the feature is that a ride is not handed over twice — and a ride on its way is greyed as well.
+The two squares are the app's only per-row controls, which is why they are painted into the row instead of
+being laid out as widgets, and why they stand in columns of their own: see the paragraph above.
 
 The permission is asked for once and is **`activity:write` alone** (`src/strava.rs`, `SCOPE`): the app never
 reads anything back from Strava, so it asks for nothing that would let it. The consequence shapes the code —
