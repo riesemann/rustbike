@@ -5,18 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.9.0] - 2026-11-07
 
 ### Added
 
 - **A ride can be uploaded to Strava, from the row it is listed on.** The ride list on the start screen
-  (`h`) ends every row in two squares — an **upload** and a **delete**, each in a column of its own, each a
-  single pictogram with the meaning in its tooltip and the word in the heading above it. Neither has a
-  keyboard shortcut: the two things that act on a single row are pressed on that row. The upload asks first
-  — the box names the ride in the row's own words and says what the activity will be called — and a ride
-  Strava already has wears a **tick**, greyed out, where its button was, so nothing is ever handed over
-  twice. The permission is asked for once,
-  in the browser, with **`scope=activity:write` and nothing else** — no read scope, no athlete name, no
+  (`h`) ends every row in three squares — an **upload**, a **picture** and a **delete**, each in a column of
+  its own, each a single pictogram with the meaning in its tooltip and the word in the heading above it.
+  None has a keyboard shortcut: the things that act on a single row are pressed on that row. The upload asks
+  first — the box names the ride in the row's own words and says what the activity will be called — and a
+  ride Strava already has wears a **tick**, greyed out, where its button was, so nothing is ever handed over
+  twice. The upload always marks the activity as **ridden on a trainer** (`strava::TRAINER`): the app is for
+  rides on a trainer and they say so, and the activity *type* cannot be set from an upload at all — the
+  endpoint has no field for it and Strava reads the type out of the file, where a TCX saying
+  `Sport="Biking"` becomes a ride. The permission is asked for once, in the browser, with
+  **`scope=activity:write` and nothing else** — no read scope, no athlete name, no
   list of activities — and the token lands in `<data_dir>/strava-token.json` (`0600`), never in the config
   and never in a ride's file. The upload runs in a worker of its own, so it survives closing the list and
   starting a ride; the archive is marked only once Strava has answered that the file became an activity
@@ -45,12 +48,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   can drive it.
 
 ### Changed
-
-- **The trainer flag is not a setting any more.** `[strava] trainer` is gone from the config and the
-  *Activity* row is gone from the settings page: the upload always marks the activity as ridden on a trainer
-  (`strava::TRAINER`), because the app is for rides on a trainer and they say so. The activity **type** was
-  never a choice either — the upload endpoint has no field for it, and Strava takes the type out of the file,
-  where a TCX saying `Sport="Biking"` becomes a ride.
 
 - **The ride list's *Delete* moved out of the foot and into the row it deletes.** `d` and the *Delete*
   button beside *Choose* are gone; the row carries its own square, so an action that only ever applies to

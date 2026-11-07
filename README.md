@@ -16,7 +16,7 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.8.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
+**0.9.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
 summary and end screen, the history list, the best-time comparison with the reference
 marker on the map, the home screen (route library, import, the surface **and the view**
 the ride is watched in, **training profiles** — virtual sessions that need no shifting —
@@ -32,9 +32,10 @@ link of its own, with the levels of the Home Assistant automation editable on th
 page and the fan's state in the connection column — no hub, no account, no cloud.
 Verified on one bike: a full ride of 33:46 over the whole route, 1358 accepted slope
 updates, shifting used all the way through, and a fan asked for 100 % and then 30 % that
-answered both. **M5 (the Strava upload) is in the tree and not yet
-released** — see *Uploading a ride to Strava* below; M6 (Windows/macOS) is still ahead, and what this
-version does *not* deliver is listed under *Known limitations* in [CHANGELOG.md](CHANGELOG.md).
+answered both. **M5 is in as well** — a finished ride goes up to Strava from its own row in the archive
+(there is no read permission, by design), and it can be given a **picture of itself** to hang on the activity
+by hand — see *Uploading a ride to Strava* below; M6 (Windows/macOS) is still ahead, and what the shifting
+line does *not* deliver is listed under *Known limitations* in [CHANGELOG.md](CHANGELOG.md).
 
 The project is assembled from three proven prototypes:
 
@@ -49,7 +50,7 @@ Milestones (see the project notes in the Obsidian wiki):
 * **M2** ride engine + recorder (TCX output) — done
 * **M3** GUI ride view (map, profile, telemetry) — done
 * **M4** start/detail/end screens, history, config — done
-* **M5** Strava upload — done (in the tree, unreleased)
+* **M5** Strava upload — done, with the ride's picture
 * **M6** Windows/macOS builds
 
 ## Documentation
