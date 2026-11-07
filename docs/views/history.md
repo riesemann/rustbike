@@ -32,6 +32,7 @@ from the built-in profile when the ride was one, otherwise from the ride's own r
 | double click, `enter` | take that route |
 | the *Choose* button | the same, for the row the cursor is on |
 | `d`, the *Delete* button | delete that ride — it asks first |
+| `u`, the row's own *Upload* button | upload that ride to Strava — it asks first |
 | `esc` | back where you came from |
 
 **A picked row is a route, not a ride.** It hands the route over to the home screen, which names it —
@@ -39,6 +40,21 @@ from the built-in profile when the ride was one, otherwise from the ride's own r
 way to a route, beside the two pickers, and picking a route and starting one are the same two steps
 wherever the route came from. A row picks the same route, not the same day: the ride starts from the
 beginning.
+
+**A ride can be uploaded to Strava from here**, on the row the cursor is on — `u`, or the *Upload*
+button at the **end of the row**, which is the one thing on this page that belongs to a single row rather
+than to the page. It is asked before it is done, and the box names the ride in the row's own words and says
+what the activity will be called. Once Strava has it, the row says **Uploaded** where the button was, and
+that is the end of the offer: a second upload of the same ride is exactly what the button is not for. A ride
+being handed over says *Uploading* and cannot be pressed again.
+
+Uploading is the only thing this app asks Strava for permission to do, and it asks for it **once**: the
+first upload with no token behind it puts up a box offering to connect, a browser opens on Strava's own
+page, and what comes back is a token that stays on this machine (`<data_dir>/strava-token.json`, readable
+by you alone). The upload itself is a request in the background — the list can be closed and a ride started
+while it runs — and the row is marked as uploaded only when Strava has confirmed the file became an
+activity, so an upload that fails leaves the ride exactly as it was and can simply be done again. See
+[Configuration](../configuration.md#strava-uploading-a-ride) for the two values you have to enter yourself.
 
 **A ride can be deleted here**, on the row the cursor is on — `d`, or the *Delete* button beside *Choose*.
 It is asked before it is done: the box names the ride in the row's own words

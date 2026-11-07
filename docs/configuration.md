@@ -25,7 +25,7 @@ Two rules the file follows:
 | `[record]` | `record_gps` — whether the ride file carries positions (off if you would rather not have where you were on disk) |
 | `[ui]` | units, text size (`text_scale`), the view a ride is shown in (`view`), the side column's width, `keep_awake`, and the compact HUD's size, transparency and click-through |
 | `[paths]` | see below |
-| `[strava]` | the client id for the upload that is **not built yet** (M5); nothing reads it beyond storing it |
+| `[strava]` | uploading a ride to Strava — see below |
 | `[profile]` | how a route's elevation becomes a gradient: smoothing, the gradient window, the climb thresholds, the 100 m raster |
 | `[ride]` | how often the slope is sent (`grade_send_hz`), how fast it ramps, and when the ride auto-pauses (`autopause_kmh`, `autopause_watts`) |
 | `[map]` | the map's scale and how many mouse-wheel notches are one zoom step |
@@ -121,6 +121,35 @@ A rider who dials the speed on the fan's own remote is not fought: the app only 
 him into another band. And **one fan, one owner**: if Home Assistant drives the same fan from the MQTT
 topics, switch one of the two off — two controllers taking turns is a fan that stutters, and Home Assistant
 also holds the Bluetooth link while it polls, which is exactly what a fan of this app has to be free of.
+
+### `[strava]`, uploading a ride
+
+The app can hand a finished ride to Strava — one ride at a time, from its row in the ride list
+(`h`), after a box that names it. Only the **upload** is used: the permission asked for is
+`activity:write`, and no read scope at all, so the app never reads anything back from your account.
+
+Two values come from Strava and have to be entered by hand:
+
+1. Create an API application at <https://www.strava.com/settings/api>. Category **Data Importer**,
+   Authorization Callback Domain **`127.0.0.1`**. That gives you a client id and a client secret.
+2. Put both into the file — the client secret is a credential, and it lives here and nowhere else:
+
+```toml
+[strava]
+enabled = true         # offer the upload in the ride list
+client_id = "123456"   # from your API application on Strava's site
+client_secret = ""     # the other half of that pair; never committed
+redirect_port = 8731   # the local port Strava's redirect comes back to
+trainer = true         # mark the activity as ridden on a trainer
+```
+
+`redirect_port` only has to be a port that is free on your machine: Strava matches the **domain**
+(`127.0.0.1`), not the port, and the listener is open for the few seconds the browser is away.
+
+The first upload asks for permission in the browser and keeps what comes back in
+`<data_dir>/strava-token.json` — `0600`, next to your rides, never in this file. An access token lasts six
+hours and is renewed automatically; every renewal rotates the refresh token, and the new one is written
+down at once. Deleting that file is how you disconnect: the next upload offers the browser again.
 
 ### `[devices]`, the handlebar remote
 

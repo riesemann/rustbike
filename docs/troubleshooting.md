@@ -62,9 +62,28 @@ on purpose — a route half understood is a route the ride would be wrong on. Se
 
 ## Nothing arrives in Strava
 
-The upload is not built yet (milestone M5). Nothing in the app sends a ride anywhere, and the
-dry run that would show what it *would* send is `--check` for a route and `--mqtt` for a
-broker.
+Five things, in this order — each one is what the app tells you if it is that:
+
+1. **Is the offer there at all?** The *Upload* button at the end of a row in the ride list (`h`). No
+   button means `[strava] enabled = false`, or the row already says *Uploaded*. `client_id` and
+   `client_secret` empty is not a fault on a ride you did not upload: the app says so when you press it.
+2. **Did the ride get written?** Only a **finished** ride is in the list — a ride that was still running
+   has a journal and no record yet, so it is not listed at all. `cargo run -- --history` says what is.
+3. **What did the line in the foot say?** It is one line and it is the whole story: *Uploading …*, then
+   *&lt;ride&gt; is on Strava (activity …)*, or a fault in red. A fault is not retried by itself — press the
+   button again; the ride is untouched either way, because it is only marked once Strava has confirmed it.
+4. **"is already on Strava - nothing was uploaded"** is Strava answering *duplicate*: it matched the file to
+   an activity it already has, and it names the one it kept. Nothing was created twice, and the row is
+   marked as uploaded from then on.
+5. **"not connected to Strava yet"** means there is no usable token — never connected, the token file was
+   deleted, or the permission was granted without the upload scope. The box offers *Connect*, and a browser
+   opens on Strava's own page; allow the upload there and the ride you were pressing goes over on its own.
+   If the browser never comes back, the port is the thing to check (`[strava] redirect_port`) — the app
+   has to be listening on it, and the callback **domain** must be `127.0.0.1` in your API application.
+
+The unit is not configurable and neither is the type: a TCX saying `Sport="Biking"` becomes a ride, and
+`trainer = true` marks it as ridden on a trainer. Everything that lands in Strava can only be deleted
+there — the app has no permission to touch your activities, by design.
 
 ## The fan does not move (or will not stop)
 

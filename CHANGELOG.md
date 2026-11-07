@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **A ride can be uploaded to Strava, from the row it is listed on.** The ride list on the start screen
+  (`h`) puts an *Upload* button at the end of every row: it asks first — the box names the ride in the
+  row's own words and says what the activity will be called — and a ride Strava already has wears
+  *Uploaded* instead of a button, so nothing is ever handed over twice. The permission is asked for once,
+  in the browser, with **`scope=activity:write` and nothing else** — no read scope, no athlete name, no
+  list of activities — and the token lands in `<data_dir>/strava-token.json` (`0600`), never in the config
+  and never in a ride's file. The upload runs in a worker of its own, so it survives closing the list and
+  starting a ride; the archive is marked only once Strava has answered that the file became an activity
+  (the upload endpoint only queues it — `GET /uploads/{id}` is what says so), which is what makes a failed
+  or interrupted upload repeatable. `u` does the same for the row under the cursor. Configured in
+  `[strava]`: `enabled`, `client_id`, `client_secret`, `redirect_port`, `trainer`.
+
 ## [0.8.0] - 2026-11-07
 
 ### Added

@@ -32,9 +32,9 @@ link of its own, with the levels of the Home Assistant automation editable on th
 page and the fan's state in the connection column — no hub, no account, no cloud.
 Verified on one bike: a full ride of 33:46 over the whole route, 1358 accepted slope
 updates, shifting used all the way through, and a fan asked for 100 % and then 30 % that
-answered both. M5 (Strava upload) and M6 (Windows/macOS)
-are still ahead; what this version does *not* deliver is listed under *Known
-limitations* in [CHANGELOG.md](CHANGELOG.md).
+answered both. **M5 (the Strava upload) is in the tree and not yet
+released** — see *Uploading a ride to Strava* below; M6 (Windows/macOS) is still ahead, and what this
+version does *not* deliver is listed under *Known limitations* in [CHANGELOG.md](CHANGELOG.md).
 
 The project is assembled from three proven prototypes:
 
@@ -49,7 +49,7 @@ Milestones (see the project notes in the Obsidian wiki):
 * **M2** ride engine + recorder (TCX output) — done
 * **M3** GUI ride view (map, profile, telemetry) — done
 * **M4** start/detail/end screens, history, config — done
-* **M5** Strava upload
+* **M5** Strava upload — done (in the tree, unreleased)
 * **M6** Windows/macOS builds
 
 ## Documentation
@@ -145,6 +145,8 @@ space    pause / resume. Idle or finished, it starts a new ride (with a fresh
          ride file); a finished ride's banner goes with it
 b        on the end screen: Back to the start page (the next thing a rider wants)
 h        the ride history, newest first — and Escape gets back out of it
+u        in that list: upload the ride under the cursor to Strava. It asks first, and
+         a ride Strava already has offers nothing to upload (see below)
 f        fit the route into the map (leaves the navigation view)
 n        the navigation view: course up, tilted
 r        retry tiles that failed to load
@@ -698,6 +700,39 @@ files, and the sidecars *are* the index this list is built from — so afterward
 rather than one row dropped, which is also why the deleted row cannot come back on the next look. The
 ride list of the **ride view** does not offer it: there `d` is the resistance and `enter` would end the
 ride, so that list stays a look-up.
+
+**A ride can be uploaded to Strava from it too** — the *Upload* button at the **end of a row**, or `u`
+for the row the cursor is on. It is the one control of the app that belongs to a single row rather than to
+the page, which is why it is painted into the row rather than laid out as a widget: the row is already one
+allocated rect with a click sense ([`src/ui/table.rs`](src/ui/table.rs), `RowControls`), and the width it
+needs is reserved in the row's own layout (`the_button_does_not_move_the_rows`) so a row that changes state
+does not move the columns beside it. It asks before it acts, like the delete, and the box names the ride and
+says what the activity will be called. A row Strava already has wears *Uploaded* instead of the button —
+the whole point of the feature is that a ride is not handed over twice — and a row being handed over says
+*Uploading* and cannot be pressed again.
+
+The permission is asked for once and is **`activity:write` alone** (`src/strava.rs`, `SCOPE`): the app never
+reads anything back from Strava, so it asks for nothing that would let it. The consequence shapes the code —
+"is this ride already up there?" can only be answered by the upload itself (Strava calls it `duplicate`, and
+the app then *adds* the activity id it names), and by a marker in the ride's own sidecar
+(`RideMeta::strava`), which is written **only** once Strava has confirmed the file became an activity:
+`POST /api/v3/uploads` merely queues it, and `GET /uploads/{id}` is what says so
+(`an_upload_walks_from_queued_to_an_activity`). A failed or interrupted upload therefore leaves the ride
+exactly as it was and can be repeated — the file is never the thing that is at risk.
+
+The work runs in a thread of its own with a channel, like the fan and the MQTT publisher, and it lives in
+the **root** of the app rather than in the list that asked: a rider presses the button, closes the list,
+starts a ride, and the ride still has to be marked when Strava answers. The flow is a plain function over
+a `say` sink (`strava::run`), which is what makes it testable without an account: the callback parser, the
+token exchange and its rotation, the multipart body byte for byte, and the processing state machine are all
+driven against a `TcpListener` of the test's own (`src/strava.rs`, `mod tests`). What is **not** covered by a
+test is the real upload: that needs a Strava account, and it is the one step a rider has to watch — the app
+says what it is doing in the foot, and what Strava answered.
+
+The token is a file and not a config key: `<data_dir>/strava-token.json`, written `0600` at creation
+(`the_token_file_belongs_to_its_owner`), renewed while an hour is still left on the access token, and the
+rotated refresh token written down at once — Strava invalidates the old one with every renewal. Deleting
+that file is how you disconnect.
 
 The picker of the real routes is the **library**: the files themselves, nothing else — no index, no
 database, so a file dropped into the folder is there on the next look. **Importing** lives on the

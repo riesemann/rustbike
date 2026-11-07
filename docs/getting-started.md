@@ -51,10 +51,12 @@ Every key in it may be omitted (the defaults apply), and a file you point at you
 | Configuration | `~/.config/rustbike/config.toml` |
 | Your routes | `~/.local/share/rustbike/routes` (GPX/TCX; the *Import routes* button on the settings page copies them in from a folder you pick in the desktop's file dialog) |
 | Your rides | `~/.local/share/rustbike/rides` (one set of files per ride, see [Configuration](configuration.md#paths)) |
+| Your Strava token | `~/.local/share/rustbike/strava-token.json` (only if you upload a ride; readable by you alone) |
 
-Both directories are plain files: copying them somewhere is the whole backup. Nothing here
-is ever uploaded anywhere — the Strava upload (M5) is not built yet, and it will end in an
-explicit confirmation when it is.
+Both directories are plain files: copying them somewhere is the whole backup. Nothing is
+uploaded anywhere by itself — the Strava upload happens when you press *Upload* on a ride in
+the list, it asks first, and the confirmation names the ride it is about. Until then the app
+has not asked Strava for anything.
 
 ## Modes without a window
 
