@@ -23,8 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (the upload endpoint only queues it — `GET /uploads/{id}` is what says so), which is what makes a failed
   or interrupted upload repeatable. Configured in `[strava]`: `enabled`, `client_id`, `client_secret`,
   `redirect_port`, `trainer` — and the settings page's *Strava* group carries the switch and the trainer flag
-  beside a **report** of the connection (*no API application yet*, *not connected*, *connected until 21:30*,
-  *renews itself on the next upload*), while the client id, the secret and the token stay out of the page
+  beside a **report** of the connection (*no API application yet*, *not connected*, and a bare *connected* —
+  the state, not a countdown), while the client id, the secret and the token stay out of the page
   entirely.
 
 ### Changed

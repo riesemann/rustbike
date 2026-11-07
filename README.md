@@ -740,8 +740,9 @@ that file is how you disconnect.
 
 The settings page has a **Strava group**, and it is mostly a report: the two things it can decide are the
 `Upload` switch and the trainer flag, while `Application` names the app it is registered as and `Connection`
-says how the connection stands (four states, from *no API application yet* to *connected until 21:30* —
-`crate::strava::Connection`). The client id, the secret and the token are deliberately **not** on the page:
+says how the connection stands — three states, from *no API application yet* to a bare *connected*
+(`crate::strava::Connection`). The line says the **state** and nothing to count: how long the token has left
+is the app's business, and a rider does nothing with the hour. The client id, the secret and the token are deliberately **not** on the page:
 the first two are hand-written into the config, and a credential that reaches a screen has been shown.
 `the_connection_line_never_carries_the_token` pins that the line is built from the state and from nothing
 else, and `the_strava_group_reports_the_application_and_the_connection` draws the page and looks for every

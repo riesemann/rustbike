@@ -53,10 +53,11 @@ has nothing to act on.
 **Strava** is the group for the upload, and it is mostly a **report** rather than a form: the two things it
 can decide are `Upload` (the offer of the upload square in the ride list) and `Activity` (`mark the uploaded
 ride as ridden on a trainer`), while `Application` names the client id the app is registered as — or says
-there is none yet — and `Connection` says how the connection stands: *no API application yet*, *not connected
-- the first upload opens the browser*, *connected until 21:30*, or *connected - renews itself on the next
-upload* (the token lasts six hours and the app renews it while an hour is left, so that state is normal and
-nothing to do). The two values that **are not** on this page are the client id and the client secret: they
+there is none yet — and `Connection` says how the connection stands, in three states: *no API application
+yet - put client_id and client_secret into [strava]*, *not connected - the first upload opens the browser*,
+and plain *connected*. The third is deliberately bare: how long the stored token has left is nothing a rider
+acts on (the app renews it by itself while an hour is still left), and a line that counts a time down reads
+as a deadline for something. The two values that **are not** on this page are the client id and the client secret: they
 are entered by hand into `[strava]` in the config file, and the secret is never shown anywhere — a value that
 reaches a screen has been shown. The token itself is not config at all: it is a file beside your rides
 (`<data_dir>/strava-token.json`, readable by you alone), and the page reads its **state** when it opens.
