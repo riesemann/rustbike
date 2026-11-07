@@ -16,7 +16,7 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.7.1** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
+**0.8.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
 summary and end screen, the history list, the best-time comparison with the reference
 marker on the map, the home screen (route library, import, the surface **and the view**
 the ride is watched in, **training profiles** — virtual sessions that need no shifting —

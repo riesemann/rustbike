@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.8.0] - 2026-11-07
 
 ### Added
 
@@ -73,16 +73,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checkbox and its label; a button's mark stands a little further off). The box of a dialog keeps its two
   words bare on purpose: *Keep* and *Delete* are a sentence's two answers, and a tick beside one of them
   would say which answer is "good".
-- **The two choice rows are normal buttons now**, the same widget as the settings page's switches
-  (`Button::new(..).selected(..)`, framed in both states, the chosen one on the amber) instead of
-  hand-built chips — so "pick one of these" looks the same on the home screen as in the config, and the
-  app has one kind of selectable control instead of two. The seven hand-painted shapes (a road band, a
-  scatter of stones, a mountain profile, a pin, a distance bar, an arcade floor, a glider's triangle) are
-  replaced by glyphs of the same set.
-  Their **size** is their own and follows `text_scale`: the writing at `CHIP_PT`, the box at a control's
-  measure plus the frame's padding. The first version read the style's *button tier* — and the home screen
-  applies no style, so a choice came out at 13 pt in an 18 pt box whatever the rider's scaling was
-  (*"die Chips sind nur ein bisschen zu klein"*, measured: 61.6 x 18 pt where a chip had been 35).
   The honest cost, measured: **+1.5 MB in the binary** (the filled face is 1.54 MB for the marks the app
   draws), and the set has **no glyph for stones, a glider or an arcade floor** — those three are the
   nearest glyph, not a drawing of the thing. What that buys: the whole app in one icon language, and 3672
@@ -91,6 +81,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **panics** — and the family has to be registered **before a context's first frame**, so a widget cannot
   do it lazily while it draws. The face is installed in `main` for the window and by
   `style::headless_context()` for every test harness (all 90 of them go through that one function now).
+
+- **The two choice rows are normal buttons now**, the same widget as the settings page's switches
+  (`Button::new(..).selected(..)`, framed in both states, the chosen one on the amber) instead of
+  hand-built chips — so "pick one of these" looks the same on the home screen as in the config, and the
+  app has one kind of selectable control instead of two. The seven hand-painted shapes (a road band, a
+  scatter of stones, a mountain profile, a pin, a distance bar, an arcade floor, a glider's triangle) are
+  replaced by glyphs of the same set. Their **size is their own** and follows `text_scale` — the writing at
+  `CHIP_PT`, the box at a control's measure plus the frame's padding — because the first version read the
+  style's *button tier*, and the home screen applies no style: the row came out at 13 pt in an 18 pt box
+  whatever the rider's scaling was (measured: 61.6 × 18 pt where a chip had been 35).
 
 - **The Connect button lives in the connection column.** It used to be the first thing in the foot, beside
   *Start ride*, with the verdict (*ready*, or *waiting for the trainer*) trailing it — a switch for the
@@ -251,6 +251,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`[devices.roles] strap`). The rule itself is unchanged — an assigned address still replaces the name
   search, because connecting a *different* trainer than the one the rider named is the fault that rule
   exists to prevent.
+
+- **A strap's lost contact is said once, not once a packet.** With the strap off the chest it repeats
+  "no contact" at about a packet a second, and the session answered every one of them with its own line —
+  25 identical lines in 17 seconds at the end of a ride, which is a wall where one sentence belonged. The
+  contact is a **state** now: one line when the strap loses the skin, one when it finds it again.
 
 - **The ride list announced itself in the foot, and the line stayed there.** Opening it wrote *history: 93
   ride(s) in /home/tobias/.local/share/rustbike/rides* into the screen's status line — a path, which is the
