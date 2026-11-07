@@ -347,17 +347,43 @@ pub fn classify(err: &std::io::Error, node: &str) -> Readiness {
     }
 }
 
-/// Read key events off an open device until the receiver goes away.
+/// How long a reader waits for one event before it looks at its stop flag.
 ///
-/// Blocking by design, so it belongs on its own thread: the caller stops it by dropping the
-/// [`mpsc::Receiver`], which makes the `send` fail and the loop return. A read error ends it
-/// too — a device that goes away (the remote sleeps, the link drops) also takes its event
-/// node with it, and that is the moment the app has to say so rather than go quiet.
-pub fn follow(mut file: std::fs::File, events: mpsc::Sender<KeyEvent>) {
-    use std::io::Read;
+/// A blocking read has no way of being told to stop: the **file** lives in this thread, so a reader
+/// that only returns when the *next* key arrives keeps the device open — and with `shifter_grab`
+/// that is its **exclusive** grab. Measured on his QXS-001: after *Disconnect* → *Connect* the
+/// shifter stayed grey, because the leftover reader still held the node, and the new one was refused
+/// with "held by another process" (which was this very thread). App restart cleared it, as ever.
+/// 100 ms is short enough to be invisible in a Disconnect and long enough to cost nothing.
+const READER_POLL_MS: std::os::raw::c_int = 100;
 
+/// Read key events off an open device until the device goes away **or the reader is told to stop**.
+///
+/// On its own thread by design. Two ways out, and both matter: a read error means the device went
+/// away (the remote slept, the link dropped — its event node went with it), and `stop` means the
+/// [`Remote`] that owns this reader let go of it and the node has to be closed *now* (see
+/// [`READER_POLL_MS`]). Dropping the receiver alone is not enough: `send` only fails on the next
+/// key press, which may never come.
+pub fn follow(
+    mut file: std::fs::File,
+    events: mpsc::Sender<KeyEvent>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    use std::io::Read;
+    use std::sync::atomic::Ordering;
+
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&file);
     let mut record = [0u8; EVENT_SIZE];
     loop {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        match wait_readable(fd, READER_POLL_MS) {
+            Ready::Yes => {}
+            // The device is gone: the node answers with a hangup or an error instead of data.
+            Ready::No => return,
+            Ready::Yet => continue,
+        }
         if file.read_exact(&mut record).is_err() {
             return;
         }
@@ -367,6 +393,56 @@ pub fn follow(mut file: std::fs::File, events: mpsc::Sender<KeyEvent>) {
             return;
         }
     }
+}
+
+/// What `poll` said about one descriptor.
+enum Ready {
+    /// Data to read.
+    Yes,
+    /// Nothing within the timeout.
+    Yet,
+    /// Hung up or in error — the device is gone.
+    No,
+}
+
+/// Wait up to `timeout_ms` for one descriptor to become readable.
+fn wait_readable(fd: std::os::raw::c_int, timeout_ms: std::os::raw::c_int) -> Ready {
+    #[repr(C)]
+    struct PollFd {
+        fd: std::os::raw::c_int,
+        events: std::os::raw::c_short,
+        revents: std::os::raw::c_short,
+    }
+    unsafe extern "C" {
+        fn poll(
+            fds: *mut PollFd,
+            nfds: std::os::raw::c_ulong,
+            timeout: std::os::raw::c_int,
+        ) -> std::os::raw::c_int;
+    }
+    const POLLIN: std::os::raw::c_short = 0x0001;
+    const POLLERR: std::os::raw::c_short = 0x0008;
+    const POLLHUP: std::os::raw::c_short = 0x0010;
+    const POLLNVAL: std::os::raw::c_short = 0x0020;
+
+    let mut descriptor = PollFd {
+        fd,
+        events: POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one valid `pollfd` for the call, and the fd is open for as long as `file` lives.
+    let result = unsafe { poll(&mut descriptor, 1, timeout_ms) };
+    if result < 0 {
+        // A descriptor that is not pollable cannot be read either.
+        return Ready::No;
+    }
+    if result == 0 {
+        return Ready::Yet;
+    }
+    if descriptor.revents & (POLLERR | POLLHUP | POLLNVAL) != 0 {
+        return Ready::No;
+    }
+    Ready::Yes
 }
 
 /// The handlebar remote, when the config names one — a device the **kernel** already reads.
@@ -401,6 +477,12 @@ pub struct Remote {
     /// When to look again. A look reads `/proc/bus/input/devices`, and the device can be gone for
     /// as long as its radio takes, so this is not free and not every frame.
     next_look: Option<std::time::Instant>,
+    /// Set when this `Remote` is let go: the reader thread closes the node with it, and with the
+    /// node goes its exclusive grab (see [`READER_POLL_MS`]).
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The thread that is reading. Joined on drop, so a *Connect* right after a *Disconnect* cannot
+    /// be refused by the grab this very reader is still holding.
+    reader: Option<std::thread::JoinHandle<()>>,
 }
 
 /// How often a lost remote is looked for again.
@@ -445,8 +527,10 @@ impl Remote {
             config.devices.shifter_up_key,
             config.devices.shifter_down_key
         );
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (sender, events) = std::sync::mpsc::channel();
-        std::thread::spawn(move || follow(file, sender));
+        let reader_stop = stop.clone();
+        let reader = std::thread::spawn(move || follow(file, sender, reader_stop));
         Some(Self {
             label,
             events,
@@ -456,6 +540,8 @@ impl Remote {
             exclusive,
             lost: false,
             next_look: None,
+            stop,
+            reader: Some(reader),
         })
     }
 
@@ -486,7 +572,11 @@ impl Remote {
             return;
         };
         let (sender, events) = std::sync::mpsc::channel();
-        std::thread::spawn(move || follow(file, sender));
+        let reader_stop = self.stop.clone();
+        let reader = std::thread::spawn(move || follow(file, sender, reader_stop));
+        // The thread this one replaces ended by itself (that is how the reader noticed the device
+        // was gone), so there is nothing to wait for.
+        self.reader = Some(reader);
         println!(
             "remote: {label} ({node}) is back - key {} up, key {} down",
             self.up, self.down
@@ -528,6 +618,25 @@ impl Remote {
             }
         }
         asked
+    }
+}
+
+impl Drop for Remote {
+    /// Let the reader go — and **wait for it**.
+    ///
+    /// The file lives on the reader's thread, so dropping the receiver alone only ends its loop when
+    /// the next key arrives (which may never come): the node would stay open, and with `shifter_grab`
+    /// its **exclusive** grab would stay with it. *Disconnect* → *Connect* then failed with "held by
+    /// another process" — the process being this one — and the shifter row stayed grey until the app
+    /// was restarted ("wird der Shifter nach disconnect nicht grün angezeigt/verbunden"). The wait is
+    /// at most one [`READER_POLL_MS`].
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering;
+
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
     }
 }
 
@@ -783,6 +892,8 @@ B: SND=6
             exclusive: false,
             lost: false,
             next_look: None,
+            stop: Default::default(),
+            reader: None,
         };
         let press = |code, state| crate::input::KeyEvent { code, state };
 
@@ -842,6 +953,8 @@ B: SND=6
             exclusive: false,
             lost: false,
             next_look: None,
+            stop: Default::default(),
+            reader: None,
         };
         sender
             .send(crate::input::KeyEvent {
@@ -884,6 +997,82 @@ B: SND=6
             crate::input::look_is_due(Some(now), now),
             "the moment it was scheduled for is due"
         );
+    }
+
+    /// A reader that is let go must close its node **now** — otherwise its exclusive grab outlives the
+    /// reader, and the next *Connect* is refused by it ("held by another process", its own). The drop
+    /// waits for the thread, so this test can assert the thread really ended.
+    #[test]
+    fn a_dropped_remote_ends_its_reader_thread() {
+        use std::os::fd::FromRawFd;
+
+        unsafe extern "C" {
+            fn pipe(fds: *mut std::os::raw::c_int) -> std::os::raw::c_int;
+        }
+        let mut fds = [0 as std::os::raw::c_int; 2];
+        // SAFETY: two integers for two descriptors, as `pipe(2)` fills them.
+        assert_eq!(unsafe { pipe(fds.as_mut_ptr()) }, 0);
+        let read = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+        // The far end stays open: nothing is ever written, so the reader sits in its wait — the state
+        // a real reader is in when the rider presses *Disconnect*.
+        let _write = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (sender, events) = std::sync::mpsc::channel();
+        let (ended, ended_rx) = std::sync::mpsc::channel();
+        let reader_stop = stop.clone();
+        let reader = std::thread::spawn(move || {
+            crate::input::follow(read, sender, reader_stop);
+            let _ = ended.send(());
+        });
+
+        let remote = Remote {
+            label: "QXS-001 Keyboard".into(),
+            events,
+            up: crate::input::VOLUME_UP,
+            down: crate::input::VOLUME_DOWN,
+            wanted: "qxs-001".into(),
+            exclusive: true,
+            lost: false,
+            next_look: None,
+            stop,
+            reader: Some(reader),
+        };
+        drop(remote);
+        assert!(
+            ended_rx.try_recv().is_ok(),
+            "the drop waited for the reader: its node (and its grab) is closed with it"
+        );
+    }
+
+    /// The wait a reader does, on a pipe standing in for a device: nothing yet is *not* a hangup, and
+    /// a hangup is not "nothing yet" — one means keep waiting, the other means the device is gone.
+    #[test]
+    fn a_reader_waits_and_notices_a_device_that_hangs_up() {
+        use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
+
+        unsafe extern "C" {
+            fn pipe(fds: *mut std::os::raw::c_int) -> std::os::raw::c_int;
+        }
+        let mut fds = [0 as std::os::raw::c_int; 2];
+        // SAFETY: two integers for two descriptors, as `pipe(2)` fills them.
+        assert_eq!(unsafe { pipe(fds.as_mut_ptr()) }, 0);
+        let read = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+        let write = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+
+        assert!(
+            matches!(
+                crate::input::wait_readable(read.as_raw_fd(), 20),
+                Ready::Yet
+            ),
+            "nothing written: the reader keeps waiting"
+        );
+        drop(write);
+        assert!(
+            matches!(crate::input::wait_readable(read.as_raw_fd(), 20), Ready::No),
+            "the far end went away: that is a hangup, not a timeout"
+        );
+        let _ = read.into_raw_fd();
     }
 
     /// Off unless a device is named: a ride must not change because a remote is lying on the desk.

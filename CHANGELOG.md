@@ -189,6 +189,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A reader is stopped when the screen lets go of it — and its exclusive grab with it.** Letting a
+  reader go only dropped its *receiver*, and the loop ends on that only when the next key arrives — the
+  **file** lives on the reader's thread, so the node stayed open, and with `shifter_grab` it stayed
+  **grabbed**. *Disconnect* → *Connect* was then refused with "held by another process" — the process
+  being the app itself — and the shifter row stayed grey until a restart (*"wird der Shifter nach
+  disconnect nicht grün angezeigt/verbunden"*). The reader now waits with a 100 ms `poll` and a stop
+  flag instead of a blocking read, and dropping it waits for the thread: the node, its grab and its
+  thread end in the moment of the disconnect. The settings page's key capture, which opens the node
+  exclusively for the same reason, is stopped the same way.
+- **"disconnected" does not stay under the foot any more.** The foot's line is a *state* and speaks
+  now; the word a *Disconnect* wrote was still standing there through the next connection
+  (*"unter dem Start ride - button bleibt noch 'disconnected' stehen"*). A connection that starts
+  clears it.
+
 - **A handlebar remote whose device is re-created is found again — and it says so when it is not.** The
   reader resolved `/dev/input/eventN` **once** per app start, and `follow()` returned **silently** on a
   read error. A Bluetooth keyboard that drops and reconnects comes back as a *new* node: the old handle

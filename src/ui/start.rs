@@ -561,6 +561,11 @@ impl StartScreen {
         if self.connected() {
             return;
         }
+        // The foot's line is a **state**, so it speaks now: *disconnected* was true a moment ago and
+        // is not what this screen is doing any more. It used to stay under *Start ride* through the
+        // next connection ("bleibt noch 'disconnected' stehen").
+        self.status = None;
+        self.status_is_error = false;
         // The remote is the app's from here on: one reader, one exclusive grab — and the ride later takes
         // that same reader over instead of opening a second one.
         if self.remote.is_none() {

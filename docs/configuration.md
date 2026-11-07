@@ -165,6 +165,11 @@ exists — silently, while the row still said *shifter*. It notices the end of i
 name (every two seconds at most, and the home screen repeats the search every five while Connect is up). No
 restart is needed, and a lost reader keeps its name in the row but loses the tick.
 
+And a reader is closed with the screen that opened it: the reader waits with a short `poll` rather than
+a blocking read, so *Disconnect* ends it — and with it the open node and the **exclusive grab** — in
+that moment. Before, the grab lived until the next key press, and a *Connect* straight after a
+*Disconnect* was refused by the app's own leftover reader ("held by another process").
+
 **Naming a remote turns the shells' own hunt off.** The app scans again by itself (three tries, ten
 seconds apart, only while nobody is pedalling) when no shifter has reported in — that is how a Click v2
 gets caught, since it sleeps until a paddle is tapped — but every one of those scans tears the running

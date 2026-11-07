@@ -76,6 +76,19 @@ struct Learn {
     direction: LearnDirection,
     events: std::sync::mpsc::Receiver<crate::input::KeyEvent>,
     started: std::time::Instant,
+    /// Let the reader go when the capture ends.
+    ///
+    /// The node is opened **exclusively** here (that is the point — the page waits for the remote's
+    /// own key), so a capture that is cancelled without a key press would keep the node open: the
+    /// reader thread only ends when the *next* key arrives, and until then every other reader is
+    /// refused with "held by another process". Same rule as [`crate::input::Remote`].
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for Learn {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// The page's state: the config as opened, the rider's edits, and what the last save said.
@@ -322,11 +335,14 @@ impl SettingsScreen {
         match crate::input::open(&node, true) {
             Ok(file) => {
                 let (sender, events) = std::sync::mpsc::channel();
-                std::thread::spawn(move || crate::input::follow(file, sender));
+                let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let reader_stop = stop.clone();
+                std::thread::spawn(move || crate::input::follow(file, sender, reader_stop));
                 self.learn = Some(Learn {
                     direction,
                     events,
                     started: std::time::Instant::now(),
+                    stop,
                 });
                 self.note(
                     format!(
@@ -2319,6 +2335,7 @@ mod tests {
             direction: LearnDirection::Up,
             events,
             started: std::time::Instant::now(),
+            stop: Default::default(),
         });
 
         // A held key repeats and a release is not a button: only the press counts, and the repeat
@@ -2368,6 +2385,7 @@ mod tests {
             direction: LearnDirection::Down,
             events,
             started: std::time::Instant::now() - LEARN_WINDOW,
+            stop: Default::default(),
         });
         page.poll_learn();
         assert!(page.learn.is_none(), "the capture ends itself");
