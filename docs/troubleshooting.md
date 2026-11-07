@@ -62,7 +62,9 @@ on purpose — a route half understood is a route the ride would be wrong on. Se
 
 ## Nothing arrives in Strava
 
-Five things, in this order — each one is what the app tells you if it is that:
+The setup itself (registering the API application, the callback domain, the config keys) is
+[Strava](strava.md) — if you have not done that yet, start there. What follows is what to check when it is set
+up and a ride still does not arrive; each point is what the app tells you if it is that:
 
 1. **Is the offer there at all?** The *Upload* button at the end of a row in the ride list (`h`). No
    button means `[strava] enabled = false`, or the row already says *Uploaded*. `client_id` and

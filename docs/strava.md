@@ -1,0 +1,132 @@
+# Strava
+
+A finished ride can be **uploaded to Strava** from its own row in the ride list, and it can be given a
+[picture of itself](card.md) to hang on the activity. Everything here is the one-time setup, the first
+upload, and the things that are easy to trip over.
+
+**The permission the app asks for is `activity:write` and nothing else.** No read scope, no athlete name, no
+list of activities — so the app cannot read anything back from Strava, and that is on purpose (it shapes what
+the app can and cannot do, see *What goes up, and what does not*).
+
+## What goes up, and what does not
+
+**Up:** the ride file the app wrote anyway (the TCX in `rides/`), under the activity name the box shows, with
+the activity marked as **ridden on a trainer**. The activity's *type* comes out of the file — a TCX saying
+`Sport="Biking"` becomes a ride — because the upload endpoint has no field for it.
+
+**Not up, and not configurable:** the unit, a description, and the **visibility** (your account's own default
+applies; the API cannot set it).
+
+**Nothing comes back.** The app holds no read permission, so it cannot show your name, list your activities or
+ask "is this ride already up there?". That question is answered two other ways: by the **marker in the ride's
+sidecar** (written only once Strava has confirmed the file became an activity) and by Strava's own answer
+`duplicate` to the upload (see *Tips*).
+
+## One-time setup
+
+### 1. A Strava account, and a subscription
+
+A Strava subscription is a **prerequisite for creating an API application** — that is Strava's rule, not this
+app's. Nothing else is needed: a new application starts in **single-player mode**, where only your own Strava
+account can authorise it, which is exactly what a personal uploader wants.
+
+### 2. Create the application
+
+Go to <https://www.strava.com/settings/api> and create an app. The form asks for a name, a category, a
+website, a description (and optionally a club); fill those with whatever you like — this app never shows them.
+**One field matters:**
+
+    Authorization Callback Domain:  127.0.0.1
+
+Strava's own guide puts it as *"change Authorization Callback Domain to localhost or any domain"* while you are
+building — `127.0.0.1` is that. Strava checks the **domain**; the port comes from the app, so
+`[strava] redirect_port` may be anything free. The browser comes back to
+`http://127.0.0.1:<redirect_port>/callback`, and the app has to be listening there at that moment.
+
+### 3. Put the two values into the config file
+
+On the "My API Application" page you now have a **Client ID** and a **Client Secret**. They go into your own
+config file — never into a commit, a note or a screenshot:
+
+```toml
+[strava]
+enabled = true          # offer the upload in the ride list
+client_id = "123456"    # from your API application
+client_secret = "…"     # the other half of the pair
+redirect_port = 8731    # the local port the browser comes back to
+```
+
+The file is `~/.config/rustbike/config.toml` (or whatever `--config` names), and the app writes it as a
+commented template on its first start. It holds a credential, so keep it to yourself: `chmod 600
+~/.config/rustbike/config.toml`. A key you leave out falls back to its default — `enabled` defaults to `true`.
+
+### 4. Nothing else — the first upload asks for the permission
+
+There is no separate "connect" step to do by hand. Pressing *Upload* on a ride is what asks: a browser opens on
+Strava's own page, you allow the upload, and the ride you pressed goes over on its own. The **token** the app
+gets then lives in `strava-token.json` in the app's data directory (`~/.local/share/rustbike` on Linux — see
+[Getting started](getting-started.md)), written `0600` at creation and renewed in place while an hour is left
+on the access token (Strava's access tokens last six hours). **Deleting that one file is how you
+disconnect.**
+
+## The first upload, step by step
+
+1. **Ride and finish a ride.** Only a *finished* ride is in the list — one that is still running has a journal
+   and no record yet, so it is not listed at all (`cargo run -- --history` says what is).
+2. **`h`** on the home screen opens the ride list. Every row ends in squares — **upload**, **picture**,
+   **delete** — each in a column of its own with the word over it.
+3. **Press the upload square.** A box names the ride in the row's own words and says what the activity will be
+   called; answer *Upload*. Nothing is handed over before that answer.
+4. **The first time, allow it in the browser.** The permission asked for is **`activity:write` and nothing
+   else**. The app is listening on the callback port while that page is open; allow it and the upload you
+   started continues by itself. If you decline, the app says so in its foot and nothing was uploaded.
+5. **Watch the foot.** One line tells the whole story: *Uploading …*, then *<ride> is on Strava (activity …)*.
+   Strava processes an upload **asynchronously** — the app polls `GET /uploads/{id}` until the file has become
+   an activity, and the ride is marked **only then**. A failed or interrupted upload therefore leaves the ride
+   exactly as it was and can simply be pressed again.
+6. **The row wears a tick** from then on, greyed out where its upload button was. That is the end of the offer:
+   a second upload of the same ride is exactly what the feature is not for.
+
+## Tips
+
+* **Nothing is uploaded twice.** A ride with the tick offers no upload. If the ride is *already* on Strava —
+  you put it up from the phone app, say — Strava answers **`duplicate`** and names the activity it kept. The
+  app adds that number and marks the ride; nothing was created a second time.
+* **The settings page reports the connection** (`c` → *Strava*): the switch that offers the upload, the client
+  id the app is registered as, and the state of the connection in three cases — *no API application yet*,
+  *not connected - the first upload opens the browser*, and a bare *connected*. The client id, the secret and
+  the token are **not** on that page, deliberately:
+  [the settings page](views/settings-page.md).
+* **The permission is a file, not a setting.** `strava-token.json` in the data directory, `0600`, renewed in
+  place (Strava rotates the refresh token on every renewal, and the app writes the new one down at once).
+  Backing up the data directory backs up the connection.
+* **Rate limits are per application**, and they are Strava's: by default **200 requests / 15 minutes and 2,000
+  a day**. One upload costs a handful of them — the status polls are two seconds apart and stop as soon as the
+  activity is ready — so this app stays far below the limit.
+* **The picture needs no Strava at all.** The API takes no media, so the app draws [a ride's card](card.md) as
+  a PNG and you drag it onto the activity — the row's **picture** square writes it and shows it in your file
+  manager, selected. Strava's own steps for the website are on that page.
+* **The unit is not part of the upload.** The file carries plain metric values, and Strava displays them in the
+  unit *your Strava account* is set to — while [the card](card.md) uses `[ui] units`. The two can disagree; a
+  file cannot carry a unit.
+
+## When it does not work
+
+**[Troubleshooting → *Nothing arrives in Strava*](troubleshooting.md#nothing-arrives-in-strava)** is the list
+of six things, in the order worth checking, each one paired with what the app says if it is that.
+
+Two setup traps that are nobody's failure list, because they are not failures:
+
+* **The browser never comes back.** The app has to be *listening* on `[strava] redirect_port` at that moment,
+  and the **Authorization Callback Domain** in your API application has to be `127.0.0.1`. A port another
+  program already holds is the usual reason the answer never arrives — change `redirect_port` and try again.
+* **You allowed something, but uploads still say *not connected*.** The grant has to be the upload scope;
+  deleting `strava-token.json` from the data directory and pressing upload again is the way to ask for it a
+  second time.
+
+## Where this is written up in the code
+
+The README's *Uploading a ride to Strava* is the account for whoever reads the code: the endpoint shape, the
+worker, and why "already uploaded?" cannot be asked. The
+[configuration page](configuration.md#strava-uploading-a-ride) has the keys, and
+[the history page](views/history.md) the row's squares.

@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **The manual has a [Strava page](docs/strava.md) for a rider rather than for whoever reads the code**: the
+  one-time setup step by step (a subscription is Strava's own prerequisite for an API application, the
+  application's one field that matters is the callback domain `127.0.0.1`, the two values go into `[strava]` in
+  a file of your own and nowhere else), the first upload with what the browser asks and what the foot says, and
+  the tips that are easy to miss — nothing is uploaded twice (Strava's own `duplicate` answer included), what
+  lands on Strava and what cannot, that the connection is a `0600` file whose deletion is how you disconnect,
+  and where the rate limits are. The pages that carried pieces of it
+  ([configuration](docs/configuration.md#strava-uploading-a-ride),
+  [troubleshooting](docs/troubleshooting.md#nothing-arrives-in-strava), [the card](docs/card.md)) now point at
+  it instead of repeating it.
+
 ## [0.9.0] - 2026-11-07
 
 ### Added

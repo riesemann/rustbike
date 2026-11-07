@@ -12,6 +12,9 @@ What the README is too short for, in the order a new rider meets it.
   training profiles.
 * **[Configuration](configuration.md)** — the configuration file: what each section is for,
   the keys a rider actually changes, and the app's two rules about that file.
+* **[Strava](strava.md)** — the whole story for a rider: registering the API application, the config keys, the
+  first upload step by step, the tips (nothing twice, what lands on Strava, rate limits), and what the app
+  deliberately cannot do.
 * **[A ride's card](card.md)** — the picture of a ride the app draws (the mark, the numbers, the route's
   profile), why Strava's API cannot take it, and how it lands on the activity.
 * **[Home Assistant](home-assistant.md)** — rustbike as an MQTT device: the entity list, what

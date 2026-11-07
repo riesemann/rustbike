@@ -6,7 +6,8 @@ Strava **by hand**.
 
 **The quick way:** the **picture square** in the ride's row (`h` for the ride list) writes the card and shows
 it in your file manager, **selected** — so the next gesture is a drag onto the activity. It needs no Strava and
-no account, and it asks nothing: nothing is changed and nothing leaves the machine.
+no account, and it asks nothing: nothing is changed and nothing leaves the machine. (Uploading a ride at all —
+the API application, the permission, the first upload — is [Strava](strava.md).)
 
     cargo run -- --card ride-1794074007
 

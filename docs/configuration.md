@@ -124,6 +124,9 @@ also holds the Bluetooth link while it polls, which is exactly what a fan of thi
 
 ### `[strava]`, uploading a ride
 
+Registering the API application and getting these values is the manual's [Strava](strava.md) page, step by
+step; what is here is what each key does.
+
 The app can hand a finished ride to Strava — one ride at a time, from its row in the ride list
 (`h`), after a box that names it. Only the **upload** is used: the permission asked for is
 `activity:write`, and no read scope at all, so the app never reads anything back from your account.

@@ -749,6 +749,9 @@ hand. Drawn with the face and the colour ramp the app already carries (the strip
 same 180 columns of ridden distance), and drawn **here** rather than in a screen, so the picture is testable
 without a window — a test renders a card and holds its pixels. See [A ride's card](docs/card.md).
 
+For a rider rather than for whoever reads the code, the manual has a [Strava page](docs/strava.md): the
+one-time setup step by step, the first upload, the tips, and what the app deliberately cannot do.
+
 The token is a file and not a config key: `<data_dir>/strava-token.json`, written `0600` at creation
 (`the_token_file_belongs_to_its_owner`), renewed while an hour is still left on the access token, and the
 rotated refresh token written down at once — Strava invalidates the old one with every renewal. Deleting
