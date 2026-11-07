@@ -1,379 +1,192 @@
-//! The pictogram in front of a choice on the home screen: one per surface, one per view.
+//! The pictograms of the app: **which glyph stands for what**.
 //!
-//! **Painted, and not a font, not an image.** egui's default font set has no glyph for a road, a stone or a
-//! mountain — the same reason the route marker and the glider's triangle are shapes — and an SVG would drag
-//! a whole vector rasterizer (`resvg`, seven crates) into the binary to draw seven lines. A drawing also
-//! takes its size and its colour from the chip it stands in, and stays sharp at every `text_scale`.
+//! One file names every mark the app draws, so "the pictogram of a surface" has exactly one answer and
+//! a new button cannot invent a second one for the same idea.
 //!
-//! Two rules the set follows, both because a chip's icon is about eighteen pixels tall:
+//! **A font, not a drawing.** Until 2026-11-07 these were seven shapes painted into their widgets (a
+//! road band, a scatter of stones, a mountain profile, a pin, a distance bar, an arcade floor, a
+//! glider's triangle) — the reason being that egui's own fonts have no glyph for any of them. They were
+//! replaced by Material Symbols: a TTF that egui lays out as an **atom beside the label**, because the
+//! drawn set standing next to a designed one is two styles on one row, and the row that mixed them was
+//! already there. The honest cost is in the README — the face is ~1.5 MB in the binary for the marks
+//! the app uses, and it has no glyph for stones, a glider or an arcade floor, so those three are the
+//! *nearest* glyph rather than a drawing of the thing.
 //!
-//! * **A silhouette, not detail.** At that size a reader sees the outline, not the lines inside it. So the
-//!   three surfaces are a road band, a scatter of stones and a mountain profile, and no two of the seven
-//!   share a silhouette — which is also the test that guards the set.
-//! * **One colour, and it comes from the chip.** Nothing here has a colour of its own: the ink is handed in
-//!   by [`super::style::chip`], which takes it from egui's own button visuals — the ink the chip's *label*
-//!   is drawn in, whatever style that page runs under — and a chip that cannot be pressed is faded along
-//!   with the drawing inside it.
+//! A glyph obeys the same two rules a drawing did: it is **one colour**, taken from the widget it
+//! stands in (egui's own text ink — nothing here has a tone of its own), and it **fades with a disabled
+//! widget** for free, because egui fades the whole painter.
 //!
-//! Geometry is written in the icon's own square — `(0, 0)` its top left, `(1, 1)` its bottom right — with
-//! the pen width as a share of the side, so one drawing serves every size.
+//! The face is registered once, on the context the window draws into ([`crate::main`]). A context
+//! without it draws the codepoint as a hole — which is why the headless harnesses assert on labels.
 
-use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke};
+use egui_material_icons::MaterialIcon;
+use egui_material_icons::icons;
 
 use crate::config::{SurfaceKind, View};
 
-/// The pen width of a drawing, as a share of the icon's side.
-const LINE: f32 = 0.085;
-/// The floor under it: a pen that scales with the box would thin out to nothing at a small `text_scale`,
-/// and an icon that is one pixel of grey is not an icon.
-const LINE_LEAST: f32 = 1.0;
-
-/// The pictogram of a **surface**, into `rect` and in the `ink` of the chip it stands in.
-pub fn surface(painter: &Painter, rect: Rect, ink: Color32, kind: SurfaceKind) {
-    let ink = Ink::new(painter, rect, ink);
+/// The pictogram of a **surface**.
+///
+/// Chosen by what the thing *is* rather than by metaphor: a made road, a scatter of loose grain, a
+/// mountain profile. On the Mockingbird row the three must read apart at ~18 px — `road`, `grain` and
+/// `terrain` share no silhouette (and no codepoint: the test checks it).
+pub fn surface(kind: SurfaceKind) -> MaterialIcon {
     match kind {
-        SurfaceKind::Street => street(&ink),
-        SurfaceKind::Gravel => gravel(&ink),
-        SurfaceKind::Mtb => mtb(&ink),
+        SurfaceKind::Street => icons::ICON_ROAD,
+        SurfaceKind::Gravel => icons::ICON_GRAIN,
+        SurfaceKind::Mtb => icons::ICON_TERRAIN,
     }
 }
 
-/// The pictogram of a **view**, in the same square and the same ink as [`surface`].
-pub fn view(painter: &Painter, rect: Rect, ink: Color32, view: View) {
-    let ink = Ink::new(painter, rect, ink);
+/// The pictogram of a **view**: the four ways the ride can be watched.
+///
+/// A pin for the map, a ruler for the distance line, a circuit for the arcade floor, a canopy for the
+/// glider. The glider's is deliberately its *activity* (paragliding) rather than a bird: the view was
+/// renamed from "Bird" to "Glider", and a bird would be the old name drawn again.
+pub fn view(view: View) -> MaterialIcon {
     match view {
-        View::Map => pin(&ink),
-        View::Line => distance(&ink),
-        View::Arcade => arcade(&ink),
-        View::Glider => glider(&ink),
+        View::Map => icons::ICON_PIN_DROP,
+        View::Line => icons::ICON_STRAIGHTEN,
+        View::Arcade => icons::ICON_SPORTS_MOTORSPORTS,
+        View::Glider => icons::ICON_PARAGLIDING,
     }
 }
 
-/// A road: two edges with a broken centre line between them — the made surface.
-fn street(ink: &Ink) {
-    ink.line((0.08, 0.24), (0.92, 0.24));
-    ink.line((0.08, 0.76), (0.92, 0.76));
-    for x in [0.18_f32, 0.44, 0.70] {
-        ink.line((x, 0.50), (x + 0.14, 0.50));
-    }
-}
+/// The ride itself: **Start ride**, and the way into a route.
+pub const RIDE: MaterialIcon = icons::ICON_PLAY_ARROW;
 
-/// Gravel: loose stones of different sizes. A scatter reads as "not made" at a glance, where any texture
-/// drawn inside a band would be a smudge at this size.
-fn gravel(ink: &Ink) {
-    for (x, y, radius) in [
-        (0.26, 0.32, 0.115),
-        (0.57, 0.25, 0.080),
-        (0.79, 0.42, 0.120),
-        (0.37, 0.63, 0.100),
-        (0.66, 0.72, 0.075),
-        (0.17, 0.57, 0.065),
-        (0.86, 0.66, 0.060),
-    ] {
-        ink.disc((x, y), radius);
-    }
-}
+/// Waking the hardware — and letting it go again. The same mark, struck through, so a button that
+/// changes its name does not change its meaning.
+pub const CONNECT: MaterialIcon = icons::ICON_BLUETOOTH;
+pub const DISCONNECT: MaterialIcon = icons::ICON_BLUETOOTH_DISABLED;
 
-/// MTB: two peaks with a valley between them — terrain, as the profile line this app already draws for a
-/// route. Deliberately **not** one triangle: that is the glider's silhouette.
-fn mtb(ink: &Ink) {
-    ink.polyline(&[
-        (0.05, 0.86),
-        (0.30, 0.32),
-        (0.48, 0.60),
-        (0.70, 0.20),
-        (0.95, 0.86),
-    ]);
-}
+/// The settings page — the app's own constants, not this ride's.
+pub const CONFIG: MaterialIcon = icons::ICON_TUNE;
 
-/// The map: a **filled** pin — a head with the point below it, the one glyph that reads as "a place" at any
-/// size. Filled rather than drawn, because at chip size an outline of this shape is a smudge where a solid
-/// silhouette is a pin; the two shapes meet on the circle's own 45° tangents, so the head and the point are
-/// one form and not a circle with a triangle stuck under it.
-fn pin(ink: &Ink) {
-    const HEAD: (f32, f32) = (0.5, 0.38);
-    const RADIUS: f32 = 0.23;
-    ink.disc(HEAD, RADIUS);
-    let flank = RADIUS * 0.707;
-    ink.solid(&[
-        (HEAD.0 - flank, HEAD.1 + flank),
-        (HEAD.0 + flank, HEAD.1 + flank),
-        (0.5, 0.90),
-    ]);
-}
+/// Leaving the app.
+pub const QUIT: MaterialIcon = icons::ICON_LOGOUT;
 
-/// The distance bar: the ride as one line with its kilometres on it, and the finish at the end of it.
-fn distance(ink: &Ink) {
-    ink.line((0.08, 0.60), (0.70, 0.60));
-    for x in [0.28_f32, 0.48] {
-        ink.line((x, 0.44), (x, 0.76));
-    }
-    ink.line((0.74, 0.14), (0.74, 0.88));
-    ink.solid(&[(0.74, 0.16), (0.74, 0.44), (0.94, 0.30)]);
-}
+/// The gallery of recorded rides.
+pub const HISTORY: MaterialIcon = icons::ICON_HISTORY;
 
-/// The arcade floor: the road running out of the picture to its vanishing point, with the sun on the horizon.
-fn arcade(ink: &Ink) {
-    ink.line((0.06, 0.47), (0.94, 0.47));
-    ink.disc((0.5, 0.28), 0.130);
-    ink.line((0.08, 0.90), (0.5, 0.47));
-    ink.line((0.92, 0.90), (0.5, 0.47));
-}
+/// A route from a **file** (a GPX the rider imported) — as opposed to a built-in session.
+pub const ROUTE_FILE: MaterialIcon = icons::ICON_ROUTE;
 
-/// The glider: the view's own triangle, nose tipped up by a climb — the reference is still the best pictogram.
-fn glider(ink: &Ink) {
-    ink.solid(&[(0.86, 0.42), (0.14, 0.265), (0.14, 0.735)]);
-}
+/// A **built-in session**: a stretch of road the app generates, ridden for its metres.
+pub const SESSION: MaterialIcon = icons::ICON_TIMER;
 
-/// A painter, the square it draws in, and the pen: everything a drawing here needs.
-struct Ink<'a> {
-    painter: &'a Painter,
-    rect: Rect,
-    ink: Color32,
-    pen: f32,
-}
+/// Deleting the row the marker is on.
+pub const DELETE: MaterialIcon = icons::ICON_DELETE;
 
-impl<'a> Ink<'a> {
-    fn new(painter: &'a Painter, rect: Rect, ink: Color32) -> Self {
-        let side = rect.width().min(rect.height());
-        Self {
-            painter,
-            rect,
-            ink,
-            pen: (side * LINE).max(LINE_LEAST),
-        }
-    }
+/// Taking the row the marker is on as the one this ride is set up from.
+pub const CHOOSE: MaterialIcon = icons::ICON_CHEVRON_RIGHT;
 
-    /// A point of the drawing: `(0, 0)` top left, `(1, 1)` bottom right of the icon's square.
-    fn at(&self, x: f32, y: f32) -> Pos2 {
-        egui::pos2(
-            self.rect.left() + self.rect.width() * x,
-            self.rect.top() + self.rect.height() * y,
-        )
-    }
+/// The way out of a screen, back to where the rider came from.
+pub const BACK: MaterialIcon = icons::ICON_ARROW_BACK;
 
-    /// The side of the square, for the radii that are shares of it.
-    fn side(&self) -> f32 {
-        self.rect.width().min(self.rect.height())
-    }
+/// Writing the page's changes into the file.
+pub const SAVE: MaterialIcon = icons::ICON_SAVE;
 
-    fn line(&self, from: (f32, f32), to: (f32, f32)) {
-        self.painter.line_segment(
-            [self.at(from.0, from.1), self.at(to.0, to.1)],
-            Stroke::new(self.pen, self.ink),
-        );
-    }
+/// Importing route files through the desktop's own dialog.
+pub const IMPORT: MaterialIcon = icons::ICON_FILE_OPEN;
 
-    /// An **open** run of lines. Open on purpose: the mountain outline is not a convex polygon, and
-    /// `Shape::convex_polygon` would draw a shape it is not.
-    fn polyline(&self, points: &[(f32, f32)]) {
-        let points: Vec<Pos2> = points.iter().map(|(x, y)| self.at(*x, *y)).collect();
-        self.painter
-            .add(Shape::line(points, Stroke::new(self.pen, self.ink)));
-    }
+/// The compact HUD's way back to the full ride view.
+pub const FULL_VIEW: MaterialIcon = icons::ICON_FULLSCREEN;
 
-    /// A filled disc: the eye finds a dot at a size where a line is already a smudge.
-    fn disc(&self, at: (f32, f32), radius: f32) {
-        self.painter
-            .circle_filled(self.at(at.0, at.1), self.side() * radius, self.ink);
-    }
+/// Writing a finished ride out into the rider's files.
+pub const EXPORT: MaterialIcon = icons::ICON_DOWNLOAD;
 
-    /// A filled shape — the two drawings that are solid rather than drawn (the flag, the glider).
-    fn solid(&self, points: &[(f32, f32)]) {
-        self.painter.add(Shape::convex_polygon(
-            points.iter().map(|(x, y)| self.at(*x, *y)).collect(),
-            self.ink,
-            Stroke::NONE,
-        ));
-    }
-}
+/// A link that is gone.
+pub const LINK_OFF: MaterialIcon = icons::ICON_LINK_OFF;
+
+/// A successful answer, where [[`crate::ui::style`]]'s tick used to be painted by hand.
+pub const OK: MaterialIcon = icons::ICON_CHECK;
+
+/// A refused answer, where the painted cross used to be.
+pub const FAILED: MaterialIcon = icons::ICON_CLOSE;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The box of an ordinary chip icon, in points: a `CONTROL_PT` (18) chip at `text_scale` 1.
-    const SIDE: f32 = 18.0;
-    /// An ink that is none of the theme's tones: what is under test is the drawing, not the colour it arrives
-    /// in.
-    const INK: Color32 = Color32::from_rgb(0, 240, 255);
-
-    /// The seven drawings, by the name the config and the chips use them with.
-    fn the_seven() -> Vec<&'static str> {
-        SurfaceKind::ALL
-            .iter()
-            .map(|kind| kind.as_str())
-            .chain(View::ALL.iter().map(|view| view.as_str()))
-            .collect()
-    }
-
-    /// Draw one of the seven by name.
-    fn draw(name: &str, painter: &Painter, rect: Rect, ink: Color32) {
-        if let Some(kind) = SurfaceKind::ALL
-            .into_iter()
-            .find(|kind| kind.as_str() == name)
-        {
-            surface(painter, rect, ink, kind);
-        } else if let Some(only) = View::ALL.into_iter().find(|view| view.as_str() == name) {
-            view(painter, rect, ink, only);
-        } else {
-            panic!("no drawing is named {name}");
+    /// Every mark the app names, by the thing it marks — the table a swap has to be seen in.
+    fn the_marks() -> Vec<(&'static str, MaterialIcon)> {
+        let mut marks = vec![
+            ("ride", RIDE),
+            ("connect", CONNECT),
+            ("disconnect", DISCONNECT),
+            ("config", CONFIG),
+            ("quit", QUIT),
+            ("history", HISTORY),
+            ("delete", DELETE),
+            ("choose", CHOOSE),
+            ("back", BACK),
+            ("save", SAVE),
+            ("import", IMPORT),
+            ("full view", FULL_VIEW),
+            ("link off", LINK_OFF),
+            ("ok", OK),
+            ("failed", FAILED),
+        ];
+        for kind in SurfaceKind::ALL {
+            marks.push((kind.as_str(), surface(kind)));
         }
-    }
-
-    /// Draw one of the seven on its own, and hand back the box it was given and what it painted.
-    fn painted_at(name: &str, side: f32) -> (Rect, Vec<Shape>) {
-        let ctx = egui::Context::default();
-        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 200.0));
-        let mut boxed = Rect::NOTHING;
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(area),
-                ..Default::default()
-            },
-            |ui| {
-                let rect = Rect::from_center_size(area.center(), egui::vec2(side, side));
-                boxed = rect;
-                draw(name, ui.painter(), rect, INK);
-            },
-        );
-        output.textures_delta.clear();
-        let shapes = output
-            .shapes
-            .into_iter()
-            .map(|clipped| clipped.shape)
-            .collect();
-        (boxed, shapes)
-    }
-
-    fn painted(name: &str) -> (Rect, Vec<Shape>) {
-        painted_at(name, SIDE)
-    }
-
-    /// The colour a shape was drawn in.
-    fn colour_of(shape: &Shape) -> Option<Color32> {
-        /// A path carries its stroke colour as a [`egui::epaint::ColorMode`], because a path can be stroked
-        /// with a gradient; these drawings only ever stroke in one solid colour.
-        fn solid(mode: &egui::epaint::ColorMode) -> Option<Color32> {
-            match mode {
-                egui::epaint::ColorMode::Solid(colour) => Some(*colour),
-                _ => None,
-            }
+        for only in View::ALL {
+            marks.push((only.as_str(), view(only)));
         }
-        match shape {
-            Shape::Circle(circle) if circle.fill != Color32::TRANSPARENT => Some(circle.fill),
-            Shape::Circle(circle) => Some(circle.stroke.color),
-            Shape::LineSegment { stroke, .. } => Some(stroke.color),
-            Shape::Path(path) if path.fill != Color32::TRANSPARENT => Some(path.fill),
-            Shape::Path(path) => solid(&path.stroke.color),
-            _ => None,
-        }
+        marks
     }
 
-    /// What every drawing has to do, whether it is a surface or a view: leave a mark in the colour it was
-    /// handed, stay inside the square it was given, and reach into most of that square — an icon is a drawing
-    /// that fills its box, not a mark in one corner.
+    /// No two marks share a **glyph**. Checked by codepoint and not by name, and that is the whole
+    /// point: 176 of the set's 3672 names are aliases of another codepoint (`terrain` and `landscape`
+    /// are both `e564`), so a row built by picking two friendly-looking names can end up with the same
+    /// picture twice while the code reads as if it were two.
     #[test]
-    fn every_drawing_fills_its_box_and_wears_the_ink_it_was_handed() {
-        for name in the_seven() {
-            let (rect, shapes) = painted(name);
-            assert!(!shapes.is_empty(), "{name} paints nothing at all");
-            let covered = shapes.iter().fold(Rect::NOTHING, |all, shape| {
-                all.union(shape.visual_bounding_rect())
-            });
-            assert!(
-                covered.width() >= SIDE * 0.4 && covered.height() >= SIDE * 0.4,
-                "{name} is a mark in a corner rather than a drawing: {covered:?}"
-            );
-            for shape in &shapes {
-                assert_eq!(
-                    colour_of(shape),
-                    Some(INK),
-                    "{name} was drawn in a colour of its own: {shape:?}"
-                );
-                let drawn = shape.visual_bounding_rect();
-                // Half a pen of slack, and no more: the outline itself has to be inside the box, or a chip
-                // would paint over its own edge.
-                assert!(
-                    rect.expand(LINE_LEAST / 2.0).contains_rect(drawn),
-                    "{name} draws outside its box: {drawn:?} in {rect:?}"
+    fn no_two_marks_share_a_glyph() {
+        let marks = the_marks();
+        for (index, (name, mark)) in marks.iter().enumerate() {
+            for (other, theirs) in marks.iter().skip(index + 1) {
+                assert_ne!(
+                    mark.codepoint, theirs.codepoint,
+                    "{name} and {other} are the same glyph ({}), only named differently",
+                    mark.codepoint
                 );
             }
         }
     }
 
-    /// No two of the seven share a silhouette — the one property that makes them worth having at eighteen
-    /// pixels, and the one a copy-paste mistake destroys silently.
+    /// The seven the two rows of the home screen are built from keep the codepoints they were chosen
+    /// for — a swap here is a silent look change, so it is written down (the values are the ones in
+    /// `egui_material_icons` 0.8's own `.codepoints` file).
     #[test]
-    fn no_two_drawings_are_the_same() {
-        let mut seen: Vec<(String, String)> = Vec::new();
-        for name in the_seven() {
-            let (_, shapes) = painted(name);
-            let drawing = format!("{shapes:?}");
-            for (other, form) in &seen {
-                assert!(form != &drawing, "{name} is drawn exactly like {other}");
-            }
-            // A drawing that filled its whole box would read as a plate rather than as a pictogram.
-            let covered = shapes.iter().fold(Rect::NOTHING, |all, shape| {
-                all.union(shape.visual_bounding_rect())
-            });
-            assert!(
-                covered.width() < SIDE && covered.height() < SIDE,
-                "{name} fills its whole box: {covered:?}"
-            );
-            seen.push((name.to_string(), drawing));
-        }
-    }
-
-    /// The drawing follows the box it is given, because the box follows `text_scale`: same shape, twice the
-    /// size, twice the drawing.
-    #[test]
-    fn a_drawing_grows_with_its_box() {
-        for name in the_seven() {
-            let (small, small_shapes) = painted_at(name, SIDE);
-            let (large, large_shapes) = painted_at(name, SIDE * 2.0);
-            assert!(
-                (large.width() / small.width() - 2.0).abs() < 0.001,
-                "{name} was not asked for twice the box"
-            );
-            let spread = |shapes: &[Shape]| {
-                shapes
-                    .iter()
-                    .fold(Rect::NOTHING, |all, shape| {
-                        all.union(shape.visual_bounding_rect())
-                    })
-                    .width()
-            };
-            let ratio = spread(&large_shapes) / spread(&small_shapes);
-            assert!(
-                (ratio - 2.0).abs() < 0.15,
-                "{name} does not scale with its box: {ratio} of twice the size"
-            );
-        }
-    }
-
-    /// The three surfaces are told apart by their silhouette at chip size, and so are the four views: this
-    /// walks the pairings a rider sees in one row and asks that no two of them cover the same shape.
-    #[test]
-    fn the_three_surfaces_and_the_four_views_each_look_different() {
-        for row in [
-            SurfaceKind::ALL
-                .iter()
-                .map(|k| k.as_str())
-                .collect::<Vec<_>>(),
-            View::ALL.iter().map(|v| v.as_str()).collect::<Vec<_>>(),
+    fn the_two_rows_keep_their_glyphs() {
+        for (mark, codepoint) in [
+            (surface(SurfaceKind::Street), "\u{f472}"),
+            (surface(SurfaceKind::Gravel), "\u{e3ea}"),
+            (surface(SurfaceKind::Mtb), "\u{e564}"),
+            (view(View::Map), "\u{e55e}"),
+            (view(View::Line), "\u{e41c}"),
+            (view(View::Arcade), "\u{ea2d}"),
+            (view(View::Glider), "\u{e50f}"),
         ] {
-            for (index, name) in row.iter().enumerate() {
-                let (_, mine) = painted(name);
-                for other in row.iter().skip(index + 1) {
-                    let (_, theirs) = painted(other);
-                    assert_ne!(
-                        format!("{mine:?}"),
-                        format!("{theirs:?}"),
-                        "{name} and {other} are in the same row and drawn the same way"
-                    );
-                }
-            }
+            assert_eq!(
+                mark.codepoint, codepoint,
+                "the glyph of one of the seven moved: {mark:?}"
+            );
+        }
+    }
+
+    /// A glyph is a glyph: the codepoint is one character from the face's private area, never ordinary
+    /// text (an icon that typed as `R` would be a letter in a button).
+    #[test]
+    fn every_mark_is_one_character_outside_plain_text() {
+        for (name, mark) in the_marks() {
+            let chars: Vec<char> = mark.codepoint.chars().collect();
+            assert_eq!(chars.len(), 1, "{name} is not one character: {mark:?}");
+            let code = chars[0] as u32;
+            assert!(
+                (0xE000..=0xF8FF).contains(&code),
+                "{name} is not from the icon face's private area: {code:04X}"
+            );
         }
     }
 }

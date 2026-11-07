@@ -186,7 +186,13 @@ fn run_gui(config: Config, options: rustbike::app::Options) -> Result<()> {
     eframe::run_native(
         "rustbike",
         native,
-        Box::new(move |_cc| Ok(Box::new(rustbike::app::Root::new(config, options)))),
+        Box::new(move |cc| {
+            // The buttons' and the choice rows' pictograms are glyphs of this face, and it has to be in
+            // the atlas before the first frame — a call during a frame is too late (see
+            // [`rustbike::ui::style::register_icon_face`]).
+            rustbike::ui::style::register_icon_face(&cc.egui_ctx);
+            Ok(Box::new(rustbike::app::Root::new(config, options)))
+        }),
     )
     .map_err(|err| anyhow::anyhow!("failed to start the window: {err}"))
 }

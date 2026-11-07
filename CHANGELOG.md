@@ -65,6 +65,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Every button carries a mark, and the seven drawn pictograms are gone.** The app now brings Material
+  Symbols as a **font** (`egui_material_icons`, the project's second new dependency) and lays its glyphs out
+  as an atom beside each button's name: *Start ride*, *Connect*/*Disconnect*, *Config*, *Quit*, *History*,
+  *Real route* / *Virtual route*, *Choose*, *Delete*, *Back*, *Save*, *Import*, *Export* and the HUD's
+  *Full view* all carry one, with a **light padding** between mark and name (egui's own gap is the gap of a
+  checkbox and its label; a button's mark stands a little further off). The box of a dialog keeps its two
+  words bare on purpose: *Keep* and *Delete* are a sentence's two answers, and a tick beside one of them
+  would say which answer is "good".
+- **The two choice rows are normal buttons now**, the same widget as the settings page's switches
+  (`Button::new(..).selected(..)`, framed in both states, the chosen one on the amber) instead of
+  hand-built chips — so "pick one of these" looks the same on the home screen as in the config, and the
+  app has one kind of selectable control instead of two. The seven hand-painted shapes (a road band, a
+  scatter of stones, a mountain profile, a pin, a distance bar, an arcade floor, a glider's triangle) are
+  replaced by glyphs of the same set.
+  The honest cost, measured: **+1.5 MB in the binary** (the filled face is 1.54 MB for the marks the app
+  draws), and the set has **no glyph for stones, a glider or an arcade floor** — those three are the
+  nearest glyph, not a drawing of the thing. What that buys: the whole app in one icon language, and 3672
+  glyphs where seven drawings were.
+  One trap paid for on the way: epaint does not draw a hole for a font family it does not know, it
+  **panics** — and the family has to be registered **before a context's first frame**, so a widget cannot
+  do it lazily while it draws. The face is installed in `main` for the window and by
+  `style::headless_context()` for every test harness (all 90 of them go through that one function now).
+
 - **The Connect button lives in the connection column.** It used to be the first thing in the foot, beside
   *Start ride*, with the verdict (*ready*, or *waiting for the trainer*) trailing it — a switch for the
   hardware in the strip that is about the page. It stands on the right now, in the column of the devices it

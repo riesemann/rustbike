@@ -633,17 +633,23 @@ offered. The Connect button reads *Disconnect* while a session is up, and gives 
 route handed in on the command line (`rustbike route.gpx`) connects on its way into the ride, because
 there is no screen to press it on.
 
-The **surface** and **view** rows carry a **pictogram** in front of each name — a road, a scatter of stones
-and a mountain profile for the three surfaces, a pin, a distance bar, the arcade floor and the glider
-itself for the four views — plus a **light edge** round each chip, in the ink of its own label, and more air
-between two chips than between the controls of a form. They are **painted, not images**: egui's default
-fonts have no glyph for any of them (the same reason the route marker and the glider are shapes), an SVG
-would pull a vector rasterizer into the binary to draw seven lines, and a drawing takes its size and its
-colour from the chip it stands in — so it stays sharp at every `text_scale`, wears the ink of the chip's own
-label, and fades with a chip that cannot be pressed. (The edge is the app's own, because egui's selectable
-button paints no frame at all while it is not selected.) The **label is written smaller than the box it
-sits in** while the box keeps the measure of a control, and the map's **pin is filled** rather than
-outlined — at chip size an outline of that shape is a smudge.
+The **surface** and **view** rows are **buttons** — the same control the settings page's switches are
+(`Button::new(..).selected(..)`, framed in both states, the chosen one on the amber) — and each carries a
+**pictogram** in front of its name: a road, a grain scatter and a mountain profile for the three surfaces,
+a pin, a ruler, a circuit and a canopy for the four views. Between the two there is a **light padding**
+(a little more than the gap egui gives a checkbox and its label), so a mark reads as a mark and not as
+half a word.
+
+The marks are **glyphs** — `egui_material_icons` brings Material Symbols as a font egui lays out as an atom
+beside the label — and that replaced seven hand-painted shapes on 2026-11-07. Why: a drawn set standing
+next to a designed one is two styles on one row, and the row that mixed them was already there. The honest
+cost is the face: **~1.5 MB in the binary** for the marks the app uses, and the set has no glyph for
+stones, a glider or an arcade floor, so those three are the *nearest* glyph rather than a drawing of the
+thing. What the font buys is the rest of the app: every button now carries a mark from the same set, which
+a small drawing module could never have offered.
+
+(The hand-painted route marker and the glider's triangle are still shapes — they are **marks of the data**,
+not pictures of a button.)
 
 Two decisions belong before a ride rather than inside it — **which route**, and **what you are riding it
 on** — and this is where both are made. Nothing is ridden off this screen by being *highlighted*: a route

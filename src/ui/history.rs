@@ -513,9 +513,10 @@ impl HistoryScreen {
                         // the route the rider is about to ride, and the ride itself is started on the
                         // home screen (which asks first).
                         pick = crate::ui::style::shortcut(
-                            crate::ui::style::action_button(
+                            crate::ui::style::action_button_with_icon(
                                 ui,
                                 !self.rows.is_empty(),
+                                crate::ui::icons::CHOOSE,
                                 "Choose",
                                 scale,
                             ),
@@ -527,12 +528,13 @@ impl HistoryScreen {
                         // amber plate — the amber one is the page's own action, and a delete is a question
                         // before it is an action (the box is the page's, [`HistoryAction::Delete`]).
                         delete = crate::ui::style::shortcut(
-                            crate::ui::style::button_enabled(
+                            crate::ui::style::button_enabled_with_icon(
                                 ui,
                                 !self.rows.is_empty(),
                                 crate::ui::style::Variant::Secondary,
-                                egui::RichText::new("Delete")
-                                    .size(crate::ui::style::CONTROL_PT * scale),
+                                crate::ui::icons::DELETE,
+                                "Delete",
+                                crate::ui::style::CONTROL_PT * scale,
                             ),
                             "d",
                             scale,
@@ -706,7 +708,7 @@ mod tests {
         let (config, _) = two_rides("caption");
         let mut screen = HistoryScreen::new();
         screen.load(&config, &config.data_dir().join("rides"));
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let _ = frame(&ctx, &mut screen, &config, true, vec![]);
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let all = texts(&shapes);
@@ -830,7 +832,7 @@ mod tests {
         screen.load(&config, &config.data_dir().join("rides"));
         assert_eq!(screen.rides(), 2, "both sidecars are read");
         let (shapes, _) = frame(
-            &egui::Context::default(),
+            &crate::ui::style::headless_context(),
             &mut screen,
             &config,
             false,
@@ -919,7 +921,7 @@ mod tests {
 
         let scale = config.ui.text_scale.clamp(0.6, 4.0);
         let (shapes, _) = frame(
-            &egui::Context::default(),
+            &crate::ui::style::headless_context(),
             &mut screen,
             &config,
             false,
@@ -948,7 +950,7 @@ mod tests {
         let mut screen = HistoryScreen::new();
         screen.load(&empty, &empty.data_dir().join("rides"));
         let (shapes, _) = frame(
-            &egui::Context::default(),
+            &crate::ui::style::headless_context(),
             &mut screen,
             &empty,
             false,
@@ -988,7 +990,7 @@ mod tests {
         // The first frame is laid out with the foot of the page unmeasured — egui sizes a panel from the
         // height it had last frame — so the list asks for the frame that settles it instead of leaving the
         // buttons outside the window. That request is the fix for the report, so it is asserted.
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let (_, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         assert!(
             ctx.has_requested_repaint(),
@@ -1112,7 +1114,7 @@ mod tests {
         width: f32,
     ) -> (Vec<egui::epaint::ClippedShape>, HistoryAction) {
         let mut action = HistoryAction::None;
-        let mut output = egui::Context::default().run_ui(
+        let mut output = crate::ui::style::headless_context().run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 900.0))),
                 ..Default::default()
@@ -1133,7 +1135,7 @@ mod tests {
         let (config, built_in) = two_rides("again");
         let mut screen = HistoryScreen::new();
         screen.load(&config, &config.data_dir().join("rides"));
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
 
         // Nothing picked yet: `enter` on the first row, which is the newest ride.
         let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(Key::ArrowUp)]);
@@ -1212,7 +1214,7 @@ mod tests {
         let dir = config.data_dir().join("rides");
         let mut screen = HistoryScreen::new();
         screen.load(&config, &dir);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let units = Units::from_name(&config.ui.units);
         let (_, action) = frame(&ctx, &mut screen, &config, true, vec![]);
         assert_eq!(
@@ -1303,7 +1305,7 @@ mod tests {
         let (config, built_in) = two_rides("mouse");
         let mut screen = HistoryScreen::new();
         screen.load(&config, &config.data_dir().join("rides"));
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let rows = plates(&shapes);
         let second = rows[1].center().y;

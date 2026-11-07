@@ -236,7 +236,7 @@ mod tests {
 
     /// A frame of the bar, drawn through a bare `egui::Context` — no window, no GPU.
     fn draw(bar: &Bar) -> egui::FullOutput {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(

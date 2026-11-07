@@ -2111,10 +2111,12 @@ impl RustbikeApp {
                 self.export_ride();
             }
             if crate::ui::style::shortcut(
-                crate::ui::style::button(
+                crate::ui::style::button_with_icon(
                     ui,
                     crate::ui::style::Variant::Secondary,
-                    egui::RichText::new("History").size(17.0 * scale),
+                    crate::ui::icons::HISTORY,
+                    "History",
+                    17.0 * scale,
                 ),
                 "h",
                 scale,
@@ -2127,10 +2129,12 @@ impl RustbikeApp {
             // screen, so the button says where it goes. "Routes (b)" named the page this app had before
             // it had a home screen; a label that names a page which no longer exists is a wrong label.
             if crate::ui::style::shortcut(
-                crate::ui::style::button(
+                crate::ui::style::button_with_icon(
                     ui,
                     crate::ui::style::Variant::Outline,
-                    egui::RichText::new("Back to the start page").size(17.0 * scale),
+                    crate::ui::icons::BACK,
+                    "Back to the start page",
+                    17.0 * scale,
                 ),
                 "b",
                 scale,
@@ -3974,7 +3978,7 @@ mod tests {
         let mut app = root.ride.take().expect("the ride is up");
         assert_eq!(app.engine.state(), RideState::Running);
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 events: vec![egui::Event::Key {
@@ -4229,7 +4233,7 @@ mod tests {
         let state_now = app.engine.state();
         let word = state_word(state_now).to_string();
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -4814,7 +4818,7 @@ mod tests {
         root.begin_profile(&crate::training::PROFILES[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let big = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1600.0, 900.0));
         let hud = egui::Rect::from_min_size(
             egui::pos2(0.0, 0.0),
@@ -4878,7 +4882,7 @@ mod tests {
         );
         root.begin_profile(&crate::training::PROFILES[0]);
         let mut stuck = root.ride.take().expect("the ride is up");
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let _ = ride_frame(&ctx, big, &mut stuck);
         stuck.set_overlay(&ctx, true);
         for _ in 0..40 {
@@ -4909,7 +4913,7 @@ mod tests {
         root.begin_profile(&crate::training::PROFILES[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let work_area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1040.0));
         let hud = egui::Rect::from_min_size(
             egui::pos2(0.0, 0.0),
@@ -5012,7 +5016,7 @@ mod tests {
         );
         root.begin_profile(&crate::training::PROFILES[0]);
         let mut plain = root.ride.take().expect("the ride is up");
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let plain_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 720.0));
         let _ = ride_frame_state(&ctx, plain_rect, &mut plain, false, |_| {});
         plain.set_overlay(&ctx, true);
@@ -5050,7 +5054,7 @@ mod tests {
         root.begin_profile(&crate::training::PROFILES[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(2560.0, 1412.0));
         let hud = egui::Rect::from_min_size(
             egui::pos2(0.0, 0.0),
@@ -5147,7 +5151,7 @@ mod tests {
         );
         root.begin_profile(&crate::training::PROFILES[0]);
         let mut app = root.ride.take().expect("the ride is up");
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let big = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1272.0, 688.0));
         let hud = egui::Rect::from_min_size(
             egui::pos2(0.0, 0.0),
@@ -5250,7 +5254,7 @@ mod tests {
         let mut app = root.ride.take().expect("the ride is up");
         assert!(app.overlay, "the ride starts in the HUD");
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let full = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1600.0, 900.0));
         let hud = egui::Rect::from_min_size(
             egui::pos2(0.0, 0.0),
@@ -5300,7 +5304,7 @@ mod tests {
         let mut app = root.ride.take().expect("the ride is up");
         assert!(!app.overlay);
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let full = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1600.0, 900.0));
 
         // A box is standing: the same one the end of a ride raises.
@@ -5339,7 +5343,7 @@ mod tests {
         let mut app = root.ride.take().expect("the ride is up");
         assert!(app.dialog.is_none(), "a ride that is running is not news");
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
         let key = |key| {
             vec![egui::Event::Key {
@@ -5448,7 +5452,7 @@ mod tests {
         root.begin_profile(&crate::training::PROFILES[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let frame = |app: &mut RustbikeApp, events: Vec<egui::Event>| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -5502,7 +5506,7 @@ mod tests {
         root.begin_profile(&crate::training::PROFILES[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
         let frame = |app: &mut RustbikeApp, events: Vec<egui::Event>| {
             let mut output = ctx.run_ui(
@@ -5602,7 +5606,7 @@ mod tests {
         // The azimuth belongs to the ride, not to the view: it is pinned while the ride is still being shown
         // on the map, so entering the cabinet mid-ride does not put the sun back in the middle of the sky.
         assert_eq!(app.view, View::Map, "a route from a file opens on the map");
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -5662,7 +5666,7 @@ mod tests {
         root.begin_profile(&crate::training::PROFILES[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let hud = egui::Rect::from_min_size(
             egui::pos2(0.0, 0.0),
             egui::vec2(
@@ -5787,7 +5791,7 @@ mod tests {
         let mut app = root.ride.take().expect("the ride is up");
         app.dialog = Some((Dialog::notice("Something to read", ""), Ask::Nothing));
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -5839,7 +5843,7 @@ mod tests {
         root.begin_profile(&crate::training::PROFILES[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -5915,7 +5919,7 @@ mod tests {
         let mut app = root.ride.take().expect("the ride is up");
         let configured = app.config.map.panel_height;
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let big = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
         let hud = egui::Rect::from_min_size(
             egui::pos2(0.0, 0.0),

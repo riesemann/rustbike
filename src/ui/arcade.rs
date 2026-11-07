@@ -1058,7 +1058,7 @@ mod tests {
     /// One frame of the view. The agent's shell has no display, so the picture is drawn through a bare
     /// `egui::Context` and read back as shapes.
     fn paint(arcade: &Arcade) -> egui::FullOutput {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(area()),
@@ -1258,7 +1258,7 @@ mod tests {
     /// …and they are drawn: a wireframe outline per shape, in the cabinet's palette, off the road's tarmac.
     #[test]
     fn the_shapes_beside_the_road_are_painted() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let arcade = straight(1_000.0, 25.0, 0.0, 0.0);
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -1890,7 +1890,7 @@ mod tests {
     /// The horizon that is drawn moves with it — the floor starts higher up the screen on a climb.
     #[test]
     fn a_climb_puts_more_road_on_the_screen() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let floor_top = |shift: f32| -> f32 {
             let arcade = straight(1_000.0, 25.0, 6.0, shift);
             let mut output = ctx.run_ui(
@@ -1927,7 +1927,7 @@ mod tests {
     /// rider cannot tell the numbers from the lines running under them.
     #[test]
     fn the_readouts_stand_clear_of_the_road() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let arcade = straight(1_000.0, 31.0, 0.0, 0.0);
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -1962,7 +1962,7 @@ mod tests {
     /// so the plate has a floor size, and it fades in where the floor takes over.
     #[test]
     fn a_sign_is_drawn_early_enough_to_be_seen_coming() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let plate_at = |travelled: f64| -> Option<egui::Rect> {
             let arcade = straight(travelled, 31.0, 0.0, 0.0);
             let mut output = ctx.run_ui(
@@ -2008,7 +2008,7 @@ mod tests {
     /// the mark just passed is announced rather than left to be missed under the wheels.
     #[test]
     fn the_readout_is_one_decimal_and_the_mark_just_passed_is_announced() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let read = |travelled: f64| {
             let arcade = straight(travelled, 31.0, 0.0, 0.0);
             let mut output = ctx.run_ui(
@@ -2162,7 +2162,7 @@ mod tests {
     /// a view that has to run at riding speed on a machine that is already decoding a trainer.
     #[test]
     fn one_frame_paints_a_road_and_answers_no_more_than_it_draws() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let arcade = straight(4_800.0, 31.0, 2.5, 0.0);
         let mut output = ctx.run_ui(
             egui::RawInput {

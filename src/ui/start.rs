@@ -1454,7 +1454,13 @@ impl StartScreen {
                         // The one amber button of the screen, and it waits until a route is picked too: a
                         // ride that begins because a highlight was on a row is a ride nobody chose.
                         start = crate::ui::style::shortcut(
-                            crate::ui::style::action_button(ui, can_start, "Start ride", scale),
+                            crate::ui::style::action_button_with_icon(
+                                ui,
+                                can_start,
+                                crate::ui::icons::RIDE,
+                                "Start ride",
+                                scale,
+                            ),
                             "Enter",
                             scale,
                         )
@@ -1466,20 +1472,24 @@ impl StartScreen {
                     // right-to-left layout the first widget is the rightmost one, so Quit goes in first.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         quit = crate::ui::style::shortcut(
-                            crate::ui::style::button(
+                            crate::ui::style::button_with_icon(
                                 ui,
                                 crate::ui::style::Variant::Outline,
-                                RichText::new("Quit").size(CONTROL_PT * scale),
+                                crate::ui::icons::QUIT,
+                                "Quit",
+                                CONTROL_PT * scale,
                             ),
                             "esc",
                             scale,
                         )
                         .clicked();
                         config = crate::ui::style::shortcut(
-                            crate::ui::style::button(
+                            crate::ui::style::button_with_icon(
                                 ui,
                                 crate::ui::style::Variant::Outline,
-                                RichText::new("Config").size(CONTROL_PT * scale),
+                                crate::ui::icons::CONFIG,
+                                "Config",
+                                CONTROL_PT * scale,
                             ),
                             "c",
                             scale,
@@ -1564,11 +1574,20 @@ impl StartScreen {
                         // `Secondary`, not `Outline`: Connect is an action, not the way out of a screen —
                         // and in this app the outline is what a *link* looks like ("Button als Button
                         // darstellen").
+                        // The mark changes with the name it answers to: the Bluetooth sign for
+                        // *Connect*, the same sign struck through for *Disconnect*.
+                        let mark = if live {
+                            crate::ui::icons::DISCONNECT
+                        } else {
+                            crate::ui::icons::CONNECT
+                        };
                         connect_clicked = crate::ui::style::shortcut(
-                            crate::ui::style::button(
+                            crate::ui::style::button_with_icon(
                                 ui,
                                 crate::ui::style::Variant::Secondary,
-                                RichText::new(connect_label).size(CONTROL_PT * scale),
+                                mark,
+                                connect_label,
+                                CONTROL_PT * scale,
                             ),
                             "o",
                             scale,
@@ -1643,11 +1662,17 @@ impl StartScreen {
                     for kind in [Kind::Real, Kind::Virtual] {
                         // The label is the kind of route; the key that opens it is in the tooltip — the
                         // wording is [`Kind::key`]'s, so a label and its key cannot drift apart.
+                        let mark = match kind {
+                            Kind::Real => crate::ui::icons::ROUTE_FILE,
+                            Kind::Virtual => crate::ui::icons::SESSION,
+                        };
                         if crate::ui::style::shortcut(
-                            crate::ui::style::button(
+                            crate::ui::style::button_with_icon(
                                 ui,
                                 crate::ui::style::Variant::Secondary,
-                                RichText::new(kind.title()).size(CONTROL_PT * scale),
+                                mark,
+                                kind.title(),
+                                CONTROL_PT * scale,
                             ),
                             kind.key(),
                             scale,
@@ -1658,10 +1683,12 @@ impl StartScreen {
                         }
                     }
                     open_history = crate::ui::style::shortcut(
-                        crate::ui::style::button(
+                        crate::ui::style::button_with_icon(
                             ui,
                             crate::ui::style::Variant::Secondary,
-                            RichText::new("History").size(CONTROL_PT * scale),
+                            crate::ui::icons::HISTORY,
+                            "History",
+                            CONTROL_PT * scale,
                         ),
                         "h",
                         scale,
@@ -1683,20 +1710,17 @@ impl StartScreen {
                 // are in the foot line, where every other key of the screen is.
                 crate::ui::style::section_label(ui, "SURFACE", scale);
                 let mut picked_surface: Option<SurfaceKind> = None;
-                crate::ui::style::chip_row(ui, scale, |ui| {
+                crate::ui::style::choice_row(ui, |ui| {
                     for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
-                        // The name alone on the chip — a digit on every chip is a second place to read the
+                        // The name alone on the button — a digit on every one is a second place to read the
                         // same thing — and the key it answers to in its tooltip, which is the one place a
                         // rider can find it at all now that the foot's keys line is gone. The pictogram says
-                        // which surface it is before the word is read, and it wears the ink of its own chip.
-                        let response = crate::ui::style::chip(
+                        // which surface it is before the word is read, and it wears the ink of its button.
+                        let response = crate::ui::style::choice(
                             ui,
                             *kind == self.kind,
+                            crate::ui::icons::surface(*kind),
                             kind.as_str(),
-                            scale,
-                            |painter, rect, ink| {
-                                crate::ui::icons::surface(painter, rect, ink, *kind);
-                            },
                         );
                         let response = match SURFACE_KEYS.get(index) {
                             Some((_, key)) => crate::ui::style::shortcut(response, key, scale),
@@ -1729,19 +1753,16 @@ impl StartScreen {
                 crate::ui::style::section_label(ui, "VIEW", scale);
                 let has_place = self.has_place();
                 let mut picked_view: Option<View> = None;
-                crate::ui::style::chip_row(ui, scale, |ui| {
+                crate::ui::style::choice_row(ui, |ui| {
                     for view in View::ALL {
                         let available = has_place || !view.needs_place();
                         let chosen = view == self.view();
                         let response = ui.add_enabled_ui(available, |ui| {
-                            crate::ui::style::chip(
+                            crate::ui::style::choice(
                                 ui,
                                 chosen,
+                                crate::ui::icons::view(view),
                                 view.label(),
-                                scale,
-                                |painter, rect, ink| {
-                                    crate::ui::icons::view(painter, rect, ink, view);
-                                },
                             )
                         });
                         if !available {
@@ -1794,7 +1815,13 @@ impl StartScreen {
                 let mut back = false;
                 ui.horizontal(|ui| {
                     choose = crate::ui::style::shortcut(
-                        crate::ui::style::action_button(ui, rows > 0, "Choose", scale),
+                        crate::ui::style::action_button_with_icon(
+                            ui,
+                            rows > 0,
+                            crate::ui::icons::CHOOSE,
+                            "Choose",
+                            scale,
+                        ),
                         "Enter",
                         scale,
                     )
@@ -2197,7 +2224,7 @@ mod tests {
     fn the_home_screen_draws_the_mark_in_place_of_its_printed_name() {
         let (config, path, _library, _shelf) = scratch("logo");
         let mut screen = StartScreen::new(&config, &path, None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -2303,7 +2330,7 @@ mod tests {
         let (config, path, _library, _shelf) = scratch("background");
         let screen_rect =
             egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
 
         for page in ["routes", "settings"] {
             let mut screen = StartScreen::new(&config, &path, None, None);
@@ -2352,7 +2379,7 @@ mod tests {
         // A picked route: the one amber button of the screen is the ride this is all about, and it is only
         // enabled once there is something to ride.
         screen.choice = Some(Choice::Profile(&training::PROFILES[0]));
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -2466,7 +2493,7 @@ mod tests {
     fn the_picked_route_is_white_with_a_marker_in_front() {
         let (config, config_path, _library, _shelf) = scratch("picked-route");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
         // A frame of the screen, and with it the tone its own style calls "selected" — the fill of the
         // chosen surface chip. Both are handed back together: the marker filter below needs a tone, and the
@@ -2572,7 +2599,7 @@ mod tests {
     fn the_pickers_are_tables_like_the_ride_list() {
         let (config, config_path, _library, _shelf) = scratch("picker-table");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
         let key = |key: egui::Key| {
             vec![egui::Event::Key {
@@ -2700,7 +2727,7 @@ mod tests {
     #[test]
     fn the_pickers_carry_no_sentence_and_no_keys() {
         let (config, config_path, _library, _shelf) = scratch("picker-notes");
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
         let key = |key: egui::Key| {
             vec![egui::Event::Key {
@@ -2769,7 +2796,7 @@ mod tests {
     fn the_back_button_stands_at_the_right_end_of_the_foot() {
         let (config, config_path, _library, _shelf) = scratch("back-right");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let key = |key: egui::Key| {
             vec![egui::Event::Key {
                 key,
@@ -2857,7 +2884,7 @@ mod tests {
     fn every_profile_row_carries_a_preview_in_front_of_its_name() {
         let (config, config_path, _library, _shelf) = scratch("preview");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
         let key = |key: egui::Key| {
             vec![egui::Event::Key {
@@ -3026,7 +3053,7 @@ mod tests {
         screen.with_ble(None, None);
         screen.take_route(Choice::Profile(&training::PROFILES[0]));
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let frame = |screen: &mut StartScreen| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -3083,7 +3110,7 @@ mod tests {
         screen.with_ble(None, None);
 
         let width = 1440.0;
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let frame = |screen: &mut StartScreen| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -3199,7 +3226,7 @@ mod tests {
         screen.connect = Some(Connect::new(None, None));
         let width = 1440.0;
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let frame = |screen: &mut StartScreen| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -3268,7 +3295,7 @@ mod tests {
         assert!(connect.ready(), "a synthetic ride needs no hardware");
         assert!(screen.session.is_none(), "and no radio is opened for it");
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let frame = |screen: &mut StartScreen| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -3338,7 +3365,7 @@ mod tests {
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         // A screen that can begin a ride: the button only exists when the hardware is in.
         screen.with_ble(Some(25.0), None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
         let key = |key| {
             vec![egui::Event::Key {
@@ -3453,7 +3480,7 @@ mod tests {
         // including the Connect button, which lives in the connection column now. Without it there is no
         // column to read a label from.
         screen.with_ble(None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let frame = |screen: &mut StartScreen, events: Vec<egui::Event>, time: f64| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -3523,7 +3550,7 @@ mod tests {
     fn opening_the_ride_list_says_nothing_on_the_screen() {
         let (config, config_path, _library, _shelf) = scratch("history-quiet");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let key = |key| {
             vec![egui::Event::Key {
                 key,
@@ -3582,7 +3609,7 @@ mod tests {
     fn quitting_the_app_is_a_question_rather_than_a_key() {
         let (config, config_path, _library, _shelf) = scratch("quit-ask");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
         let key = |key| {
             vec![egui::Event::Key {
@@ -3653,7 +3680,7 @@ mod tests {
         let (config, config_path, _library, shelf) = scratch("import-box");
         std::fs::write(shelf.join("loop.gpx"), gpx("Loop")).unwrap();
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         // Tall on purpose: the whole settings form has to be drawn, and its *Routes* group — where the
         // import button lives now — sits far down a scrolling page.
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 4000.0));
@@ -3785,7 +3812,7 @@ mod tests {
         };
 
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
         let key = |key| {
             vec![egui::Event::Key {
@@ -3870,7 +3897,7 @@ mod tests {
     fn saving_the_settings_answers_in_a_box() {
         let (config, config_path, _library, _shelf) = scratch("settings-save-box");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
         let key = |key| {
             vec![egui::Event::Key {
@@ -3963,7 +3990,7 @@ mod tests {
     fn the_headings_of_the_list_are_white() {
         let (config, config_path, _library, _shelf) = scratch("headings");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        let mut output = egui::Context::default().run_ui(
+        let mut output = crate::ui::style::headless_context().run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::pos2(0.0, 0.0),
@@ -4007,7 +4034,7 @@ mod tests {
         let scale = config.ui.text_scale.clamp(0.6, 4.0);
         // The foot is laid out from its height last frame, so the screen asks for the frame that settles
         // it — asserted, because without it the first frame on an idle screen is what a rider would see.
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut settled = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -4095,7 +4122,7 @@ mod tests {
 
         let (config, config_path, _library, _shelf) = scratch("padding");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -4136,7 +4163,7 @@ mod tests {
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         assert!(screen.settings.is_none(), "the list is what is up");
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
         let key = |key: egui::Key| egui::Event::Key {
             key,
@@ -4306,7 +4333,7 @@ mod tests {
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         // A screen that can begin a ride: the button only exists when the hardware is in.
         screen.with_ble(Some(25.0), None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
         let key = |key| {
             vec![egui::Event::Key {
@@ -4544,7 +4571,7 @@ mod tests {
         );
 
         // And the heading is on the screen, in the weak colour, above the rows.
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
         let key = |key: egui::Key| {
             vec![egui::Event::Key {
@@ -4635,7 +4662,7 @@ mod tests {
     fn a_double_click_picks_a_row_the_way_enter_does() {
         let (config, config_path, _library, _shelf) = scratch("double-click");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
         let key = |key| {
             vec![egui::Event::Key {
@@ -4785,22 +4812,6 @@ mod tests {
         assert!(line.contains("difficulty 1.00"), "{line}");
     }
 
-    /// The colour a non-text shape was drawn in. The two choice rows of the home screen paint no other
-    /// non-text shape, so counting the drawings by ink counts the pictograms.
-    fn ink_of(shape: &egui::Shape) -> Option<Color32> {
-        match shape {
-            egui::Shape::Circle(circle) if circle.fill != Color32::TRANSPARENT => Some(circle.fill),
-            egui::Shape::Circle(circle) => Some(circle.stroke.color),
-            egui::Shape::LineSegment { stroke, .. } => Some(stroke.color),
-            egui::Shape::Path(path) if path.fill != Color32::TRANSPARENT => Some(path.fill),
-            egui::Shape::Path(path) => match path.stroke.color {
-                egui::epaint::ColorMode::Solid(colour) => Some(colour),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
     /// Both choice rows carry their pictograms, each in the ink of **its own chip**: the chosen chip's
     /// drawing in the selection ink, the others in the resting ink — and the chip that cannot be pressed
     /// (the map, until a route with a place is picked) faded along with its chip.
@@ -4809,104 +4820,73 @@ mod tests {
         let (config, path, _library, _shelf) = scratch("chip-icons");
         let screen_rect =
             egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut screen = StartScreen::new(&config, &path, None, None);
-        // The inks are read from the `Ui` the page is drawn in — the same place the chips take them from.
+        // The plate tone is read from the `Ui` the page is drawn in — the same place a chosen switch
+        // takes it from.
         let mut chosen = Color32::TRANSPARENT;
-        let mut resting = Color32::TRANSPARENT;
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(screen_rect),
                 ..Default::default()
             },
             |ui| {
-                chosen = ui.visuals().selection.stroke.color;
-                resting = ui.visuals().widgets.inactive.fg_stroke.color;
+                chosen = ui.visuals().selection.bg_fill;
                 let _ = screen.ui(ui);
             },
         );
         output.textures_delta.clear();
 
-        let marks: Vec<Color32> = output
-            .shapes
-            .iter()
-            .filter_map(|clipped| ink_of(&clipped.shape))
-            .collect();
-        let drawn: Vec<(String, f32)> = output
+        let texts: Vec<String> = output
             .shapes
             .iter()
             .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) => {
-                    Some((text.galley.text().to_string(), text.galley.size().y))
-                }
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
                 _ => None,
             })
             .collect();
-        let texts: Vec<String> = drawn.iter().map(|(text, _)| text.clone()).collect();
-        // The box keeps its measure while the writing inside it is smaller: at `text_scale` 1.6 every chip is
-        // 35 pt tall (the height it had while its label was a control's) and no label reaches a control's
-        // line height (33 pt) any more.
-        let boxes: Vec<egui::Rect> = output
-            .shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect)
-                    if rect.fill == Color32::TRANSPARENT
-                        && rect.stroke.color.a() > 0
-                        && rect.rect.height() < 40.0 =>
-                {
-                    Some(rect.rect)
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(boxes.len(), 7, "one box per chip: {boxes:?}");
-        for boxed in &boxes {
-            assert!(
-                (boxed.height() - 35.0).abs() < 0.5,
-                "a chip is {} pt tall at text_scale 1.6, and 35 is the measure it had",
-                boxed.height()
-            );
-        }
+
+        // Every choice is **named** — the key it answers to is in its tooltip, never in the label.
         for name in [
             "street", "gravel", "mtb", "Map", "Distance", "Arcade", "Glider",
         ] {
-            let (_, height) = drawn
-                .iter()
-                .find(|(text, _)| text == name)
-                .unwrap_or_else(|| panic!("{name} is not drawn: {drawn:?}"));
             assert!(
-                *height < 30.0,
-                "{name} is written {height} pt tall — smaller than a control's line (33), which is the point"
+                texts.iter().any(|text| text == name),
+                "{name} is not drawn: {texts:?}"
             );
         }
-        // The name alone: the keys of the surface row are in the foot (`1/2/3 surface`), and a digit on
-        // every chip was a second place to read the same thing.
-        assert!(
-            texts.iter().any(|text| text == "street"),
-            "the surface chips are named: {texts:?}"
-        );
         assert!(
             !texts.iter().any(|text| text.contains("1 street")),
             "and carry no key of their own: {texts:?}"
         );
 
-        // The chosen surface and the chosen view (the distance bar, since a session without a place rides on
-        // it) are drawn in the selection ink.
+        // …and each carries its **mark**, as a character of the icon face: the seven the two rows are
+        // built from stand where the seven drawings stood. A glyph, not a painting — so it arrives as
+        // text, and this is the assertion that the drawn set is really gone.
+        for mark in SurfaceKind::ALL
+            .iter()
+            .map(|kind| crate::ui::icons::surface(*kind))
+            .chain(View::ALL.into_iter().map(crate::ui::icons::view))
+        {
+            assert!(
+                texts.iter().any(|text| text == mark.codepoint),
+                "the glyph {} is not drawn: {texts:?}",
+                mark.codepoint
+            );
+        }
+
+        // The chosen surface and the chosen view wear the selection plate — two of them, one per row.
+        let plates = output
+            .shapes
+            .iter()
+            .filter(|clipped| {
+                matches!(&clipped.shape,
+                    egui::Shape::Rect(rect) if rect.fill == chosen)
+            })
+            .count();
         assert!(
-            marks.iter().filter(|ink| **ink == chosen).count() >= 2,
-            "the chosen chips carry no pictogram in {chosen:?}: {marks:?}"
-        );
-        // And the five others in the resting ink of a chip.
-        assert!(
-            marks.iter().filter(|ink| **ink == resting).count() >= 4,
-            "the unchosen chips carry no pictogram in {resting:?}: {marks:?}"
-        );
-        // The map cannot be chosen yet, and its pictogram is faded with its chip rather than drawn at full
-        // strength.
-        assert!(
-            marks.iter().any(|ink| ink.a() < 255),
-            "the pictogram of a chip that cannot be pressed is not faded: {marks:?}"
+            plates >= 2,
+            "the two chosen choices have to be plated like a chosen switch: {plates} plates"
         );
     }
 }

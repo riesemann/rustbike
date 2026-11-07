@@ -589,7 +589,7 @@ mod tests {
     /// One frame paints the gates, the glider and the numbers — and the glider sits where the flight says.
     #[test]
     fn one_frame_paints_the_gates_and_the_glider() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
         let glider = Glider {
             travelled_m: 240.0,

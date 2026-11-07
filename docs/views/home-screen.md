@@ -85,8 +85,8 @@ and the view, start**.
   the column says which one is missing.
 * **Surface** — which surface the ride is ridden on: **street**, **gravel** or **mtb** (`1`/`2`/`3`; the
   foot line names those keys). It is a setting, not a filter: it decides how much resistance the surface
-  costs. Each chip carries a small **pictogram** in front of its name — a road, a scatter of stones, a
-  mountain profile — drawn rather than loaded (see below).
+  costs. Each choice is a **button** — the same widget the settings page's switches are — with a small
+  **pictogram** in front of its name: a road, a grain scatter, a mountain profile.
 * **View** — what the ride will *look* like: **Map** (the route's own place), **Distance** (the ride as
   one line with its kilometres), **Arcade** (a cabinet's neon floor, [arcade-view.md](arcade-view.md)) or
   **Glider** (a side-scroller flown by the watts, [glider-view.md](glider-view.md)).
@@ -95,10 +95,9 @@ and the view, start**.
   a file is picked. The choice is written to the config when it changes, so the next ride starts with the
   view this one was watched in, and `v` in the ride changes it there (see
   [ride-view.md](ride-view.md)). The line under the chips says which view the ride will actually use and
-  what it shows. Each chip carries its own pictogram, so the two rows are told apart at a glance: a **filled
-  pin** for the map, a **bar with its kilometres and the finish flag** for the distance, the **floor running
-  out to its vanishing point with the sun on the horizon** for the arcade, and the **glider's own triangle**
-  for the glider.
+  what it shows. Each choice carries its own pictogram, so the two rows are told apart at a glance: a
+  **pin** for the map, a **ruler** for the distance, a **circuit** for the arcade, a **canopy** for the
+  glider.
 * **Difficulty** — `+` and `-` scale the route's gradient before it is sent to the trainer.
 * **The foot**: reading left to right, **Start ride** (the amber button, `enter`) — which exists only
   while the hardware is in — and at the right end what is about the *app* rather than about this ride:

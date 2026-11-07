@@ -24,8 +24,7 @@
 
 use egui::style::{WidgetVisuals, Widgets};
 use egui::{
-    Color32, CornerRadius, Id, Margin, Painter, Rect, Response, Shadow, Stroke, Style, TextStyle,
-    Ui, Vec2, WidgetText,
+    Color32, CornerRadius, Margin, Response, Shadow, Stroke, Style, TextStyle, Ui, Vec2, WidgetText,
 };
 
 /// `#FBCF15` — the primary surface. The same amber the compact HUD gives the speed.
@@ -441,131 +440,151 @@ pub fn button_enabled(
     .inner
 }
 
-/// The one custom cell a chip's icon is painted into.
+/// The **light padding between a pictogram and the name** beside it, as a share of the text's own size.
 ///
-/// Constant on purpose: a custom atom is matched **inside the layout it was handed to**, not in a global
-/// table (egui's own checkbox reserves its box with a single constant id too), so the name only has to be
-/// unique within one chip.
-const CHIP_ICON_CELL: &str = "rustbike::chip-icon";
+/// egui's own gap for two atoms is `Spacing::icon_spacing` (4 pt) — the gap of a checkbox's box and its
+/// label, which are two halves of one control. A button's mark is a mark and not half a word, so it
+/// stands a little further off ("ein leichtes Padding zwischen Icon und Text").
+const ICON_GAP_OF_TEXT: f32 = 0.45;
 
-/// How much of the ink's own opacity a chip's edge keeps. A **light** line on purpose: it delimits the chip
-/// (an unchosen one is otherwise bare text on the page) without becoming a second shape of its own.
-const CHIP_EDGE_OF_INK: f32 = 0.5;
+/// The air between two **choices** in a row, as a share of the text's size. More than the `item_spacing`
+/// egui gives controls that belong together: two choices are two decisions, and two that touch read as
+/// one control.
+const CHOICE_GAP_OF_TEXT: f32 = 0.55;
 
-/// The size of a **chip's label**. Smaller than a control's ([`CONTROL_PT`]) on purpose: a chip is a choice
-/// the rider picks out of a row, and a row of choices reads better when the writing inside the boxes is the
-/// quiet part and the boxes are not.
-pub const CHIP_PT: f32 = 15.0;
+/// Register the **icon face** on a context — **before its first frame**.
+///
+/// epaint does not draw a hole for a family it does not know, it **panics** (`"FontFamily::Name(…) is not
+/// bound to any fonts"`, `epaint-0.36.2/src/text/fonts.rs:1025`), and the families are read from the
+/// definitions the pass was built with — so registering *during* a frame is too late for that frame.
+/// Hence one call at each place a context is made: the window ([`crate::main`]) and a headless harness
+/// ([`headless_context`], which is why every test context goes through that one function).
+pub fn register_icon_face(ctx: &egui::Context) {
+    egui_material_icons::initialize(ctx);
+}
 
-/// The **measure a chip keeps**: its pictogram's box, and — through [`chip`] — the height of the chip itself.
-///
-/// The size of a control ([`CONTROL_PT`]), so that the smaller label above does not make a *smaller* chip:
-/// the box is what the rider aims at, the writing inside it is not.
-pub const CHIP_MEASURE_PT: f32 = CONTROL_PT;
+/// A `Context` for a headless harness: the icon face is registered, so a widget that draws a mark has a
+/// family to lay it out in. A test that made its own `crate::ui::style::headless_context()` would panic the moment a
+/// button with a mark is drawn.
+#[cfg(test)]
+pub(crate) fn headless_context() -> egui::Context {
+    let ctx = egui::Context::default();
+    register_icon_face(&ctx);
+    ctx
+}
 
-/// The air between two chips, as a multiple of that measure — what [`chip_row`] sets. More than the
-/// `item_spacing` egui gives controls that belong together (a label and its button): two chips are two
-/// *decisions*, and two that touch read as one control.
-const CHIP_GAP_OF_MEASURE: f32 = 0.55;
+/// A pictogram as the atom that goes into a widget: the icon face's family, the widget's **own** ink
+/// (nothing here has a colour of its own, so a variant, a hover and a disabled state all arrive with the
+/// widget) and the size of the writing beside it.
+pub fn mark(icon: egui_material_icons::MaterialIcon, size: f32) -> egui::RichText {
+    icon.rich_text().size(size)
+}
 
-/// A choice as a **chip with a pictogram in front of its label** — the surface and the view row of the home
-/// screen.
+/// A [`Variant`] button **with a pictogram in front of its name** — the shape every action button of the
+/// app wears since 2026-11-07.
 ///
-/// egui's `selectable_label` cannot carry a drawing, and a chip rebuilt by hand would drift from every other
-/// control of the page (its padding, its radius, the amber of "chosen", its hover, its disabled look). So the
-/// icon is a **custom cell inside egui's own button** ([`egui::Atom::custom`], the way egui's checkbox
-/// reserves the cell for its box) and is painted once the layout has placed it, in the very ink egui draws
-/// the chip's label with ([`Style::interact_selectable`]: the selection tone when the chip is chosen, the
-/// resting tone otherwise — whatever style the page runs under). Fading a chip that cannot be pressed is
-/// egui's own doing: it fades the painter, and the drawing fades with it.
-///
-/// The chip's **look** is here in full, so that both rows of the home screen are one control and not two:
-/// the label at [`CHIP_PT`], the pictogram at [`CHIP_MEASURE_PT`], the height of a control's line of text
-/// (a smaller label does not make a smaller chip), the light edge below, and the spacing in [`chip_row`].
-///
-/// `scale` is the rider's `text_scale`; `icon` paints into the rect it is handed (see [`crate::ui::icons`]).
-///
-/// Every chip wears a **light edge** in the ink of its own label: an unchosen chip has no plate of its own
-/// on every page, and bare text is not a chip. The edge is drawn for every widget state — one that appeared
-/// on hover would be a hover effect — while the plate, the brightness and the pressed look stay egui's.
-pub fn chip(
+/// The glyph rides in the button as an **atom**, so egui lays it out, clips it and fades it with the
+/// widget like the word beside it: no cell to reserve, no painter to call after the layout, and the
+/// disabled look comes for free. [`ICON_GAP_OF_TEXT`] is the air between the two, set once here instead of
+/// at every call site.
+pub fn button_with_icon(
     ui: &mut Ui,
-    selected: bool,
+    variant: Variant,
+    icon: egui_material_icons::MaterialIcon,
     label: &str,
-    scale: f32,
-    icon: impl FnOnce(&Painter, Rect, Color32),
+    size: f32,
 ) -> Response {
-    let cell = Id::new(CHIP_ICON_CELL);
-    let icon_size = CHIP_MEASURE_PT * scale;
+    button_enabled_with_icon(ui, true, variant, icon, label, size)
+}
 
-    // The box keeps the height **this label would have at a control's size** — the height the chip had
-    // before the writing inside it got smaller, which is what the two sizes are for. The line is laid out
-    // rather than estimated: `FontsView::row_height` under-reports the space a real line takes (31 pt where
-    // egui lays out 33 for this font), and a box built from the label's *own* size would shrink with it. The
-    // label's own text is measured, so a chip whose name has a descender is a hair taller — as before.
-    let line = egui::WidgetText::from(egui::RichText::new(label).size(icon_size)).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Extend),
-        f32::INFINITY,
-        TextStyle::Body,
-    );
-    // `interact_size` is a floor on the chip's *whole* box (egui adds the frame's margin around whatever the
-    // content needs), so the padding a control keeps has to be part of the number: line + 2 × padding is
-    // exactly the box this chip had while its label was a control's.
-    let padding = ui.spacing().button_padding.y;
-    ui.spacing_mut().interact_size.y = line.size().y + 2.0 * padding;
-
-    let label = egui::RichText::new(label).size(CHIP_PT * scale);
-    let label_ink = if selected {
-        ui.visuals().selection.stroke.color
-    } else {
-        ui.visuals().widgets.inactive.fg_stroke.color
-    };
-    let edge = Stroke::new(HAIRLINE, faint(label_ink, CHIP_EDGE_OF_INK));
-
-    let atoms = (egui::Atom::custom(cell, Vec2::splat(icon_size)), label);
-
-    // The style is narrowed to this chip for the length of the call (as [`button`] does with a variant's
-    // tones), and egui's own frame stroke is turned **off**: a selectable button paints no frame at all while
-    // it is not selected, so the edge below is the only one — one edge, from one place, on every page.
-    ui.scope(|ui| {
-        {
-            let widgets = &mut ui.style_mut().visuals.widgets;
-            widgets.inactive.bg_stroke = Stroke::NONE;
-            widgets.hovered.bg_stroke = Stroke::NONE;
-            widgets.active.bg_stroke = Stroke::NONE;
-            widgets.open.bg_stroke = Stroke::NONE;
-        }
-        let response = egui::Button::selectable(selected, atoms).atom_ui(ui);
-
-        // Wearing the chip's own radius and sitting *inside* its rect, so the line is the chip's edge rather
-        // than a box drawn around one.
-        let radius = ui.style().visuals.widgets.inactive.corner_radius;
-        ui.painter()
-            .rect_stroke(response.rect, radius, edge, egui::StrokeKind::Inside);
-
-        if let Some(rect) = response.rect(cell)
-            && ui.is_rect_visible(rect)
-        {
-            let ink = ui
-                .style()
-                .interact_selectable(&response, selected)
-                .text_color();
-            icon(ui.painter(), rect, ink);
-        }
-        response.response
+/// The same button, with the rider's right to press it — see [`button_enabled`].
+pub fn button_enabled_with_icon(
+    ui: &mut Ui,
+    enabled: bool,
+    variant: Variant,
+    icon: egui_material_icons::MaterialIcon,
+    label: &str,
+    size: f32,
+) -> Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        let style = ui.style_mut();
+        apply(style, ROOT_PT);
+        variant.write(&mut style.visuals.widgets);
+        ui.spacing_mut().icon_spacing = ICON_GAP_OF_TEXT * size;
+        ui.add(egui::Button::new((
+            mark(icon, size),
+            egui::RichText::new(label).size(size),
+        )))
     })
     .inner
 }
 
-/// A row of [`chip`]s: the air between two of them, and the row itself.
+/// The page's one emphasised action, with its mark: the amber button, `enabled` or not.
+pub fn action_button_with_icon(
+    ui: &mut Ui,
+    enabled: bool,
+    icon: egui_material_icons::MaterialIcon,
+    label: &str,
+    scale: f32,
+) -> Response {
+    button_enabled_with_icon(
+        ui,
+        enabled,
+        Variant::Primary,
+        icon,
+        label,
+        CONTROL_PT * scale,
+    )
+}
+
+/// A choice in a row — the surface and the view rows of the home screen: **a normal button**, in the look
+/// the settings page's switches wear ([`toggle`]), with its mark in front of the name.
 ///
-/// One function, so that the two choice rows of the home screen are the same row and the spacing is a
-/// decision made once ([`CHIP_GAP_OF_MEASURE`]) rather than a number per call site. `scale` is the rider's
-/// `text_scale`, which is what the spacing follows.
-pub fn chip_row<R>(ui: &mut Ui, scale: f32, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+/// It *is* that widget: `Button::new(..).selected(selected).frame(true).frame_when_inactive(true)`. The
+/// frame is asked for in **both** states (a selectable button paints none while it is not chosen, so an
+/// unchosen chip used to be bare words beside an amber sibling), the chosen one wears egui's `selection`
+/// plate, and a choice that cannot be taken is disabled by the call site and fades with its mark.
+///
+/// The label gets **no size of its own**: it is read at the style's button tier, like the toggle it is
+/// modelled on, so the two rows and the settings page's switches are one control.
+pub fn choice(
+    ui: &mut Ui,
+    selected: bool,
+    icon: egui_material_icons::MaterialIcon,
+    label: &str,
+) -> Response {
+    let size = button_text_pt(ui);
+    ui.scope(|ui| {
+        ui.spacing_mut().icon_spacing = ICON_GAP_OF_TEXT * size;
+        ui.add(
+            egui::Button::new((mark(icon, size), egui::RichText::new(label)))
+                .selected(selected)
+                .frame(true)
+                .frame_when_inactive(true),
+        )
+    })
+    .inner
+}
+
+/// The size a control's writing has under the style the page runs.
+///
+/// A choice's mark is set at that size, because its label is not given one: two sizes would be two
+/// answers to "how big is a control's writing".
+fn button_text_pt(ui: &Ui) -> f32 {
+    ui.style()
+        .text_styles
+        .get(&TextStyle::Button)
+        .map_or(CONTROL_PT, |font| font.size)
+}
+
+/// A row of [`choice`]s: the air between two of them, and the row itself.
+///
+/// One function, so both choice rows of the home screen are the same row and the spacing is a decision
+/// made once ([`CHOICE_GAP_OF_TEXT`]) instead of a number per call site.
+pub fn choice_row<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let gap = CHOICE_GAP_OF_TEXT * button_text_pt(ui);
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = CHIP_GAP_OF_MEASURE * CHIP_MEASURE_PT * scale;
+        ui.spacing_mut().item_spacing.x = gap;
         add_contents(ui)
     })
     .inner
@@ -579,15 +598,38 @@ pub fn chip_row<R>(ui: &mut Ui, scale: f32, add_contents: impl FnOnce(&mut Ui) -
 /// to look for. One function, so the label and the shape are the same everywhere.
 pub fn back_button(ui: &mut Ui, key: &str, scale: f32) -> bool {
     shortcut(
-        button(
+        button_with_icon(
             ui,
             Variant::Outline,
-            egui::RichText::new("Back").size(CONTROL_PT * scale),
+            crate::ui::icons::BACK,
+            "Back",
+            CONTROL_PT * scale,
         ),
         key,
         scale,
     )
     .clicked()
+}
+
+/// A control that keeps **egui's own look** and gains a mark — the small controls inside a form
+/// (`rescan`, `learn up`, `+ level`): they read the style's button tier and are not one of the page's
+/// buttons, so restyling them here would be a second answer to what a control looks like.
+///
+/// The gap is the same [`ICON_GAP_OF_TEXT`] as everywhere, so a mark stands off its name by one rule.
+pub fn plain_with_icon(
+    ui: &mut Ui,
+    icon: egui_material_icons::MaterialIcon,
+    label: &str,
+) -> Response {
+    let size = button_text_pt(ui);
+    ui.scope(|ui| {
+        ui.spacing_mut().icon_spacing = ICON_GAP_OF_TEXT * size;
+        ui.add(egui::Button::new((
+            mark(icon, size),
+            egui::RichText::new(label),
+        )))
+    })
+    .inner
 }
 
 /// One choice of a toggle row: a control in **both** states, and still egui's own widget — [`Ui::selectable_label`]
@@ -739,13 +781,6 @@ fn lighten(color: Color32, t: f32) -> Color32 {
     Color32::from_rgb(mix(color.r()), mix(color.g()), mix(color.b()))
 }
 
-/// The same colour at a share of its own opacity — for a line that sits *on* a surface rather than being a
-/// colour of its own (a chip's edge).
-fn faint(color: Color32, share: f32) -> Color32 {
-    let alpha = (f32::from(color.a()) * share.clamp(0.0, 1.0)).round() as u8;
-    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
-}
-
 /// `factor` of the colour's own value — the same multiplicative darkening Bootstrap derives its hover
 /// and active tones with, kept here so a variant's three tones cannot drift apart.
 fn darken(color: Color32, factor: f32) -> Color32 {
@@ -757,13 +792,15 @@ fn darken(color: Color32, factor: f32) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SurfaceKind;
+    use egui::Rect;
 
     /// A frame of a `Ui`, with the painted rectangles handed back. The style is **not** applied here:
     /// a test says which of the two it wants, so a test about the style escaping cannot be fooled by
     /// the harness having applied it to everything anyway.
     fn run(add: impl FnOnce(&mut Ui)) -> Vec<egui::epaint::RectShape> {
         let mut add = Some(add);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -844,7 +881,7 @@ mod tests {
         let scale = 1.0;
         let mut style_tier = 0.0;
         let mut control = 0.0;
-        let mut output = egui::Context::default().run_ui(
+        let mut output = crate::ui::style::headless_context().run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::pos2(0.0, 0.0),
@@ -908,7 +945,7 @@ mod tests {
     #[test]
     fn a_tooltip_is_read_one_tier_below_a_list_row() {
         let scale = 1.5;
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut button = Rect::NOTHING;
         let mut drawn: Vec<(String, f32)> = Vec::new();
         let mut pending: Vec<egui::Event> = Vec::new();
@@ -1043,7 +1080,7 @@ mod tests {
     /// measures a strip that is still settling — and it is `foot_panel` that asks for the frame which settles
     /// it, so a test that ran once would compare a control against a boundary that is about to move.
     fn foot_frames(foot: &mut f32) -> Vec<egui::epaint::RectShape> {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut shapes = Vec::new();
         for _ in 0..3 {
             let mut output = ctx.run_ui(
@@ -1249,134 +1286,98 @@ mod tests {
         );
     }
 
-    /// A chip hands its pictogram a cell of its own, **inside** the chip: the box it was promised, within the
-    /// button's own rect — so the drawing has somewhere to stand that is not the label.
+    /// A **choice** is the settings page's switch, not a second kind of box: same widget, same frame in
+    /// both states, the chosen one on egui's `selection` plate. The only thing it adds is its mark.
     #[test]
-    fn a_chip_hands_its_icon_a_cell_inside_its_own_box() {
-        let mut cell = egui::Rect::NOTHING;
-        let mut whole = egui::Rect::NOTHING;
+    fn a_choice_is_the_switch_of_the_settings_page_with_a_mark() {
+        let mut choice_box = egui::Rect::NOTHING;
+        let mut toggle_box = egui::Rect::NOTHING;
         run(|ui| {
             scoped(ui, ROOT_PT, |ui| {
-                whole = chip(ui, true, "street", 1.0, |_, rect, _| cell = rect).rect;
+                toggle_box = toggle(ui, true, "street").rect;
+                choice_box = choice(
+                    ui,
+                    true,
+                    crate::ui::icons::surface(SurfaceKind::Street),
+                    "street",
+                )
+                .rect;
             });
         });
 
         assert!(
-            (cell.width() - CHIP_MEASURE_PT).abs() < 0.5
-                && (cell.height() - CHIP_MEASURE_PT).abs() < 0.5,
-            "the icon was promised a box of {CHIP_MEASURE_PT} pt and got {cell:?}"
+            (choice_box.height() - toggle_box.height()).abs() < 0.5,
+            "a choice and a switch are one control: {} against {} tall",
+            choice_box.height(),
+            toggle_box.height()
         );
         assert!(
-            whole.contains_rect(cell),
-            "the pictogram stands outside its own chip: {cell:?} in {whole:?}"
-        );
-        assert!(
-            whole.width() > cell.width() && whole.height() > cell.height(),
-            "a chip is a chip: the label and its padding have to be there too, {whole:?} around {cell:?}"
+            choice_box.width() > toggle_box.width(),
+            "and the mark is what a choice adds: {} against {} wide",
+            choice_box.width(),
+            toggle_box.width()
         );
     }
 
-    /// The pictogram is drawn in the ink of **its own chip**, never in one of its own: the dark ink on the
-    /// amber of a chosen chip, the muted grey on the navy of the others. (A chip that cannot be pressed is
-    /// faded by the `Ui` itself, so the colour does not change with that.)
+    /// The interior plate of a **chosen** choice is the amber, and an unchosen one the navy of a control —
+    /// the same two tones a switch wears, because it is the same button.
     #[test]
-    fn the_icon_is_drawn_in_the_ink_of_its_chip() {
-        let ink_of = |selected: bool| {
-            let mut ink = None;
-            run(|ui| {
-                scoped(ui, ROOT_PT, |ui| {
-                    chip(ui, selected, "street", 1.0, |_, _, drawn| ink = Some(drawn));
-                });
-            });
-            ink.expect("the chip has to place its icon in the frame it is drawn")
-        };
-
-        assert_eq!(
-            ink_of(true),
-            INK,
-            "a chosen chip is amber, and the ink on the amber is the dark one"
-        );
-        assert_eq!(
-            ink_of(false),
-            GREY,
-            "an unchosen chip is navy, and its ink is the muted grey"
-        );
-    }
-
-    /// Every chip wears a **light edge in the ink of its own label** — and it is drawn by [`chip`] itself,
-    /// because egui's selectable button paints no frame while it is not selected (an unchosen chip would be
-    /// bare text on the page).
-    #[test]
-    fn every_chip_wears_a_light_edge_in_its_own_ink() {
-        let edge_of = |selected: bool| {
-            paint(move |ui| {
-                chip_row(ui, 1.0, |ui| {
-                    chip(ui, selected, "street", 1.0, |_, _, _| {});
-                });
-            })
-            .into_iter()
-            .find(|rect| rect.fill == Color32::TRANSPARENT && rect.stroke.color.a() > 0)
-            .map(|rect| rect.stroke.color)
-            .expect("a chip has to wear an edge")
-        };
-
-        assert_eq!(
-            edge_of(false),
-            faint(GREY, CHIP_EDGE_OF_INK),
-            "an unchosen chip is edged in its own resting ink"
-        );
-        assert_eq!(
-            edge_of(true),
-            faint(INK, CHIP_EDGE_OF_INK),
-            "a chosen chip is edged in the ink of its own label on the amber"
-        );
-        let edge = edge_of(false);
-        assert!(
-            edge.a() < 255,
-            "the edge is a light line, not a frame in full strength: {edge:?}"
-        );
-    }
-
-    /// A row of chips keeps **more air** between two of them than egui gives controls that belong together —
-    /// and the same air in every row, since both come from [`chip_row`].
-    #[test]
-    fn a_row_of_chips_keeps_more_air_than_egui_gives_controls() {
-        let outlines: Vec<egui::Rect> = paint(|ui| {
-            chip_row(ui, 1.0, |ui| {
-                for name in ["street", "gravel"] {
-                    chip(ui, false, name, 1.0, |_, _, _| {});
+    fn a_chosen_choice_wears_the_amber_and_an_unchosen_one_the_navy() {
+        let plate_of = |selected: bool| {
+            let mut fill = Color32::TRANSPARENT;
+            let mut boxed = egui::Rect::NOTHING;
+            let mut output = crate::ui::style::headless_context().run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(400.0, 200.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    scoped(ui, ROOT_PT, |ui| {
+                        boxed = choice(
+                            ui,
+                            selected,
+                            crate::ui::icons::surface(SurfaceKind::Street),
+                            "street",
+                        )
+                        .rect;
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            for clipped in &output.shapes {
+                if let egui::Shape::Rect(rect) = &clipped.shape
+                    && rect.rect.intersect(boxed).area() > 0.5 * boxed.area()
+                {
+                    fill = rect.fill;
                 }
-            });
-        })
-        .into_iter()
-        .filter(|rect| rect.fill == Color32::TRANSPARENT && rect.stroke.color.a() > 0)
-        .map(|rect| rect.rect)
-        .collect();
+            }
+            fill
+        };
 
-        assert_eq!(outlines.len(), 2, "one outline per chip: {outlines:?}");
-        let gap = outlines[1].left() - outlines[0].right();
-        assert!(
-            (gap - CHIP_GAP_OF_MEASURE * CHIP_MEASURE_PT).abs() < 1.0,
-            "the gap between two chips is {gap} pt, and {CHIP_GAP_OF_MEASURE} of the chip's measure was asked \
-             for"
+        assert_eq!(
+            plate_of(true),
+            AMBER,
+            "a chosen choice is the amber plate a chosen switch wears"
         );
-        assert!(
-            gap > egui::Spacing::default().item_spacing.x,
-            "and it is more than egui's own item spacing ({}): two chips are two decisions",
-            egui::Spacing::default().item_spacing.x
+        assert_eq!(
+            plate_of(false),
+            INK,
+            "and an unchosen one the navy of a control — not bare text on the page"
         );
     }
 
-    /// The chip keeps the **measure of a control** while the writing inside it is smaller ([`CHIP_PT`]): the
-    /// box is what the rider aims at, the label is what reads. Both sides are measured against egui's own
-    /// layout — the label is a run of text, so a box built from the label's own line would shrink with it,
-    /// which is the whole trap here.
+    /// The mark and the name are **two atoms with a light padding between them**: the gap is
+    /// [`ICON_GAP_OF_TEXT`] of the label's size, which is more than egui's own `icon_spacing` (the gap of a
+    /// checkbox's box and its label).
     #[test]
-    fn a_smaller_label_does_not_make_a_smaller_chip() {
-        let mut boxed = egui::Rect::NOTHING;
-        let mut expected = 0.0;
-        let mut small = 0.0;
-        let mut output = egui::Context::default().run_ui(
+    fn the_mark_stands_a_light_padding_off_its_name() {
+        let mut mark_rect = egui::Rect::NOTHING;
+        let mut label_rect = egui::Rect::NOTHING;
+        let mut size = 0.0;
+        let mut output = crate::ui::style::headless_context().run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::pos2(0.0, 0.0),
@@ -1385,46 +1386,75 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                boxed = chip(ui, false, "street", 1.0, |_, _, _| {}).rect;
-                let line = |ui: &Ui, size: f32| {
-                    egui::WidgetText::from(egui::RichText::new("street").size(size))
-                        .into_galley(
-                            ui,
-                            Some(egui::TextWrapMode::Extend),
-                            f32::INFINITY,
-                            TextStyle::Body,
-                        )
-                        .size()
-                        .y
-                };
-                expected = line(ui, CHIP_MEASURE_PT) + 2.0 * ui.spacing().button_padding.y;
-                small = line(ui, CHIP_PT);
+                scoped(ui, ROOT_PT, |ui| {
+                    size = button_text_pt(ui);
+                    let _ = choice(
+                        ui,
+                        false,
+                        crate::ui::icons::surface(SurfaceKind::Street),
+                        "street",
+                    );
+                });
             },
         );
         output.textures_delta.clear();
+        for clipped in &output.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                let boxed = egui::Rect::from_min_size(text.pos, text.galley.size());
+                if text.galley.text() == crate::ui::icons::surface(SurfaceKind::Street).codepoint {
+                    mark_rect = boxed;
+                } else if text.galley.text() == "street" {
+                    label_rect = boxed;
+                }
+            }
+        }
 
         assert!(
-            (boxed.height() - expected).abs() < 1.0,
-            "the chip is {} pt tall where a control's line plus its padding measures {expected} pt",
-            boxed.height()
+            mark_rect.is_positive() && label_rect.is_positive(),
+            "both halves have to be drawn: mark {mark_rect:?}, label {label_rect:?}"
+        );
+        let gap = label_rect.left() - mark_rect.right();
+        assert!(
+            (gap - ICON_GAP_OF_TEXT * size).abs() < 1.0,
+            "the air between mark and name is {gap} pt where {} of the {size} pt writing was asked for",
+            ICON_GAP_OF_TEXT * size
         );
         assert!(
-            small < expected,
-            "and the label has to be the smaller part of it: {small} against {expected}"
+            gap > egui::Spacing::default().icon_spacing,
+            "and it is more than egui's own icon spacing ({}): a mark is not half a word",
+            egui::Spacing::default().icon_spacing
         );
+        assert!(
+            (mark_rect.height() - label_rect.height()).abs() < 2.0,
+            "the mark is read at the size of the name beside it: {} against {} pt",
+            mark_rect.height(),
+            label_rect.height()
+        );
+    }
 
-        // What is drawn is the smaller line, not the box's own height.
-        let drawn = output
-            .shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) => Some(text.galley.size().y),
-                _ => None,
-            })
-            .fold(0.0_f32, f32::max);
+    /// A row of choices keeps **more air** between two of them than egui gives controls that belong
+    /// together — both rows come from [`choice_row`], so the number has one home.
+    #[test]
+    fn a_row_of_choices_keeps_more_air_than_egui_gives_controls() {
+        let mut boxes = Vec::new();
+        run(|ui| {
+            scoped(ui, ROOT_PT, |ui| {
+                choice_row(ui, |ui| {
+                    for kind in SurfaceKind::ALL {
+                        boxes.push(
+                            choice(ui, false, crate::ui::icons::surface(kind), kind.as_str()).rect,
+                        );
+                    }
+                });
+            });
+        });
+
+        assert_eq!(boxes.len(), 3, "one box per choice: {boxes:?}");
+        let gap = boxes[1].left() - boxes[0].right();
         assert!(
-            drawn > 0.0 && (drawn - small).abs() < 1.0,
-            "the label is drawn {drawn} pt tall, and a line of {CHIP_PT} pt measures {small}"
+            gap > egui::Spacing::default().item_spacing.x,
+            "the gap between two choices is {gap} pt, and more than egui's own item spacing ({})",
+            egui::Spacing::default().item_spacing.x
         );
     }
 

@@ -1171,14 +1171,9 @@ impl SettingsScreen {
                             scale,
                         );
                         if crate::ui::style::shortcut(
-                            crate::ui::style::button(
+                            crate::ui::style::plain_with_icon(
                                 ui,
-                                crate::ui::style::Variant::Secondary,
-                                // **No size given**: a control that stands beside the page's *fields* is read
-                                // at the style's own tier, a step below a control's label (`CONTROL_PT`) —
-                                // the same lesson the toggles taught („der Text der Toggles sind jetzt zu
-                                // groß": 18 pt had been passed, the widget reads `body_pt`). This button
-                                // stands beside the count of the library, not beside the page's action.
+                                crate::ui::icons::IMPORT,
                                 "Import routes",
                             ),
                             "i",
@@ -1296,7 +1291,13 @@ fn foot(ui: &mut Ui, scale: f32, note: Option<&str>) -> (bool, bool) {
         // on the home screen ("auf der Config-Seite die buttons auch links und rechts aufteilen"). In a
         // right-to-left layout the first widget is the rightmost, so the way out goes in first.
         save = crate::ui::style::shortcut(
-            crate::ui::style::action_button(ui, true, "Save", scale),
+            crate::ui::style::action_button_with_icon(
+                ui,
+                true,
+                crate::ui::icons::SAVE,
+                "Save",
+                scale,
+            ),
             "s",
             scale,
         )
@@ -1634,7 +1635,7 @@ mod tests {
     fn the_page_draws_its_buttons_in_the_bootstrap_style() {
         let (config, path) = scratch("styled");
         let mut page = SettingsScreen::new(&config, &path);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1671,7 +1672,7 @@ mod tests {
     fn the_foot_is_split_left_and_right() {
         let (config, path) = scratch("foot-split");
         let mut page = SettingsScreen::new(&config, &path);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let width = 1200.0;
         // Tall enough that the whole form is drawn: the *Routes* group sits far down the page, and what is
         // below the fold in a scrolling form is not drawn at all.
@@ -1755,7 +1756,7 @@ mod tests {
         page.portal = true;
         page.library_count = 47;
 
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         // The page is passed in rather than captured, so the test can go on touching it between frames.
         let frame = |page: &mut SettingsScreen, events: Vec<egui::Event>| {
             let mut action = SettingsAction::None;
@@ -1870,7 +1871,7 @@ mod tests {
         fn right_edges(width: f32) -> (f32, f32) {
             let (config, path) = scratch(&format!("form-{width:.0}"));
             let mut page = SettingsScreen::new(&config, &path);
-            let ctx = egui::Context::default();
+            let ctx = crate::ui::style::headless_context();
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -1919,7 +1920,7 @@ mod tests {
     fn a_help_text_sits_on_the_line_of_its_own_field() {
         let (config, path) = scratch("form-help");
         let mut page = SettingsScreen::new(&config, &path);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         // Tall enough to have the whole form drawn: the page scrolls, so a field below the window is not
         // painted at all — and this test reads two of the lowest notes on the page.
         let mut output = ctx.run_ui(
@@ -1969,7 +1970,7 @@ mod tests {
     fn a_text_field_is_as_tall_as_the_controls_beside_it() {
         let (config, path) = scratch("form-fields");
         let mut page = SettingsScreen::new(&config, &path);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -2079,7 +2080,7 @@ mod tests {
     fn the_group_labels_are_white() {
         let (config, path) = scratch("form-sections");
         let mut page = SettingsScreen::new(&config, &path);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -2136,7 +2137,7 @@ mod tests {
 
         let (config, path) = scratch("form-padding");
         let mut page = SettingsScreen::new(&config, &path);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let screen = egui::vec2(1200.0, 900.0);
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -2195,7 +2196,7 @@ mod tests {
         // One edit, so the foot has its line: the reminder is the page's state, and a state is what the
         // foot is for now.
         page.draft.rider.weight_kg = 79.5;
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let screen = egui::vec2(1200.0, 900.0);
         let mut frame = || {
             let mut output = ctx.run_ui(
@@ -2430,7 +2431,7 @@ mod tests {
         let (config, path) = scratch("foot-note");
         Config::ensure_file(&path).expect("the template");
         let mut page = SettingsScreen::new(&config, &path);
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let screen = egui::vec2(1200.0, 900.0);
         let frame = |page: &mut SettingsScreen| {
             let mut output = ctx.run_ui(
@@ -2798,7 +2799,7 @@ mod tests {
             ..Default::default()
         });
         page.scan_note = Some("1 device in range".to_string());
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(

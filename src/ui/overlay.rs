@@ -385,7 +385,11 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud, strip: Option<&ProfileStrip>) -> bool 
                             .color(crate::app::state_color(hud.state)),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let button = ui.small_button("Full view");
+                        let button = crate::ui::style::plain_with_icon(
+                            ui,
+                            crate::ui::icons::FULL_VIEW,
+                            "Full view",
+                        );
                         way_back = button.rect;
                         if button.clicked() {
                             leave = true;
@@ -513,7 +517,7 @@ mod tests {
 
     /// A frame of the HUD, drawn through a bare `egui::Context` — no window, no GPU.
     fn draw(hud: &Hud, size: egui::Vec2) -> egui::FullOutput {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::pos2(0.0, 0.0), size)),
@@ -754,7 +758,7 @@ mod tests {
     /// shows the ride's own profile and where the rider is on it, without it nothing about the HUD changes.
     #[test]
     fn the_progress_strip_sits_under_the_numbers() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let ui = crate::config::Ui::default();
         let screen = Rect::from_min_size(
             egui::pos2(0.0, 0.0),
@@ -843,7 +847,7 @@ mod tests {
     /// dropped ("das HUD lässt sich jetzt aber nicht mehr via Maus verschieben").
     #[test]
     fn dragging_asks_the_compositor_once_per_press_and_from_anywhere_on_the_plate() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let hud = hud();
         let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(660.0, 130.0));
         let button = |pressed: bool, at: egui::Pos2| egui::Event::PointerButton {
@@ -971,7 +975,7 @@ mod tests {
     /// drop the strip — so this is what keeps them honest against the layout.
     #[test]
     fn the_smallest_hud_holds_every_number_and_the_strip() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(MIN_W, MIN_H));
         let profile = crate::route::profile::ElevationProfile::from_route(
             &crate::training::route(&crate::training::PROFILES[0]),

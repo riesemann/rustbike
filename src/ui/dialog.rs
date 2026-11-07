@@ -251,7 +251,7 @@ mod tests {
     /// acts.
     #[test]
     fn a_question_is_asked_and_can_be_answered_both_ways() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut dialog = Dialog::question(
             "Quit rustbike?",
             "The ride in progress is not written out.",
@@ -293,7 +293,7 @@ mod tests {
     /// it, whichever question it is.
     #[test]
     fn the_buttons_sit_at_the_left_and_right_edges() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut dialog = Dialog::question("Quit rustbike?", "Nothing is running.", "Quit", "Stay");
         let _ = frame(&ctx, &mut dialog, vec![]);
         let (_, shapes) = frame(&ctx, &mut dialog, vec![]);
@@ -365,7 +365,7 @@ mod tests {
     /// click beside it mean it.
     #[test]
     fn a_notice_has_one_way_out() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let mut dialog = Dialog::notice("Route saved", "3 routes in the library now");
 
         let (action, _) = frame(&ctx, &mut dialog, vec![]);
@@ -391,7 +391,7 @@ mod tests {
     /// side: after the box has read them, the frame's input no longer has them.
     #[test]
     fn the_box_takes_its_keys_out_of_the_frame() {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let dialog = Dialog::question("Quit rustbike?", "", "Quit", "Stay");
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(

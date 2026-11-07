@@ -506,7 +506,7 @@ mod tests {
     }
 
     fn draw(profile: &ElevationProfile, view: View) -> Drawn {
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 400.0));
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -571,7 +571,7 @@ mod tests {
                 .expect("the climb is built in"),
         );
         let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(600.0, 46.0));
-        let ctx = egui::Context::default();
+        let ctx = crate::ui::style::headless_context();
         let drawn = |profile: &ElevationProfile, playhead_m: f64| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
