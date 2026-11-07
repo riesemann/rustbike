@@ -47,6 +47,30 @@ pub enum HistoryAction {
         sidecar: PathBuf,
         what: String,
     },
+    /// Hand one ride to Strava.
+    ///
+    /// Asked for by the row's own control, and a question before it is an action like the delete: the box
+    /// is the page's (a box has to take its keys out of the frame before the list is drawn), so the row
+    /// only asks and the answer travels on with what the question needs — the ride's sidecar (which is
+    /// marked once Strava has it), the ride's own file (which is what is uploaded), and what to call the
+    /// activity and the question.
+    Upload {
+        sidecar: PathBuf,
+        tcx: PathBuf,
+        name: String,
+        what: String,
+    },
+}
+
+/// What one row of the list says about Strava — the state its control wears.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowStrava {
+    /// Not on Strava: the control is the button that offers it.
+    Open,
+    /// Being handed over right now: the control says so and offers nothing.
+    Uploading,
+    /// On Strava; the activity Strava named, where it named one.
+    Uploaded(Option<u64>),
 }
 
 /// A route a ride was on, as something that can be picked up again.
@@ -84,6 +108,16 @@ struct Row {
     /// ([`HistoryAction::Delete`]). Kept on the row rather than looked up again, because the row is what
     /// the rider is pointing at.
     sidecar: PathBuf,
+    /// The finished ride, exactly the file the recorder wrote: what an upload hands over
+    /// ([`HistoryAction::Upload`]).
+    tcx: PathBuf,
+    /// What the activity would be called.
+    name: String,
+    /// Whether this ride is on Strava, as the sidecar says.
+    strava: Option<crate::record::StravaUpload>,
+    /// Whether an upload of this ride is running **right now** — the one state that is not in the file,
+    /// because it is not a fact about the ride yet.
+    uploading: bool,
 }
 
 impl Row {
@@ -140,6 +174,12 @@ pub struct HistoryScreen {
     bests: HashMap<String, RouteReference>,
     /// Which row the rider has picked: what `enter` acts on, and what the selected plate marks.
     selected: usize,
+    /// The sidecars whose upload is running right now.
+    ///
+    /// Not in the sidecar and not in the row: a ride is on Strava or it is not (that is the file's
+    /// business), while "the request is out" is a fact about this minute and belongs to the screen that
+    /// asked for it. It is what makes the control say *Uploading* and refuse a second press.
+    inflight: std::collections::HashSet<PathBuf>,
     /// What this page has to say about the last thing that was done to the archive — the deletion its
     /// owner carried out for it ([`HistoryScreen::say`]).
     ///
@@ -174,6 +214,7 @@ impl HistoryScreen {
             pictures: HashMap::new(),
             bests: HashMap::new(),
             selected: 0,
+            inflight: std::collections::HashSet::new(),
             status: None,
             foot_height: 0.0,
         }
@@ -289,8 +330,12 @@ impl HistoryScreen {
                 ],
                 gap_colour,
                 picture,
-                picked: self.picked_from(ride, name),
+                picked: self.picked_from(ride, name.clone()),
                 sidecar: ride.sidecar.clone(),
+                tcx: ride.tcx.clone(),
+                name,
+                strava: ride.meta.strava.clone(),
+                uploading: self.inflight.contains(&ride.sidecar),
             });
         }
         self.rows = rows;
@@ -324,6 +369,52 @@ impl HistoryScreen {
         HistoryAction::Delete {
             sidecar: row.sidecar.clone(),
             what: row.describe(),
+        }
+    }
+
+    /// The upload question about the selected row, as an action for the page that owns the list.
+    ///
+    /// Only a ride that is **not** on Strava and **not** already on its way gets one: the control of such a
+    /// row is not a button, and a key that acted anyway would upload what the list says is uploaded.
+    fn upload_action(&self) -> Option<HistoryAction> {
+        let row = self.rows.get(self.selected)?;
+        let state = self.state_of(row);
+        if state != RowStrava::Open {
+            return None;
+        }
+        Some(HistoryAction::Upload {
+            sidecar: row.sidecar.clone(),
+            tcx: row.tcx.clone(),
+            name: row.name.clone(),
+            what: row.describe(),
+        })
+    }
+
+    /// What a row says about Strava.
+    fn state_of(&self, row: &Row) -> RowStrava {
+        if row.uploading {
+            return RowStrava::Uploading;
+        }
+        match &row.strava {
+            Some(upload) => RowStrava::Uploaded(upload.activity_id),
+            None => RowStrava::Open,
+        }
+    }
+
+    /// Say that the upload of one ride is running (or is not any more).
+    ///
+    /// The page that owns the list calls this when it hands the job over and again when Strava answers, so
+    /// the row's own control is the thing that changes — not a line somewhere else on the page.
+    pub fn uploading(&mut self, sidecar: &Path, yes: bool) {
+        if yes {
+            self.inflight.insert(sidecar.to_path_buf());
+        } else {
+            self.inflight.remove(sidecar);
+        }
+        for row in &mut self.rows {
+            if row.sidecar == sidecar {
+                row.uploading = yes;
+            }
         }
     }
 
@@ -400,6 +491,7 @@ impl HistoryScreen {
         if pickable {
             let mut move_by = 0i64;
             let mut delete = false;
+            let mut upload = false;
             ui.input(|input| {
                 if input.key_pressed(egui::Key::Escape) {
                     action = HistoryAction::Close;
@@ -413,7 +505,15 @@ impl HistoryScreen {
                 if input.key_pressed(egui::Key::D) {
                     delete = true;
                 }
+                if input.key_pressed(egui::Key::U) {
+                    upload = true;
+                }
             });
+            // The same question the row's own control asks, for the row the marker is on — the list has two
+            // ways to be driven, and both name the row the rider is looking at.
+            if upload && let Some(asked) = self.upload_action() {
+                action = asked;
+            }
             if delete && !self.rows.is_empty() {
                 action = self.delete_action();
             }
@@ -562,6 +662,14 @@ impl HistoryScreen {
 
         // The table itself: the heading row, the rows, and what the pointer did to them — one drawing for
         // every list in the app, so the ride list and the route pickers cannot drift apart.
+        // What every row says about Strava, worked out once for the frame: the control is drawn from this
+        // and the table reserves its width from it, so the two can never disagree about which row is which.
+        let uploads: Vec<RowStrava> = self.rows.iter().map(|row| self.state_of(row)).collect();
+        let controls = UploadControl {
+            states: &uploads,
+            // The archive is the start screen's to change: the list inside a ride reads it.
+            offered: pickable && config.strava.enabled,
+        };
         let outcome = table::show(
             ui,
             &COLUMNS,
@@ -574,7 +682,16 @@ impl HistoryScreen {
             // The whole drawing area: nine columns earn every pixel of it.
             f32::INFINITY,
             &mut self.widths,
+            &controls,
         );
+        // A press on a row's own control asks about **that** row — and only that row is selected with it,
+        // because the question has to name what the rider pressed.
+        if let Some(index) = outcome.control {
+            self.selected = index;
+            if pickable && let Some(asked) = self.upload_action() {
+                action = asked;
+            }
+        }
         if let Some(index) = outcome.clicked {
             self.selected = index;
         }
@@ -589,12 +706,105 @@ impl HistoryScreen {
             });
         if back {
             action = HistoryAction::Close;
+        } else if action != HistoryAction::None {
+            // The upload the key or the control already asked for stands: a press on a row's button is not
+            // a press on the row, and nothing below may turn it into a pick.
         } else if delete && !self.rows.is_empty() {
             action = self.delete_action();
         } else if (entered || pick) && !self.rows.is_empty() {
             action = HistoryAction::Pick(self.rows[self.selected].picked.clone());
         }
         action
+    }
+}
+
+/// The control at the right end of every row: the ride's **own** upload.
+///
+/// It is not a widget but a painted line, because the row it stands in is one allocated rect with a click
+/// sense ([`crate::ui::table::RowControls`]); what its states mean is the list's, and what they look like
+/// follows the app's controls — a [`crate::ui::style::Variant::Secondary`] plate while there is something
+/// to press, and quiet grey words once Strava has the ride, because there is nothing left to do to it.
+struct UploadControl<'a> {
+    /// What every row says about Strava, in the order of the table's rows.
+    states: &'a [RowStrava],
+    /// Whether the list may offer the upload at all: only the page that owns the archive does, and only
+    /// while `[strava] enabled` is on.
+    offered: bool,
+}
+
+impl UploadControl<'_> {
+    fn label(state: &RowStrava) -> &'static str {
+        match state {
+            RowStrava::Open => "Upload",
+            RowStrava::Uploading => "Uploading",
+            RowStrava::Uploaded(_) => "Uploaded",
+        }
+    }
+
+    fn mark(state: &RowStrava) -> egui_material_icons::MaterialIcon {
+        match state {
+            RowStrava::Open | RowStrava::Uploading => crate::ui::icons::UPLOAD,
+            RowStrava::Uploaded(_) => crate::ui::icons::OK,
+        }
+    }
+
+    /// The three states, so the widest of them is what every row reserves: a column that changed width the
+    /// moment an upload finished would move every other column of the table with it.
+    fn every_state() -> [RowStrava; 3] {
+        [
+            RowStrava::Open,
+            RowStrava::Uploading,
+            RowStrava::Uploaded(None),
+        ]
+    }
+
+    fn measured(ui: &Ui, state: &RowStrava, size: f32) -> f32 {
+        crate::ui::style::control_content_width(ui, Self::mark(state), Self::label(state), size)
+            + 2.0 * (CONTROL_PAD_OF_TEXT * size)
+    }
+}
+
+/// The air a row's control keeps inside its own plate, as a share of the text's size — the padding of the
+/// app's own buttons, in the same proportion.
+const CONTROL_PAD_OF_TEXT: f32 = 0.62;
+
+impl crate::ui::table::RowControls for UploadControl<'_> {
+    fn width(&self, ui: &Ui, scale: f32) -> f32 {
+        if !self.offered {
+            return 0.0;
+        }
+        Self::every_state()
+            .iter()
+            .map(|state| Self::measured(ui, state, ROW_PT * scale))
+            .fold(0.0, f32::max)
+    }
+
+    fn paint(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        row: usize,
+        hovered: bool,
+        scale: f32,
+    ) {
+        let Some(state) = self.states.get(row) else {
+            return;
+        };
+        let size = ROW_PT * scale;
+        let colour = crate::ui::style::GREY;
+        // The plate is what "you can press this" looks like, and only the state that offers something
+        // wears it: an upload in flight and a ride already on Strava are states, not buttons.
+        if *state == RowStrava::Open || *state == RowStrava::Uploading {
+            crate::ui::style::control_plate(painter, rect, hovered && *state == RowStrava::Open);
+        }
+        crate::ui::style::control_content(
+            painter,
+            rect,
+            Self::mark(state),
+            Self::label(state),
+            size,
+            colour,
+        );
     }
 }
 
@@ -998,15 +1208,34 @@ mod tests {
         );
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
 
-        let buttons: Vec<Rect> = shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect) if rect.corner_radius == egui::CornerRadius::same(6) => {
-                    Some(rect.rect)
-                }
-                _ => None,
-            })
-            .collect();
+        // The foot's own buttons, found by **their words** rather than by every plate of the app's radius:
+        // the upload button at the end of a row wears that same plate, and counting it as a foot button
+        // would let this guard pass while the real buttons were pushed out of the window.
+        let plates_of = |shapes: &[egui::epaint::ClippedShape]| -> Vec<Rect> {
+            ["Choose", "Delete", "Back"]
+                .iter()
+                .map(|word| {
+                    let text = texts(shapes)
+                        .into_iter()
+                        .find(|text| text.galley.text() == *word)
+                        .unwrap_or_else(|| panic!("the {word} button is drawn"));
+                    let at = text.pos + vec2(4.0, 4.0);
+                    shapes
+                        .iter()
+                        .find_map(|clipped| match &clipped.shape {
+                            egui::Shape::Rect(rect)
+                                if rect.corner_radius == egui::CornerRadius::same(6)
+                                    && rect.rect.contains(at) =>
+                            {
+                                Some(rect.rect)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("{word} stands on a plate"))
+                })
+                .collect()
+        };
+        let buttons = plates_of(&shapes);
         assert!(
             buttons.len() >= 2,
             "the two buttons of the foot are drawn: {buttons:?}"
@@ -1044,16 +1273,7 @@ mod tests {
         // And the foot stays where it put itself: another frame changes nothing, which is what makes the
         // one frame asked for above enough.
         let (again, _) = frame(&ctx, &mut screen, &config, true, vec![]);
-        let buttons_again: Vec<Rect> = again
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect) if rect.corner_radius == egui::CornerRadius::same(6) => {
-                    Some(rect.rect)
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(buttons, buttons_again, "the foot does not move again");
+        assert_eq!(buttons, plates_of(&again), "the foot does not move again");
     }
 
     /// The name column is **cut**, not wrapped: a route with a long name must not make its row taller than
@@ -1295,6 +1515,219 @@ mod tests {
             HistoryAction::None,
             "the ride view's list only reads"
         );
+    }
+
+    /// The button at the end of a row asks about **that** ride, and a press on it is not a press on the
+    /// row: the row's own click would pick the route, and the rider pressed something else entirely.
+    #[test]
+    fn the_button_at_the_end_of_a_row_asks_about_that_ride() {
+        let (config, _) = two_rides("upload");
+        let dir = config.data_dir().join("rides");
+        let mut screen = HistoryScreen::new();
+        screen.load(&config, &dir);
+        let ctx = crate::ui::style::headless_context();
+        let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
+        let buttons: Vec<egui::epaint::TextShape> = texts(&shapes)
+            .into_iter()
+            .filter(|text| text.galley.text() == "Upload")
+            .collect();
+        assert_eq!(buttons.len(), 2, "every row offers its own upload");
+        // The newest ride is the first row, and its button is the one pressed.
+        let at = buttons[0].pos + vec2(4.0, 4.0);
+
+        let _ = frame(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            vec![Event::PointerMoved(at)],
+        );
+        let _ = frame(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            vec![Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        let (_, action) = frame(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            vec![Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        let HistoryAction::Upload {
+            sidecar,
+            tcx,
+            name,
+            what,
+        } = action
+        else {
+            panic!("the row's own button asks for the upload: {action:?}");
+        };
+        assert_eq!(
+            sidecar,
+            dir.join("ride-flat.meta.json"),
+            "the ride of the row the button belongs to"
+        );
+        assert_eq!(tcx, dir.join("ride-flat.tcx"), "and the file to hand over");
+        assert!(
+            name.starts_with("Flat"),
+            "named as the row names it: {name}"
+        );
+        assert!(what.contains("Flat"), "and the question names it: {what}");
+        assert_eq!(
+            screen.rows.len(),
+            2,
+            "asking changes nothing in the archive"
+        );
+
+        // The row itself still picks: the button is the right end of the row, not the row.
+        let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
+        let row = plates(&shapes)[1].center().y;
+        let at = pos2(200.0, row);
+        let _ = frame(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            vec![Event::PointerMoved(at)],
+        );
+        let _ = frame(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            vec![Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        let (_, action) = frame(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            vec![Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        assert_eq!(
+            action,
+            HistoryAction::None,
+            "a click on the row itself picks, it does not upload"
+        );
+        assert_eq!(screen.selected, 1, "and it moved the marker to that row");
+    }
+
+    /// A ride Strava already has offers **nothing to press** — and the key that asks is quiet about it too,
+    /// because a second upload of the same ride is what this is all about.
+    #[test]
+    fn a_ride_that_is_already_on_strava_offers_no_button() {
+        let (config, _) = two_rides("uploaded");
+        let dir = config.data_dir().join("rides");
+        let mut screen = HistoryScreen::new();
+        screen.load(&config, &dir);
+        // Strava has the newest ride.
+        crate::history::mark_uploaded(
+            &dir.join("ride-flat.meta.json"),
+            Some(91_827_364),
+            1_700_000_500.0,
+        )
+        .expect("mark it");
+        screen.reload(&config, &dir);
+
+        let ctx = crate::ui::style::headless_context();
+        let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
+        let all = texts(&shapes);
+        assert_eq!(
+            all.iter()
+                .filter(|text| text.galley.text() == "Upload")
+                .count(),
+            1,
+            "only the ride Strava does not have is offered"
+        );
+        assert!(
+            all.iter().any(|text| text.galley.text() == "Uploaded"),
+            "and the other says what it is: {:?}",
+            all.iter()
+                .map(|text| text.galley.text())
+                .collect::<Vec<_>>()
+        );
+
+        // `u` asks nothing about it: the marker starts on the newest row, which is the uploaded one.
+        let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(Key::U)]);
+        assert_eq!(
+            action,
+            HistoryAction::None,
+            "the key does not upload what the list says is uploaded"
+        );
+
+        // On the row that is not on Strava it asks, and names that ride.
+        let (_, _) = frame(&ctx, &mut screen, &config, true, vec![key(Key::ArrowDown)]);
+        let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(Key::U)]);
+        let HistoryAction::Upload { sidecar, .. } = action else {
+            panic!("the key asks about the row under the marker: {action:?}");
+        };
+        assert_eq!(sidecar, dir.join("ride-file.meta.json"));
+    }
+
+    /// The button's room is **reserved** in the row and not taken from it: with the offer switched off the
+    /// rows stand exactly where they stood, and no button is drawn. A button that pushed the columns around
+    /// would move the table every time one row changed state.
+    #[test]
+    fn the_button_does_not_move_the_rows() {
+        let (mut config, _) = two_rides("room");
+        let dir = config.data_dir().join("rides");
+        let ctx = crate::ui::style::headless_context();
+
+        let mut offered = HistoryScreen::new();
+        offered.load(&config, &dir);
+        let (shapes, _) = frame(&ctx, &mut offered, &config, true, vec![]);
+        assert!(
+            texts(&shapes)
+                .iter()
+                .any(|text| text.galley.text() == "Upload"),
+            "the offer is there"
+        );
+        let with = plates(&shapes);
+
+        config.strava.enabled = false;
+        let mut bare = HistoryScreen::new();
+        bare.load(&config, &dir);
+        let (shapes, _) = frame(&ctx, &mut bare, &config, true, vec![]);
+        assert!(
+            !texts(&shapes)
+                .iter()
+                .any(|text| text.galley.text() == "Upload"),
+            "switched off, nothing is offered"
+        );
+        let without = plates(&shapes);
+
+        assert_eq!(with.len(), without.len(), "the same rides are drawn");
+        for (offered, bare) in with.iter().zip(&without) {
+            assert_eq!(
+                offered.y_range(),
+                bare.y_range(),
+                "the row stands where it stood"
+            );
+            assert_eq!(offered.height(), bare.height(), "at the same height");
+        }
     }
 
     /// The mouse: the row under the pointer is drawn as the row under the pointer, a click picks it, and a

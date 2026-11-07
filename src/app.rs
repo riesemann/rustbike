@@ -3335,6 +3335,21 @@ pub struct Root {
     fan_rule: crate::fan::FanRule,
     /// The row the connection column shows for it.
     fan_row: Option<crate::ui::connect::FanRow>,
+    /// The Strava worker ([`crate::strava`]), started the first time anything is handed to it.
+    ///
+    /// Here and not in the ride list that asks for an upload, for the same reason the fan is: an upload
+    /// outlives the page it was started from — a rider presses the button, closes the list, starts a ride,
+    /// and the ride still has to be marked as uploaded when Strava answers.
+    strava: Option<crate::strava::Uploader>,
+    /// The job in flight, so an answer can be matched to the ride it is about.
+    ///
+    /// One at a time: the worker takes one job at a time, and the row that was pressed already says
+    /// *Uploading*, so a second press is not offered.
+    strava_job: Option<crate::strava::Job>,
+    /// An upload that was waiting for a connection: the box offered the browser, and the ride goes as soon
+    /// as Strava has answered. Held because the rider's intent was the upload, and the missing token was
+    /// only in the way.
+    strava_queued: Option<crate::strava::Job>,
 }
 
 impl Root {
@@ -3343,6 +3358,100 @@ impl Root {
     /// The radio work is the worker's own thread, so nothing here waits: what was heard is drained, the
     /// rule ([`crate::fan`], tested without any radio) says what the fan should be doing, and a wish that is
     /// a *change* goes out.
+    /// Hand one job to the Strava worker, starting it the first time.
+    fn start_strava(&mut self, job: crate::strava::Job) {
+        let uploader = self
+            .strava
+            .get_or_insert_with(crate::strava::Uploader::start);
+        if !uploader.ask(job.clone()) {
+            self.start
+                .fail("the Strava worker is not running".to_string());
+            return;
+        }
+        self.strava_job = Some(job);
+    }
+
+    /// The Strava tick: hear what its worker said, and act on it.
+    ///
+    /// Nothing here waits — the request is the worker's own thread's business. What arrives is a status
+    /// line, the news that the browser came back, or the answer about one ride; the answer is the only
+    /// thing that changes the archive, and it does so through the ride's own sidecar
+    /// ([`crate::history::mark_uploaded`]) so the list and the file cannot disagree.
+    fn tick_strava(&mut self) {
+        let Some(uploader) = self.strava.as_mut() else {
+            return;
+        };
+        for word in uploader.poll() {
+            match word {
+                crate::strava::Word::Saying(text) => self.start.report_upload(text, false),
+                crate::strava::Word::Authorized => {
+                    self.start.report_upload(
+                        "Strava is connected - the token stays on this machine".to_string(),
+                        false,
+                    );
+                    if let Some(job) = self.strava_queued.take() {
+                        self.start_strava(job);
+                    }
+                }
+                crate::strava::Word::Uploaded {
+                    activity_id,
+                    duplicate,
+                } => {
+                    let Some(job) = self.strava_job.take() else {
+                        continue;
+                    };
+                    let crate::strava::Job::Upload { sidecar, name, .. } = job else {
+                        continue;
+                    };
+                    self.start.uploading(&sidecar, false);
+                    if duplicate {
+                        self.start.report_upload(
+                            format!("{name} is already on Strava - nothing was uploaded"),
+                            false,
+                        );
+                    } else {
+                        let text = match activity_id {
+                            Some(id) => format!("{name} is on Strava (activity {id})"),
+                            None => format!("{name} is on Strava"),
+                        };
+                        self.start.report_upload(text, false);
+                    }
+                    match crate::history::mark_uploaded(
+                        &sidecar,
+                        activity_id,
+                        crate::strava::now_unix() as f64,
+                    ) {
+                        Ok(()) => self.start.reload_history(),
+                        Err(err) => self.start.report_upload(
+                            format!(
+                                "the ride is on Strava, but the note could not be written: {err:#}"
+                            ),
+                            true,
+                        ),
+                    }
+                }
+                crate::strava::Word::Failed {
+                    reason,
+                    needs_authorize,
+                } => {
+                    let job = self.strava_job.take();
+                    if let Some(crate::strava::Job::Upload { sidecar, .. }) = &job {
+                        self.start.uploading(sidecar, false);
+                    }
+                    self.start.report_upload(reason.clone(), true);
+                    if needs_authorize {
+                        // The ride he wanted goes in first, so the yes in the browser is followed by the
+                        // upload he asked for instead of leaving him to find the row again.
+                        if let Some(job) = job {
+                            self.strava_queued = Some(job);
+                        }
+                        self.start.ask_to_authorize(reason);
+                    }
+                }
+            }
+        }
+    }
+
     fn tick_fan(&mut self) {
         if self.fan.is_none() {
             return;
@@ -3483,6 +3592,9 @@ impl Root {
             fan,
             fan_rule: crate::fan::FanRule::new(),
             fan_row: None,
+            strava: None,
+            strava_job: None,
+            strava_queued: None,
         };
         // A route on the command line: straight into the ride, no start screen — the
         // documented behaviour of `rustbike route.gpx`, and what every script and
@@ -3605,6 +3717,9 @@ impl eframe::App for Root {
         // start screen — so a rider sees what the fan is doing before he starts and after he stops.
         self.tick_fan();
         self.start.set_fan(self.fan_row.clone());
+        // The Strava worker, for the same reason: an upload started from the ride list has to be heard
+        // whether or not that list is still on screen.
+        self.tick_strava();
         // Swap first, so exactly one of the two screens draws in a frame.
         if self.ride.as_ref().is_some_and(|ride| ride.leave_to_routes) {
             self.adopt_the_rides_config();
@@ -3637,6 +3752,7 @@ impl eframe::App for Root {
             crate::ui::start::StartAction::Profile(profile, _resistance) => {
                 self.begin_profile(profile)
             }
+            crate::ui::start::StartAction::Strava(job) => self.start_strava(job),
         }
     }
 }

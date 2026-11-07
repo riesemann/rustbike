@@ -98,6 +98,9 @@ pub const EXPORT: MaterialIcon = icons::ICON_DOWNLOAD;
 /// A link that is gone.
 pub const LINK_OFF: MaterialIcon = icons::ICON_LINK_OFF;
 
+/// Handing a finished ride to Strava — the mark of the button at the end of a history row.
+pub const UPLOAD: MaterialIcon = icons::ICON_CLOUD_UPLOAD;
+
 /// A successful answer, where [[`crate::ui::style`]]'s tick used to be painted by hand.
 pub const OK: MaterialIcon = icons::ICON_CHECK;
 
@@ -124,6 +127,7 @@ mod tests {
             ("import", IMPORT),
             ("full view", FULL_VIEW),
             ("link off", LINK_OFF),
+            ("upload", UPLOAD),
             ("ok", OK),
             ("failed", FAILED),
         ];

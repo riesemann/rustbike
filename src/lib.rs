@@ -19,6 +19,7 @@ pub mod pick;
 pub mod record;
 pub mod ride;
 pub mod route;
+pub mod strava;
 pub mod training;
 pub mod ui;
 pub mod units;

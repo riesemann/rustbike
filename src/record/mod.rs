@@ -41,6 +41,27 @@ pub struct RideMeta {
     /// sidecar written before the summary existed still parses.
     #[serde(default)]
     pub summary: RideSummary,
+    /// Whether this ride is on Strava, and which activity it became.
+    ///
+    /// In the sidecar rather than in a file of its own, and that is deliberate: the sidecars **are** the
+    /// archive's index ([`crate::history`]), so a second file per ride would be a second thing to keep in
+    /// step — and one the delete would have to remember. `default`, because every sidecar written before
+    /// the upload existed has no such field, and "no field" means "not uploaded".
+    #[serde(default)]
+    pub strava: Option<StravaUpload>,
+}
+
+/// That a ride was handed to Strava — what keeps it from being uploaded twice.
+///
+/// It records the **fact and the number**, not a promise: it is written once Strava has answered that the
+/// upload became an activity, so a failed or interrupted upload leaves the ride unmarked and repeatable.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StravaUpload {
+    /// The activity Strava made of it, where Strava named one. A duplicate names the activity that was
+    /// already there, and an answer that names none leaves this empty rather than invented.
+    pub activity_id: Option<u64>,
+    /// Seconds since the epoch, as the upload was finished.
+    pub uploaded_at_unix: f64,
 }
 
 /// What `finalize` produced.
@@ -82,6 +103,7 @@ impl RideMeta {
                 split_s: vec![None],
             },
             summary: RideSummary::default(),
+            strava: None,
         }
     }
 }

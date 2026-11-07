@@ -128,6 +128,30 @@ pub fn delete_ride(sidecar: &Path) -> Result<Vec<PathBuf>> {
     Ok(gone)
 }
 
+/// Write down that a ride is on Strava.
+///
+/// The sidecar is the archive's index ([`list_rides`]), so marking a ride goes through the same file the
+/// list is built from: the row that shows a ride as uploaded is reading this field, not a second place
+/// that could disagree with it.
+///
+/// Written **to a file beside it and renamed**, because the sidecar is the index: a write that is
+/// interrupted half-way would take the ride out of the list entirely, while a rename either happened or
+/// did not. A file left by a crash (`.meta.json.tmp`) is not a sidecar and is not listed.
+pub fn mark_uploaded(sidecar: &Path, activity_id: Option<u64>, at_unix: f64) -> Result<()> {
+    let mut meta = read_sidecar(sidecar)?;
+    meta.strava = Some(crate::record::StravaUpload {
+        activity_id,
+        uploaded_at_unix: at_unix,
+    });
+    let text = serde_json::to_string_pretty(&meta).context("cannot write the ride's sidecar")?;
+    let scratch = sidecar.with_extension("json.tmp");
+    std::fs::write(&scratch, text)
+        .with_context(|| format!("cannot write {}", scratch.display()))?;
+    std::fs::rename(&scratch, sidecar)
+        .with_context(|| format!("cannot put {} in place", sidecar.display()))?;
+    Ok(())
+}
+
 /// The offset ride times are displayed in, or UTC when the system will not say
 /// (a container without a timezone, say). The list is still correct, just in UTC.
 pub fn local_offset() -> UtcOffset {
@@ -275,6 +299,48 @@ mod tests {
             "a file that is not a ride's record is not a ride"
         );
         assert!(keep.exists(), "and nothing was deleted while refusing");
+    }
+
+    /// Marking a ride as uploaded writes the fact into the file the list is built from — and leaves every
+    /// other field of the sidecar exactly as it was, because the sidecar is also the ride's own record.
+    #[test]
+    fn marking_a_ride_as_uploaded_survives_the_round_trip() {
+        let dir = scratch("mark");
+        sidecar(&dir, "ride-100", 1_700_000_100.0, 1000.0);
+        let path = dir.join("ride-100.meta.json");
+        let before = read_sidecar(&path).expect("read it");
+        assert!(before.strava.is_none(), "a fresh ride is not uploaded");
+
+        mark_uploaded(&path, Some(91_827_364), 1_700_000_500.0).expect("mark it");
+
+        let after = read_sidecar(&path).expect("read it back");
+        let marked = after.strava.expect("the mark is there");
+        assert_eq!(marked.activity_id, Some(91_827_364));
+        assert_eq!(marked.uploaded_at_unix, 1_700_000_500.0);
+        assert_eq!(after.distance_m, before.distance_m, "the rest is untouched");
+        assert_eq!(after.summary, before.summary);
+        assert_eq!(after.route_id, before.route_id);
+
+        // The list sees it, because the list is this file.
+        let listed = list_rides(&dir).expect("list");
+        assert!(
+            listed.rides[0].meta.strava.is_some(),
+            "the row the list builds shows it as uploaded"
+        );
+
+        // A crash beside the write leaves a `.tmp` that is not a ride and not an error.
+        std::fs::write(dir.join("ride-100.meta.json.tmp"), "{ half a file").unwrap();
+        let listed = list_rides(&dir).expect("list again");
+        assert_eq!(listed.rides.len(), 1, "the scratch file is not a ride");
+        assert!(listed.unreadable.is_empty(), "{:?}", listed.unreadable);
+
+        // A duplicate that named no activity still marks the ride — no invented id.
+        mark_uploaded(&path, None, 1_700_000_600.0).expect("mark it again");
+        let again = read_sidecar(&path).expect("read");
+        assert_eq!(again.strava.unwrap().activity_id, None);
+
+        // And a file that is not a sidecar is refused rather than guessed at.
+        assert!(mark_uploaded(&dir.join("notes.txt"), None, 1.0).is_err());
     }
 
     /// A fresh installation has no `rides/` at all, and that is not a fault.

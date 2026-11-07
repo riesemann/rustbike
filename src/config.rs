@@ -218,8 +218,11 @@ impl Config {
              export_dir = \"{}\"   # empty = <data_dir>/exports (the end screen copies there)\n\
              \n\
              [strava]\n\
+             enabled = {}   # offer the upload in the ride list\n\
              client_id = \"{}\"\n\
-             client_secret = \"\"   # stored in a 0600 file next to the tokens\n\
+             client_secret = \"\"   # a credential: this file only, never a commit\n\
+             redirect_port = {}   # the local port Strava redirects to (callback domain 127.0.0.1)\n\
+             trainer = {}   # mark the uploaded ride as ridden on a trainer\n\
              \n\
              [profile]\n\
              smoothing_m = {}\n\
@@ -331,7 +334,10 @@ impl Config {
             d.ui.overlay_passthrough,
             d.paths.data_dir,
             d.paths.export_dir,
+            d.strava.enabled,
             d.strava.client_id,
+            d.strava.redirect_port,
+            d.strava.trainer,
             d.profile.smoothing_m,
             d.profile.gradient_window_m,
             d.profile.steep_max_pct,
@@ -1019,11 +1025,38 @@ impl Default for Paths {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Strava {
+    /// Whether the ride list offers an upload at all. On by default: the way a rider finds out the app can
+    /// upload is the button, and pressing it is what asks for permission.
+    pub enabled: bool,
+    /// From the API application on Strava's own site (`https://www.strava.com/settings/api`).
     pub client_id: String,
+    /// The other half of that pair. It is a credential: it lives in this file and nowhere else — not in a
+    /// note, not in a test, not in a commit.
     pub client_secret: String,
+    /// The port the local listener binds while the browser is out. The **domain** the registered
+    /// application names as its callback domain (`127.0.0.1`) is what has to answer, and the port is free.
+    pub redirect_port: u16,
+    /// Whether the uploaded activity is to be marked as ridden on a trainer.
+    ///
+    /// The upload endpoint has no field for the **activity type** — Strava reads that out of the file, and
+    /// a TCX saying `Sport="Biking"` becomes a ride — so this is the flag the API does offer, and the
+    /// honest one for a ride that was ridden on a trainer against a route.
+    pub trainer: bool,
+}
+
+impl Default for Strava {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            client_id: String::new(),
+            client_secret: String::new(),
+            redirect_port: 8731,
+            trainer: true,
+        }
+    }
 }
 
 /// Route-profile parameters: how the raw GPX is turned into a usable profile.

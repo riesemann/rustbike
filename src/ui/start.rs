@@ -46,6 +46,12 @@ pub enum StartAction {
     Ride(PathBuf, Resistance),
     /// Ride a built-in training profile with this resistance.
     Profile(&'static TrainingProfile, Resistance),
+    /// Give the Strava worker this job.
+    ///
+    /// The screen does not upload anything itself, and that is not a detail: the worker belongs to the app
+    /// ([`crate::app`]), so an upload started from the ride list keeps going when the list is closed and
+    /// when a ride begins. What the screen owns is the **question** — the box, and the row it named.
+    Strava(crate::strava::Job),
 }
 
 /// Which library a picker lists: the two kinds of route this app rides, and the two buttons on the
@@ -168,6 +174,15 @@ enum Ask {
         sidecar: std::path::PathBuf,
         what: String,
     },
+    /// Handing this ride to Strava. The job is already built — what the box answers is *whether*, and the
+    /// answer leaves for the worker as it is.
+    Upload { job: crate::strava::Job },
+    /// Connecting to Strava: the box that comes up when an upload found no token.
+    ///
+    /// Asked **after** the failure and not before the attempt: whether the app has a token is Strava's
+    /// answer to a real request (or the absence of one), and a page that guessed would either nag a rider
+    /// who is connected or stay silent for one who is not.
+    Authorize,
 }
 
 /// The start screen's state.
@@ -677,6 +692,50 @@ impl StartScreen {
         self.status_is_error = true;
     }
 
+    /// Say that the upload of one ride is under way — so the row's own control says *Uploading* and cannot
+    /// be pressed a second time — and say what happened when it is over.
+    pub fn uploading(&mut self, sidecar: &std::path::Path, yes: bool) {
+        if let Some(history) = self.history.as_mut() {
+            history.uploading(sidecar, yes);
+        }
+    }
+
+    /// What Strava answered, in this screen's foot. A completed upload is a line and a fault is a fault, so
+    /// the two take the colours every other line on this screen takes.
+    pub fn report_upload(&mut self, text: String, is_fault: bool) {
+        if is_fault {
+            self.complain(text);
+        } else {
+            self.say(text);
+        }
+    }
+
+    /// Put up the box that offers the way to a connection, for an upload that found no token.
+    pub fn ask_to_authorize(&mut self, why: String) {
+        self.picker = None;
+        self.settings = None;
+        self.dialog = Some((
+            Dialog::question(
+                "Connect to Strava?",
+                format!(
+                    "{why}\n\nrustbike needs your permission once: a browser opens, you allow the upload, and the token stays on this machine."
+                ),
+                "Connect",
+                "Not now",
+            ),
+            Ask::Authorize,
+        ));
+    }
+
+    /// Read the archive again, because a ride in it changed — the row now says *Uploaded*.
+    pub fn reload_history(&mut self) {
+        if let Some(history) = self.history.as_mut() {
+            let config = self.config.clone();
+            let dir = config.data_dir().join("rides");
+            history.reload(&config, &dir);
+        }
+    }
+
     /// Report a failure from the outside (a route that would not load).
     pub fn fail(&mut self, text: String) {
         // Back to the home screen: a ride that would not start is a message the rider has to be able
@@ -732,6 +791,7 @@ impl StartScreen {
         };
         let mut picked = None;
         let mut delete = None;
+        let mut upload: Option<(String, String, crate::strava::Job)> = None;
         match crate::ui::style::padded(ui, |ui| history.show(ui, &self.config, true)) {
             HistoryAction::None => {}
             HistoryAction::Close => leave = true,
@@ -749,6 +809,27 @@ impl StartScreen {
             HistoryAction::Delete { sidecar, what } => {
                 delete = Some((sidecar, what));
             }
+            // An upload is asked about too, and the question names the ride the same way the delete does.
+            // The **job** is built here, from the row the rider pressed and the config as it stands, so the
+            // box has nothing left to work out when it is answered.
+            HistoryAction::Upload {
+                sidecar,
+                tcx,
+                name,
+                what,
+            } => {
+                upload = Some((
+                    what,
+                    name.clone(),
+                    crate::strava::Job::Upload {
+                        client: crate::strava::Client::from_config(&self.config),
+                        external_id: crate::strava::external_id_of(&tcx),
+                        sidecar,
+                        tcx,
+                        name,
+                    },
+                ));
+            }
         }
         if let Some((sidecar, what)) = delete {
             self.dialog = Some((
@@ -759,6 +840,18 @@ impl StartScreen {
                     "Keep",
                 ),
                 Ask::Delete { sidecar, what },
+            ));
+        } else if let Some((what, name, job)) = upload {
+            self.dialog = Some((
+                Dialog::question(
+                    "Upload this ride to Strava?",
+                    format!(
+                        "{what}\nit goes to your Strava account as \"{name}\"\n\nthe ride stays here — uploading only copies it"
+                    ),
+                    "Upload",
+                    "Cancel",
+                ),
+                Ask::Upload { job },
             ));
         } else if let Some(choice) = picked {
             self.take_route(choice);
@@ -1389,6 +1482,20 @@ impl StartScreen {
             match ask {
                 Ask::Quit => action = StartAction::Quit,
                 Ask::Delete { sidecar, what } => self.delete_ride(&sidecar, &what),
+                // The row says *Uploading* from the moment the answer is yes, before the worker has said
+                // anything: the round trip to Strava is seconds long, and a button that kept offering
+                // itself would be pressed twice.
+                Ask::Upload { job } => {
+                    if let crate::strava::Job::Upload { sidecar, .. } = &job {
+                        self.uploading(sidecar, true);
+                    }
+                    action = StartAction::Strava(job);
+                }
+                Ask::Authorize => {
+                    action = StartAction::Strava(crate::strava::Job::Authorize {
+                        client: crate::strava::Client::from_config(&self.config),
+                    });
+                }
                 Ask::Nothing => {}
             }
         }
@@ -1894,6 +2001,8 @@ impl StartScreen {
                         // from the names they belong to.
                         f32::INFINITY,
                         &mut self.picker_widths,
+                        // A picker's rows are routes, not rides: nothing to hand to Strava here.
+                        &crate::ui::table::NoControls,
                     );
                     if let Some(row) = outcome.clicked {
                         self.set_cursor(kind, row);
@@ -3463,6 +3572,155 @@ mod tests {
         assert!(
             says(&output, "Start ride"),
             "where the ride is still waiting to be started"
+        );
+    }
+
+    #[test]
+    /// Uploading a ride from the archive: the row's own button, the box that names the ride, and the job
+    /// that leaves for the worker — with the ride's **own files** in it, so the answer can mark them.
+    ///
+    /// What it does not do is upload anything: the work is the worker's ([`crate::strava`]), and this is
+    /// the screen's whole part of it — ask, and hand over.
+    fn a_ride_is_uploaded_from_its_own_row_after_a_box_that_names_it() {
+        let (config, config_path, _library, _shelf) = scratch("upload");
+        let rides = config.data_dir().join("rides");
+        std::fs::create_dir_all(&rides).unwrap();
+        let mut meta = crate::record::RideMeta::new(
+            "not-a-profile".into(),
+            Some("Somewhere".into()),
+            1_700_000_000.0,
+            1.0,
+            true,
+            1200.0,
+            100.0,
+        );
+        meta.distance_m = 12_400.0;
+        std::fs::write(
+            rides.join("ride-1.meta.json"),
+            serde_json::to_string(&meta).unwrap(),
+        )
+        .unwrap();
+        let route = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/route.gpx");
+        std::fs::copy(route, rides.join("ride-1.tcx")).unwrap();
+
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.with_ble(Some(25.0), None);
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut action = StartAction::None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    action = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            (action, output)
+        };
+        let says = |output: &egui::FullOutput, needle: &str| {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().contains(needle),
+                _ => false,
+            })
+        };
+        let press = |at: egui::Pos2, pressed: bool| {
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+
+        // `h` opens the archive, and the ride's own upload button stands at the end of its row.
+        let (_, _) = frame(
+            &mut screen,
+            vec![egui::Event::Key {
+                key: egui::Key::H,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        let (_, output) = frame(&mut screen, vec![]);
+        let at = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Upload" => {
+                    Some(text.pos + egui::vec2(4.0, 4.0))
+                }
+                _ => None,
+            })
+            .expect("the row offers its own upload");
+
+        let (_, _) = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
+        let (_, _) = frame(&mut screen, press(at, true));
+        let (action, _) = frame(&mut screen, press(at, false));
+        assert_eq!(
+            action,
+            StartAction::None,
+            "pressing it asks; nothing is handed over yet"
+        );
+
+        // The box is up, and it names the ride of the row that was pressed — the words the row itself shows.
+        let (_, output) = frame(&mut screen, vec![]);
+        assert!(
+            says(&output, "Upload this ride to Strava?"),
+            "the box asks before anything leaves"
+        );
+        assert!(
+            says(&output, "Somewhere"),
+            "and it names the ride: what a rider pressed is one row of identical-looking rows"
+        );
+        assert!(
+            says(&output, "Cancel"),
+            "with a way out that is not the affirmative one"
+        );
+
+        // The way out uploads nothing.
+        let (action, _) = frame(&mut screen, press(at, false));
+        assert_eq!(action, StartAction::None, "the way out is not an upload");
+
+        // And the yes hands the ride over: its own file to upload, its own record to mark afterwards.
+        let (action, _) = frame(
+            &mut screen,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        let StartAction::Strava(crate::strava::Job::Upload {
+            client,
+            sidecar,
+            tcx,
+            name,
+            external_id,
+        }) = action
+        else {
+            panic!("the answer to the box is the ride, ready for the worker: {action:?}");
+        };
+        assert_eq!(sidecar, rides.join("ride-1.meta.json"));
+        assert_eq!(tcx, rides.join("ride-1.tcx"), "the file the recorder wrote");
+        assert_eq!(name, "Somewhere", "what the activity is to be called");
+        assert_eq!(external_id, "rustbike-ride-1");
+        assert_eq!(
+            client.token_path,
+            config.data_dir().join("strava-token.json"),
+            "the token lives beside the rides, not in the config"
+        );
+        assert_eq!(
+            client.client_id, config.strava.client_id,
+            "and the connection is the one the config names"
         );
     }
 

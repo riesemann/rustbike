@@ -165,6 +165,7 @@ mod tests {
                 split_s: vec![Some(0.0), Some(5.0)],
             },
             summary: crate::record::RideSummary::default(),
+            strava: None,
         }
     }
 

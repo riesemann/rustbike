@@ -96,6 +96,52 @@ pub struct Outcome {
     pub clicked: Option<usize>,
     /// The row a double click landed on — what `enter` means.
     pub double_clicked: Option<usize>,
+    /// The row whose **own control** was clicked ([`RowControls`]) — not the row.
+    ///
+    /// A click on the control is not a click on the row, and the two must not both be reported: a row that
+    /// is also picked opens what the row is for, and the button that was pressed would have done something
+    /// else entirely.
+    pub control: Option<usize>,
+}
+
+/// A control a list puts at the **right end of a row** — the one thing a row is for that a page-level
+/// button cannot name: uploading *this* ride.
+///
+/// The table owns the geometry, so it also owns where such a control sits: it asks how wide one is
+/// ([`RowControls::width`]) before it measures the columns, holds that much back from the flexible one, and
+/// then hands the same rect to [`RowControls::paint`] for every row. The list draws it and the table does
+/// the hit test ([`Outcome::control`]), because the geometry is the table's business and the look is not.
+///
+/// Drawing rather than an egui widget on purpose: the row is already one allocated rect with a click sense,
+/// and a widget placed inside it would advance the layout a second time — the rows would grow taller than
+/// the row height the table reserved for them.
+pub trait RowControls {
+    /// How much room the control needs, at this text scale — measured with the `ui`, because a width is
+    /// the width of what is actually drawn. Zero means "no control", and then nothing is reserved and
+    /// nothing is drawn.
+    fn width(&self, ui: &Ui, scale: f32) -> f32;
+
+    /// Draw the control of one row. `hovered` is the pointer resting on it.
+    fn paint(&self, painter: &egui::Painter, rect: Rect, row: usize, hovered: bool, scale: f32);
+}
+
+/// A list whose rows carry no control of their own.
+pub struct NoControls;
+
+impl RowControls for NoControls {
+    fn width(&self, _ui: &Ui, _scale: f32) -> f32 {
+        0.0
+    }
+
+    fn paint(
+        &self,
+        _painter: &egui::Painter,
+        _rect: Rect,
+        _row: usize,
+        _hovered: bool,
+        _scale: f32,
+    ) {
+    }
 }
 
 /// The air above and below a row's content, inside its left and right edges, and between two columns.
@@ -148,6 +194,7 @@ pub fn show(
     steep_max_pct: f64,
     max_width: f32,
     widths: &mut Widths,
+    controls: &impl RowControls,
 ) -> Outcome {
     let mut outcome = Outcome::default();
     // The row: as tall as the picture or the text, whichever is taller, with air around it.
@@ -175,12 +222,30 @@ pub fn show(
         .x
         / 10.0;
     let picture_width = PREVIEW.x + PICTURE_GAP;
-    let draw_picture = cells_width - fixed - picture_width >= MIN_NAME_CHARS * character;
+    // The row's own control, if the list has one: measured before the columns are, so that the flexible
+    // column gives way to it exactly as it gives way to the picture.
+    let scale = font.size / crate::ui::style::ROW_PT;
+    let control_width = controls.width(ui, scale);
+    let draw_picture =
+        cells_width - fixed - picture_width - control_width >= MIN_NAME_CHARS * character;
     let mut column_widths = widths.0.clone();
     if let Some(index) = columns.iter().position(|column| column.flexible) {
         column_widths[index] =
-            (cells_width - fixed - if draw_picture { picture_width } else { 0.0 }).max(0.0);
+            (cells_width - fixed - if draw_picture { picture_width } else { 0.0 } - control_width)
+                .max(0.0);
     }
+    // Where a row's own control stands: the right end of the plate, inside the padding the cells keep —
+    // and **only as far as it can be seen**. The last row of a long list is regularly cut off by the
+    // scrolling area, and a control drawn for the whole of that row would paint past the window's edge,
+    // which is a rectangle nobody can click hanging over whatever is below.
+    let clip = ui.clip_rect();
+    let control_rect = |rect: Rect| {
+        Rect::from_min_max(
+            egui::pos2(rect.right() - ROW_PAD_X - control_width, rect.top()),
+            egui::pos2(rect.right() - ROW_PAD_X, rect.bottom()),
+        )
+        .intersect(clip)
+    };
 
     // The heading row, once per frame and **outside** the scroll area: inside it, it scrolls away.
     let (head_rect, _) =
@@ -235,10 +300,25 @@ pub fn show(
                     text_colour,
                     steep_max_pct,
                 );
-                if response.clicked() {
-                    outcome.clicked = Some(index);
+                // The pointer over the row's own control belongs to the control, not to the row.
+                let at_control = control_rect(rect);
+                let on_control = control_width > 0.0
+                    && !at_control.is_negative()
+                    && ui
+                        .ctx()
+                        .pointer_interact_pos()
+                        .is_some_and(|pos| at_control.contains(pos));
+                if control_width > 0.0 && !at_control.is_negative() {
+                    controls.paint(ui.painter(), at_control, index, on_control, scale);
                 }
-                if response.double_clicked() {
+                if response.clicked() {
+                    if on_control {
+                        outcome.control = Some(index);
+                    } else {
+                        outcome.clicked = Some(index);
+                    }
+                }
+                if response.double_clicked() && !on_control {
                     outcome.double_clicked = Some(index);
                 }
                 if let Some(hint) = rows.hint(index) {

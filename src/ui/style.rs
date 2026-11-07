@@ -693,6 +693,91 @@ pub fn toggle_value<T: PartialEq>(ui: &mut Ui, value: &mut T, this: T, label: &s
     response
 }
 
+/// The radius every control of this app is rounded by (`6`), named once for the parts that are painted
+/// rather than laid out.
+pub const CORNER: u8 = 6;
+
+/// Paint the plate of a **compact control** — one that sits inside something else and is drawn by hand
+/// instead of being laid out as a widget (the upload button at the end of a ride-list row).
+///
+/// The shape a [`Variant::Secondary`] button wears, because it is the same kind of thing: the surface
+/// navy, a hairline edge, the app's own radius, and one tone up under the pointer. Where the control *is*
+/// stays the caller's business — the list that placed it also does the hit test — so nothing here reads
+/// the pointer; `hovered` is handed in.
+pub fn control_plate(painter: &egui::Painter, rect: egui::Rect, hovered: bool) {
+    let (base, ..) = Variant::Secondary.tones();
+    painter.rect(
+        rect,
+        CORNER,
+        if hovered { lighten(base, 0.10) } else { base },
+        Stroke::new(HAIRLINE, lighten(base, 0.22)),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// Draw a mark and a name **side by side, centred in `rect`**, and report the width they took.
+///
+/// For a control that is painted rather than laid out: the glyph comes out of the icon face at the size
+/// given, its word stands [`ICON_GAP_OF_TEXT`] off it, and the pair is centred as a whole — which is what
+/// egui's own layout does for a button, done here by hand because the row it sits in is one painted line.
+/// The width is returned so that the list which draws the control can reserve exactly that much.
+pub fn control_content(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    icon: egui_material_icons::MaterialIcon,
+    label: &str,
+    size: f32,
+    colour: Color32,
+) -> f32 {
+    let (glyph, word) = mark_and_name(painter, icon, label, size, colour);
+    let gap = ICON_GAP_OF_TEXT * size;
+    let width = glyph.size().x + gap + word.size().x;
+    let mut x = rect.center().x - width / 2.0;
+    for (galley, advance) in [(glyph, 0.0), (word, gap)] {
+        x += advance;
+        painter.galley(
+            egui::pos2(x, rect.center().y - galley.size().y / 2.0),
+            galley.clone(),
+            colour,
+        );
+        x += galley.size().x;
+    }
+    width
+}
+
+/// The width [`control_content`] comes out at, **without drawing anything**.
+///
+/// A list has to know how much room to reserve before it draws a single row — the room comes out of the
+/// row's own layout, so guessing it and drawing it would be two answers to how wide the control is.
+pub fn control_content_width(
+    ui: &Ui,
+    icon: egui_material_icons::MaterialIcon,
+    label: &str,
+    size: f32,
+) -> f32 {
+    let (glyph, word) = mark_and_name(ui.painter(), icon, label, size, Color32::PLACEHOLDER);
+    glyph.size().x + ICON_GAP_OF_TEXT * size + word.size().x
+}
+
+/// A mark and its word as the two galleys they are drawn as: the glyph out of the icon face, the word out
+/// of the proportional one, laid out but not painted.
+fn mark_and_name(
+    painter: &egui::Painter,
+    icon: egui_material_icons::MaterialIcon,
+    label: &str,
+    size: f32,
+    colour: Color32,
+) -> (std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>) {
+    (
+        painter.layout_no_wrap(
+            icon.codepoint.to_string(),
+            egui::FontId::new(size, icon.font_family()),
+            colour,
+        ),
+        painter.layout_no_wrap(label.to_string(), egui::FontId::proportional(size), colour),
+    )
+}
+
 /// The size of a **tooltip's** line, before the rider's own scaling.
 ///
 /// One tier below a list row ([`ROW_PT`]) and the same size as a page's own small print (the `help` line
