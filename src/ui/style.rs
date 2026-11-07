@@ -447,10 +447,25 @@ pub fn button_enabled(
 /// stands a little further off ("ein leichtes Padding zwischen Icon und Text").
 const ICON_GAP_OF_TEXT: f32 = 0.45;
 
-/// The air between two **choices** in a row, as a share of the text's size. More than the `item_spacing`
-/// egui gives controls that belong together: two choices are two decisions, and two that touch read as
-/// one control.
-const CHOICE_GAP_OF_TEXT: f32 = 0.55;
+/// The air between two **choices** in a row, as a share of the choice's measure. More than the
+/// `item_spacing` egui gives controls that belong together: two choices are two decisions, and two that
+/// touch read as one control.
+const CHOICE_GAP_OF_MEASURE: f32 = 0.55;
+
+/// The size of a **choice's label and mark**, before the rider's own scaling.
+///
+/// Two numbers, not one, and this is the smaller of them: the writing inside a choice is the quiet part,
+/// the box is what the rider aims at. [`CHOICE_MEASURE_PT`] is the box.
+pub const CHIP_PT: f32 = 15.0;
+
+/// The **measure a choice keeps**: the size its pictogram is drawn at, and the floor of its box.
+///
+/// A control's size ([`CONTROL_PT`]), so a smaller label does not make a *smaller* choice — and it is
+/// passed in from the call site rather than read from the style, because the home screen runs on egui's
+/// own style: the button tier there is 13 pt and does not follow `text_scale`, which is exactly how the
+/// first version of this control ended up at 13 pt in an 18 pt box ("die Chips sind nur ein bisschen zu
+/// klein" — measured at `text_scale` 1.6: 61.6 x 18 pt, and 35 pt is what a chip was).
+pub const CHOICE_MEASURE_PT: f32 = CONTROL_PT;
 
 /// Register the **icon face** on a context — **before its first frame**.
 ///
@@ -545,19 +560,34 @@ pub fn action_button_with_icon(
 /// unchosen chip used to be bare words beside an amber sibling), the chosen one wears egui's `selection`
 /// plate, and a choice that cannot be taken is disabled by the call site and fades with its mark.
 ///
-/// The label gets **no size of its own**: it is read at the style's button tier, like the toggle it is
-/// modelled on, so the two rows and the settings page's switches are one control.
+/// **`scale` is handed in**, and that is the important part: a choice stands on a **page that applies no
+/// style** (the home screen sizes its own text with `text_scale`), so reading the style's button tier gave
+/// 13 pt that followed nothing — the row came out at 18 pt tall where a chip had been 35. The label and the
+/// mark are set at [`CHIP_PT`], and the **box** keeps the measure of a control ([`CHOICE_MEASURE_PT`]):
+/// `interact_size` floors the whole box, so it is set to the line this label would take at the measure, plus
+/// the frame's padding.
 pub fn choice(
     ui: &mut Ui,
     selected: bool,
     icon: egui_material_icons::MaterialIcon,
     label: &str,
+    scale: f32,
 ) -> Response {
-    let size = button_text_pt(ui);
+    let size = CHIP_PT * scale;
+    let measure = CHOICE_MEASURE_PT * scale;
+    // The box's floor: the height **this label would have at a control's size** — measured, never taken
+    // from `row_height` (which under-reports the line egui actually lays out).
+    let line = egui::WidgetText::from(egui::RichText::new(label).size(measure)).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        TextStyle::Body,
+    );
+    ui.spacing_mut().interact_size.y = line.size().y + 2.0 * ui.spacing().button_padding.y;
     ui.scope(|ui| {
         ui.spacing_mut().icon_spacing = ICON_GAP_OF_TEXT * size;
         ui.add(
-            egui::Button::new((mark(icon, size), egui::RichText::new(label)))
+            egui::Button::new((mark(icon, size), egui::RichText::new(label).size(size)))
                 .selected(selected)
                 .frame(true)
                 .frame_when_inactive(true),
@@ -580,9 +610,9 @@ fn button_text_pt(ui: &Ui) -> f32 {
 /// A row of [`choice`]s: the air between two of them, and the row itself.
 ///
 /// One function, so both choice rows of the home screen are the same row and the spacing is a decision
-/// made once ([`CHOICE_GAP_OF_TEXT`]) instead of a number per call site.
-pub fn choice_row<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
-    let gap = CHOICE_GAP_OF_TEXT * button_text_pt(ui);
+/// made once ([`CHOICE_GAP_OF_MEASURE`]) instead of a number per call site.
+pub fn choice_row<R>(ui: &mut Ui, scale: f32, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let gap = CHOICE_GAP_OF_MEASURE * CHOICE_MEASURE_PT * scale;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         add_contents(ui)
@@ -1286,36 +1316,47 @@ mod tests {
         );
     }
 
-    /// A **choice** is the settings page's switch, not a second kind of box: same widget, same frame in
-    /// both states, the chosen one on egui's `selection` plate. The only thing it adds is its mark.
+    /// A **choice** is the settings page's switch, not a second kind of box: the same widget with a mark in
+    /// front of its name. Its **size** is its own, though — it keeps the measure of a control and follows
+    /// the scale it is handed, rather than reading the style's button tier (which on a page that applies no
+    /// style is 13 pt and follows nothing: that is how the row came out at 18 pt where a chip was 35).
     #[test]
-    fn a_choice_is_the_switch_of_the_settings_page_with_a_mark() {
-        let mut choice_box = egui::Rect::NOTHING;
-        let mut toggle_box = egui::Rect::NOTHING;
-        run(|ui| {
-            scoped(ui, ROOT_PT, |ui| {
-                toggle_box = toggle(ui, true, "street").rect;
-                choice_box = choice(
+    fn a_choice_keeps_the_measure_of_a_control_and_follows_the_scale() {
+        let boxed_at = |scale: f32| {
+            let mut boxed = egui::Rect::NOTHING;
+            run(|ui| {
+                boxed = choice(
                     ui,
-                    true,
+                    false,
                     crate::ui::icons::surface(SurfaceKind::Street),
                     "street",
+                    scale,
                 )
                 .rect;
             });
-        });
+            boxed
+        };
+        let small = boxed_at(1.0);
+        let large = boxed_at(1.6);
 
+        // The two heights a choice is built from: the writing at `CHIP_PT`, the box around it at
+        // `CHOICE_MEASURE_PT` + the frame's padding. At scale 1 that is taller than a bare switch (23 pt
+        // against 18) — a choice is a chip's box, not a settings toggle's.
         assert!(
-            (choice_box.height() - toggle_box.height()).abs() < 0.5,
-            "a choice and a switch are one control: {} against {} tall",
-            choice_box.height(),
-            toggle_box.height()
+            small.height() > 18.0,
+            "a choice has to be a control with air around its writing, not a bare button: {small:?}"
         );
         assert!(
-            choice_box.width() > toggle_box.width(),
-            "and the mark is what a choice adds: {} against {} wide",
-            choice_box.width(),
-            toggle_box.width()
+            large.height() >= small.height() * 1.4,
+            "and it follows `text_scale`: {} at 1.0 against {} at 1.6",
+            small.height(),
+            large.height()
+        );
+        assert!(
+            large.width() >= small.width() * 1.4,
+            "the box grows with its writing: {} against {}",
+            small.width(),
+            large.width()
         );
     }
 
@@ -1341,6 +1382,7 @@ mod tests {
                             selected,
                             crate::ui::icons::surface(SurfaceKind::Street),
                             "street",
+                            1.0,
                         )
                         .rect;
                     });
@@ -1393,6 +1435,7 @@ mod tests {
                         false,
                         crate::ui::icons::surface(SurfaceKind::Street),
                         "street",
+                        1.0,
                     );
                 });
             },
@@ -1439,10 +1482,17 @@ mod tests {
         let mut boxes = Vec::new();
         run(|ui| {
             scoped(ui, ROOT_PT, |ui| {
-                choice_row(ui, |ui| {
+                choice_row(ui, 1.0, |ui| {
                     for kind in SurfaceKind::ALL {
                         boxes.push(
-                            choice(ui, false, crate::ui::icons::surface(kind), kind.as_str()).rect,
+                            choice(
+                                ui,
+                                false,
+                                crate::ui::icons::surface(kind),
+                                kind.as_str(),
+                                1.0,
+                            )
+                            .rect,
                         );
                     }
                 });

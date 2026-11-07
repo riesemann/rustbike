@@ -79,6 +79,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   app has one kind of selectable control instead of two. The seven hand-painted shapes (a road band, a
   scatter of stones, a mountain profile, a pin, a distance bar, an arcade floor, a glider's triangle) are
   replaced by glyphs of the same set.
+  Their **size** is their own and follows `text_scale`: the writing at `CHIP_PT`, the box at a control's
+  measure plus the frame's padding. The first version read the style's *button tier* — and the home screen
+  applies no style, so a choice came out at 13 pt in an 18 pt box whatever the rider's scaling was
+  (*"die Chips sind nur ein bisschen zu klein"*, measured: 61.6 x 18 pt where a chip had been 35).
   The honest cost, measured: **+1.5 MB in the binary** (the filled face is 1.54 MB for the marks the app
   draws), and the set has **no glyph for stones, a glider or an arcade floor** — those three are the
   nearest glyph, not a drawing of the thing. What that buys: the whole app in one icon language, and 3672

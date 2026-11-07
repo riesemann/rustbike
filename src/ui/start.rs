@@ -1710,7 +1710,7 @@ impl StartScreen {
                 // are in the foot line, where every other key of the screen is.
                 crate::ui::style::section_label(ui, "SURFACE", scale);
                 let mut picked_surface: Option<SurfaceKind> = None;
-                crate::ui::style::choice_row(ui, |ui| {
+                crate::ui::style::choice_row(ui, scale, |ui| {
                     for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
                         // The name alone on the button — a digit on every one is a second place to read the
                         // same thing — and the key it answers to in its tooltip, which is the one place a
@@ -1721,6 +1721,7 @@ impl StartScreen {
                             *kind == self.kind,
                             crate::ui::icons::surface(*kind),
                             kind.as_str(),
+                            scale,
                         );
                         let response = match SURFACE_KEYS.get(index) {
                             Some((_, key)) => crate::ui::style::shortcut(response, key, scale),
@@ -1753,7 +1754,7 @@ impl StartScreen {
                 crate::ui::style::section_label(ui, "VIEW", scale);
                 let has_place = self.has_place();
                 let mut picked_view: Option<View> = None;
-                crate::ui::style::choice_row(ui, |ui| {
+                crate::ui::style::choice_row(ui, scale, |ui| {
                     for view in View::ALL {
                         let available = has_place || !view.needs_place();
                         let chosen = view == self.view();
@@ -1763,6 +1764,7 @@ impl StartScreen {
                                 chosen,
                                 crate::ui::icons::view(view),
                                 view.label(),
+                                scale,
                             )
                         });
                         if !available {
