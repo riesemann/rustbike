@@ -170,10 +170,7 @@ impl SettingsScreen {
             scan: None,
             found: Vec::new(),
             scan_note: None,
-            strava: crate::strava::connection(
-                &crate::strava::Client::from_config(config),
-                crate::strava::now_unix(),
-            ),
+            strava: crate::strava::connection(&crate::strava::Client::from_config(config)),
             library_count: crate::library::count_routes(&config.data_dir().join("routes")),
             portal: crate::pick::portal_available(),
         }
@@ -1196,7 +1193,7 @@ impl SettingsScreen {
                     });
                     row(ui, "Activity", |ui| {
                         ui.checkbox(&mut self.draft.strava.trainer, "");
-                        help(ui, "mark the uploaded ride as ridden on a trainer", scale);
+                        help(ui, "tells Strava it was ridden on a trainer", scale);
                     });
                     row(ui, "Application", |ui| {
                         help(ui, &app_line, scale);
@@ -2213,9 +2210,10 @@ mod tests {
             "and never the secret: {drawn:?}"
         );
 
-        // A token that is good: the state carries the hour it runs out, and nothing else about it.
+        // A token: the group says the connection stands, and says nothing about the token itself — no hour,
+        // no countdown, nothing a rider would have to read twice.
         let client = crate::strava::Client::from_config(&registered);
-        let mut token_written = crate::strava::Tokens {
+        let token_written = crate::strava::Tokens {
             access_token: "bearer-in-a-test".into(),
             refresh_token: "refresh-in-a-test".into(),
             expires_at: crate::strava::now_unix() + 21_600,
@@ -2225,18 +2223,13 @@ mod tests {
         let mut page = SettingsScreen::new(&registered, &path);
         assert_eq!(
             page.strava,
-            crate::strava::connection(&client, crate::strava::now_unix()),
+            crate::strava::connection(&client),
             "the page reads the connection when it is opened"
         );
         let drawn = texts(&frame(&mut page));
-        let line = drawn
-            .iter()
-            .find(|line| line.starts_with("connected until "))
-            .unwrap_or_else(|| panic!("the connection is one line in the group: {drawn:?}"));
-        assert_eq!(
-            line.chars().filter(char::is_ascii_digit).count(),
-            4,
-            "a clock reading: {line}"
+        assert!(
+            drawn.iter().any(|line| line == "connected"),
+            "the connection is one line in the group: {drawn:?}"
         );
         for secret in ["bearer-in-a-test", "refresh-in-a-test"] {
             assert!(
@@ -2244,18 +2237,6 @@ mod tests {
                 "the token must never reach the page: {secret}"
             );
         }
-
-        // And a token whose hours are up is not a broken connection: the next upload renews it.
-        token_written.expires_at = crate::strava::now_unix() - 60;
-        crate::strava::save_tokens(&token, &token_written).expect("write the token");
-        let mut page = SettingsScreen::new(&registered, &path);
-        let drawn = texts(&frame(&mut page));
-        assert!(
-            drawn
-                .iter()
-                .any(|line| line == "connected - renews itself on the next upload"),
-            "{drawn:?}"
-        );
 
         // The group's two decisions are the page's to write, and only when they changed.
         let mut page = SettingsScreen::new(&registered, &path);
