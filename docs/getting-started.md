@@ -61,6 +61,7 @@ has not asked Strava for anything.
 ## Modes without a window
 
 `cargo run -- --check route.gpx` prints a route's profile, climbs and distance bins;
-`--history` lists what earlier rides wrote; `--simulate` / `--replay` write a ride without a
+`--history` lists what earlier rides wrote; `--card <ride>` draws the picture of one of them
+(see [A ride's card](card.md)); `--simulate` / `--replay` write a ride without a
 window; `--mqtt` prints what the app would publish to a broker. They exist so that the
 app can be checked without a trainer and without getting on the bike — and so can you.

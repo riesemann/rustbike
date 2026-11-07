@@ -27,7 +27,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the state, not a countdown), while the client id, the secret and the token stay out of the page
   entirely.
 
+- **A finished ride can be given a picture of itself — a card.** The mark, six numbers (distance, time,
+  climbed, average and maximum power, average heart rate) and the route's own profile, drawn by the app as a
+  **PNG** in the export folder under the ride's own name, and set in the face and the colour ramp the app
+  already carries (the ride list's strip: 180 columns of ridden distance, its gradients' ramp, its level line).
+  It is drawn *after an upload that Strava accepted* — the line in the foot then names the file — and any time
+  with `cargo run -- --card <ride>`, which needs no window and is how the picture is looked over **before**
+  anything is uploaded. **Why a file and not an upload:** Strava's API takes no media — `POST /uploads`
+  carries the activity file and nothing else, and pictures are behind the partner API — so the app draws the
+  card and the rider hangs it on the activity by hand. The renderer is a pure function over a ride's own
+  values (sidecar for the numbers, journal for the profile), testable without a window: a test renders a card
+  and holds its pixels, and the layout is checked against the face it is set in.
+
 ### Changed
+
+- **The trainer flag is not a setting any more.** `[strava] trainer` is gone from the config and the
+  *Activity* row is gone from the settings page: the upload always marks the activity as ridden on a trainer
+  (`strava::TRAINER`), because the app is for rides on a trainer and they say so. The activity **type** was
+  never a choice either — the upload endpoint has no field for it, and Strava takes the type out of the file,
+  where a TCX saying `Sport="Biking"` becomes a ride.
 
 - **The ride list's *Delete* moved out of the foot and into the row it deletes.** `d` and the *Delete*
   button beside *Choose* are gone; the row carries its own square, so an action that only ever applies to

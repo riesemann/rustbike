@@ -89,6 +89,7 @@ cargo run -- --probe --grade 3 --gear 8  # headless: connect the trainer, ride, 
 cargo run -- --simulate route.gpx        # headless: write a TCX without hardware
 cargo run -- --check route.gpx           # headless: route summary only
 cargo run -- --history                   # headless: list the recorded rides
+cargo run -- --card ride-1794074007      # headless: draw that ride's card (PNG, export folder)
 cargo run -- --no-ble --speed 60 route.gpx   # the ride view, no Bluetooth, driving itself
 cargo run -- --overlay route.gpx             # the ride opens as a small transparent HUD
 cargo run -- --probe --raw --scan 25         # headless: dump every frame, take 25 s to scan
@@ -732,6 +733,15 @@ token exchange and its rotation, the multipart body byte for byte, and the proce
 driven against a `TcpListener` of the test's own (`src/strava.rs`, `mod tests`). What is **not** covered by a
 test is the real upload: that needs a Strava account, and it is the one step a rider has to watch — the app
 says what it is doing in the foot, and what Strava answered.
+
+**A finished ride can be given a picture of itself** (`src/card.rs`, `--card <ride>`): the mark, six numbers
+and the route's own profile, drawn as a PNG and written beside the ride's export — after an upload that Strava
+accepted, and any time on the command line, which is also how it is looked over before anything is uploaded.
+It exists because **Strava's API cannot take a picture**: `POST /uploads` carries the activity file and nothing
+else, and media is behind the partner API, so the app draws the card and the rider hangs it on the activity by
+hand. Drawn with the face and the colour ramp the app already carries (the strip's own `gradient_color`, the
+same 180 columns of ridden distance), and drawn **here** rather than in a screen, so the picture is testable
+without a window — a test renders a card and holds its pixels. See [A ride's card](docs/card.md).
 
 The token is a file and not a config key: `<data_dir>/strava-token.json`, written `0600` at creation
 (`the_token_file_belongs_to_its_owner`), renewed while an hour is still left on the access token, and the
