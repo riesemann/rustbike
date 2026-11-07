@@ -222,7 +222,6 @@ impl Config {
              client_id = \"{}\"\n\
              client_secret = \"\"   # a credential: this file only, never a commit\n\
              redirect_port = {}   # the local port Strava redirects to (callback domain 127.0.0.1)\n\
-             trainer = {}   # mark the uploaded ride as ridden on a trainer\n\
              \n\
              [profile]\n\
              smoothing_m = {}\n\
@@ -337,7 +336,6 @@ impl Config {
             d.strava.enabled,
             d.strava.client_id,
             d.strava.redirect_port,
-            d.strava.trainer,
             d.profile.smoothing_m,
             d.profile.gradient_window_m,
             d.profile.steep_max_pct,
@@ -1039,12 +1037,6 @@ pub struct Strava {
     /// The port the local listener binds while the browser is out. The **domain** the registered
     /// application names as its callback domain (`127.0.0.1`) is what has to answer, and the port is free.
     pub redirect_port: u16,
-    /// Whether the uploaded activity is to be marked as ridden on a trainer.
-    ///
-    /// The upload endpoint has no field for the **activity type** — Strava reads that out of the file, and
-    /// a TCX saying `Sport="Biking"` becomes a ride — so this is the flag the API does offer, and the
-    /// honest one for a ride that was ridden on a trainer against a route.
-    pub trainer: bool,
 }
 
 impl Default for Strava {
@@ -1054,7 +1046,6 @@ impl Default for Strava {
             client_id: String::new(),
             client_secret: String::new(),
             redirect_port: 8731,
-            trainer: true,
         }
     }
 }

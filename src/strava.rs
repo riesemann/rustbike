@@ -87,6 +87,14 @@ const AUTHORIZE_WAIT: Duration = Duration::from_secs(300);
 /// Where the browser is sent back to. The **domain** of this URL is what the registered application names
 /// as its authorization callback domain (`127.0.0.1`), which is why the port may change but the host may
 /// not.
+/// What Strava is told about **how** the ride was ridden: on a trainer, always.
+///
+/// A constant and not a setting, because it is not a decision a rider makes about one ride — the app is for
+/// rides on a trainer, and an activity that was ridden on one says so. (The **activity type** cannot be set
+/// at all: the upload endpoint has no field for it, and Strava reads the type out of the file, where a TCX
+/// says `Sport="Biking"` and becomes a ride.)
+pub const TRAINER: &str = "true";
+
 pub fn redirect_uri(port: u16) -> String {
     format!("http://127.0.0.1:{port}/callback")
 }
@@ -480,10 +488,6 @@ pub struct Client {
     pub token_path: PathBuf,
     /// The port the local listener binds, and therefore the port in the redirect URI.
     pub port: u16,
-    /// Whether the resulting activity is to be marked as having been ridden on a trainer. The upload
-    /// endpoint has no field for the **activity type** (Strava takes that from the file, where a TCX says
-    /// `Sport="Biking"` and becomes a ride); `trainer` is the flag it does offer.
-    pub trainer: bool,
 }
 
 impl Client {
@@ -493,7 +497,6 @@ impl Client {
             client_secret: config.strava.client_secret.trim().to_string(),
             token_path: token_path(&config.data_dir()),
             port: config.strava.redirect_port,
-            trainer: config.strava.trainer,
         }
     }
 
@@ -718,8 +721,7 @@ fn upload_ride(
             "uploading {name} ({} KiB)",
             bytes.len() / 1024
         )));
-        let id = upload_file(client, &access_token, &bytes, name, external_id)
-            .map_err(Problem::failed)?;
+        let id = upload_file(&access_token, &bytes, name, external_id).map_err(Problem::failed)?;
         say(Word::Saying("Strava is processing the ride".to_string()));
         let status = wait_for_status(client, &access_token, id, POLL_EVERY, POLL_UNTIL)
             .map_err(Problem::failed)?;
@@ -856,20 +858,13 @@ fn token_request(url: &str, fields: &[(&str, &str)]) -> Result<Tokens> {
 }
 
 /// Hand the file over, and answer with the id Strava gave the upload.
-pub fn upload_file(
-    client: &Client,
-    access_token: &str,
-    bytes: &[u8],
-    name: &str,
-    external_id: &str,
-) -> Result<u64> {
-    upload_at(UPLOAD_URL, client, access_token, bytes, name, external_id)
+pub fn upload_file(access_token: &str, bytes: &[u8], name: &str, external_id: &str) -> Result<u64> {
+    upload_at(UPLOAD_URL, access_token, bytes, name, external_id)
 }
 
 /// The upload, with the URL as an argument so a test can point it at a mock.
 pub fn upload_at(
     url: &str,
-    client: &Client,
     access_token: &str,
     bytes: &[u8],
     name: &str,
@@ -877,14 +872,13 @@ pub fn upload_at(
 ) -> Result<u64> {
     // A boundary that is valid and, on this app's side, fixed: it only has to not occur in a TCX.
     let boundary = "----rustbike-boundary-2f38a1c4";
-    let trainer = if client.trainer { "true" } else { "false" };
     let body = multipart(
         boundary,
         &[
             ("data_type", DATA_TYPE),
             ("name", name),
             ("external_id", external_id),
-            ("trainer", trainer),
+            ("trainer", TRAINER),
         ],
         ("file", "ride.tcx", bytes),
     );
@@ -1025,7 +1019,6 @@ mod tests {
             client_secret: "not-a-secret-in-a-test".to_string(),
             token_path: std::env::temp_dir().join("rustbike-strava-token.json"),
             port: 8731,
-            trainer: true,
         }
     }
 
@@ -1204,7 +1197,7 @@ mod tests {
     fn the_multipart_body_is_exactly_these_bytes() {
         let body = multipart(
             "BOUND",
-            &[("data_type", "tcx"), ("trainer", "true")],
+            &[("data_type", "tcx"), ("trainer", TRAINER)],
             ("file", "ride.tcx", b"<TCX/>"),
         );
         let expected: Vec<u8> = [
@@ -1468,7 +1461,6 @@ mod tests {
         ]);
         let id = upload_at(
             &format!("{}/uploads", mock.url),
-            &client(),
             "bearer-1",
             b"<TCX>a ride</TCX>",
             "Vils_Testfahrt",
@@ -1535,15 +1527,7 @@ mod tests {
                 r#"{"id":9,"activity_id":null,"error":"duplicate of 4242","status":"Your activity is ready."}"#,
             ),
         ]);
-        let id = upload_at(
-            &format!("{}/uploads", mock.url),
-            &client(),
-            "t",
-            b"x",
-            "n",
-            "e",
-        )
-        .unwrap();
+        let id = upload_at(&format!("{}/uploads", mock.url), "t", b"x", "n", "e").unwrap();
         let status = wait_for_status_at(
             &format!("{}/uploads", mock.url),
             &client(),

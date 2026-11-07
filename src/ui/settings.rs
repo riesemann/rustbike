@@ -544,14 +544,12 @@ impl SettingsScreen {
             out.push(("mqtt", "enabled", Setting::Bool(now.mqtt.enabled)));
         }
 
-        // The upload. Its two flags and nothing else: the client id and the secret are values the rider
-        // entered into the file himself (a page that wrote them would have to show them), and the token is
-        // the app's own file, which this page never touches.
+        // The upload. One flag and nothing else: the client id and the secret are values the rider entered
+        // into the file himself (a page that wrote them would have to show them), the token is the app's
+        // own file, which this page never touches, and the trainer flag is a constant
+        // ([`crate::strava::TRAINER`]) rather than a setting.
         if now.strava.enabled != before.strava.enabled {
             out.push(("strava", "enabled", Setting::Bool(now.strava.enabled)));
-        }
-        if now.strava.trainer != before.strava.trainer {
-            out.push(("strava", "trainer", Setting::Bool(now.strava.trainer)));
         }
         text(
             &mut out,
@@ -1190,10 +1188,6 @@ impl SettingsScreen {
                             "on",
                         );
                         help(ui, "offer the upload square in the ride list", scale);
-                    });
-                    row(ui, "Activity", |ui| {
-                        ui.checkbox(&mut self.draft.strava.trainer, "");
-                        help(ui, "tells Strava it was ridden on a trainer", scale);
                     });
                     row(ui, "Application", |ui| {
                         help(ui, &app_line, scale);
@@ -2102,7 +2096,6 @@ mod tests {
         page.draft.devices.shifter_down_key = 165;
         page.draft.devices.shifter_grab = false;
         page.draft.strava.enabled = false;
-        page.draft.strava.trainer = false;
         page.draft.mqtt.enabled = true;
         page.draft.mqtt.broker = "192.168.1.44".into();
         page.draft.mqtt.port = 1884;
@@ -2117,7 +2110,7 @@ mod tests {
         let written = page.changed();
         assert_eq!(
             written.len(),
-            27,
+            26,
             "a field was added to the page without being added here: {written:?}"
         );
         page.save();
@@ -2131,10 +2124,10 @@ mod tests {
         );
     }
 
-    /// The STRAVA group: the two decisions it can make, the app it is registered as, and **the state of
-    /// the connection** — which is what it is for. The client id and the secret are the file's (a rider
-    /// enters them there, and a value that reaches a screen has been shown), so the group reports them
-    /// instead of typing them back in.
+    /// The STRAVA group: the one decision it can make, the app it is registered as, and **the state of the
+    /// connection** — which is what it is for. The client id and the secret are the file's (a rider enters
+    /// them there, and a value that reaches a screen has been shown), so the group reports them instead of
+    /// typing them back in; the trainer flag is not a setting at all.
     #[test]
     fn the_strava_group_reports_the_application_and_the_connection() {
         let (config, path) = scratch("strava-group");
@@ -2171,7 +2164,7 @@ mod tests {
         // Nothing registered yet: the group says so, and names where the two values go.
         let mut page = SettingsScreen::new(&config, &path);
         let drawn = texts(&frame(&mut page));
-        for label in ["STRAVA", "Upload", "Activity", "Application", "Connection"] {
+        for label in ["STRAVA", "Upload", "Application", "Connection"] {
             assert!(drawn.iter().any(|line| line == label), "{label}: {drawn:?}");
         }
         assert!(
@@ -2238,7 +2231,7 @@ mod tests {
             );
         }
 
-        // The group's two decisions are the page's to write, and only when they changed.
+        // The group's one decision is the page's to write, and only when it changed.
         let mut page = SettingsScreen::new(&registered, &path);
         assert!(
             page.changed().is_empty(),
@@ -2247,14 +2240,8 @@ mod tests {
         page.draft.strava.enabled = false;
         assert_eq!(
             page.changed(),
-            vec![("strava", "enabled", crate::config::Setting::Bool(false)),]
-        );
-        page.draft.strava.trainer = false;
-        assert_eq!(
-            page.changed().len(),
-            2,
-            "the trainer flag is the second: {:?}",
-            page.changed()
+            vec![("strava", "enabled", crate::config::Setting::Bool(false))],
+            "the switch is the one thing this group writes"
         );
     }
 
