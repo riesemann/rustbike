@@ -3097,6 +3097,7 @@ dependencies = [
 name = "rustbike"
 version = "0.8.0"
 dependencies = [
+ "ab_glyph",
  "anyhow",
  "btleplug",
  "directories",

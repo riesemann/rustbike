@@ -275,6 +275,27 @@ impl Recorder {
     }
 }
 
+/// Read a ride's journal back — the samples the recorder wrote, one JSON object per line.
+///
+/// The journal **is** the ride (the TCX and the sidecar are derived from it), which is why a ride's card
+/// takes its profile from here and not from the sidecar: the sidecar carries the numbers, the journal
+/// carries the shape. A blank line is skipped rather than refused — an interrupted write can leave one, and
+/// the samples after it are still the truth.
+pub fn read_journal(path: &Path) -> Result<Vec<Sample>> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("cannot read the ride journal {}", path.display()))?;
+    let mut samples = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let sample: Sample = serde_json::from_str(line)
+            .with_context(|| format!("{}: line {}", path.display(), number + 1))?;
+        samples.push(sample);
+    }
+    Ok(samples)
+}
+
 /// Copy a finished ride — the TCX and its sidecar — into `dir`, and report where
 /// the copies landed.
 ///

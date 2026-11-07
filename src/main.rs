@@ -72,6 +72,15 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
+    // `--card RIDE` draws the picture of an archived ride. It needs no window: the
+    // same renderer the app uses when an upload finishes writes the file here, so a
+    // rider can look at the card — and look it over — before anything is uploaded.
+    if let Some(ride) = &args.card {
+        let path = rustbike::card::write_for(&config, ride)?;
+        println!("{}", path.display());
+        return Ok(());
+    }
+
     // The window's flags, resolved once: `--no-ble` drives the ride synthetically, so
     // the window can be exercised without a trainer and without getting on the bike.
     let sim_speed_kmh = args.no_ble.then(|| args.speed.unwrap_or(25.0));

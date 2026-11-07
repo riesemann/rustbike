@@ -2177,7 +2177,7 @@ impl RustbikeApp {
     /// runs, so the samples are on disk from the first second: a crash, a closed
     /// window or a route abandoned early must not cost the whole ride.
     fn start_recording(&mut self) {
-        let dir = self.config.data_dir().join("rides");
+        let dir = self.config.rides_dir();
         let meta = RideMeta::new(
             self.route_id.clone(),
             self.route_name.clone(),
@@ -2288,7 +2288,7 @@ impl RustbikeApp {
     /// archive. Called at start-up and again whenever a ride is written, so a new
     /// best becomes the reference immediately.
     fn refresh_reference(&mut self) {
-        let dir = self.config.data_dir().join("rides");
+        let dir = self.config.rides_dir();
         self.reference = match crate::history::list_rides(&dir) {
             Ok(history) => crate::compare::RouteReference::fastest(
                 &history.rides,
@@ -2319,7 +2319,7 @@ impl RustbikeApp {
             return;
         }
         self.history_open = true;
-        let dir = self.config.data_dir().join("rides");
+        let dir = self.config.rides_dir();
         self.history.load(&self.config, &dir);
         match self.history.failed().map(str::to_string) {
             Some(err) => {
@@ -3404,9 +3404,23 @@ impl Root {
                         continue;
                     };
                     self.start.uploading(&sidecar, false);
+                    // The picture of the ride, drawn now that it is on Strava. The API takes no media
+                    // (`card`), so this file is what the rider hangs on the activity by hand — and it is
+                    // **best effort**: an upload that worked is not undone by a card that did not.
+                    let picture = match crate::card::write_for(self.start.config(), &sidecar) {
+                        Ok(path) => format!(" - picture: {}", path.display()),
+                        Err(err) => {
+                            // The rider is told on the line, and the reason goes to the terminal the app
+                            // was started from: the upload is what he asked for, and it worked.
+                            eprintln!(
+                                "the ride is on Strava, but its card could not be drawn: {err:#}"
+                            );
+                            " - the picture could not be drawn".to_string()
+                        }
+                    };
                     if duplicate {
                         self.start.report_upload(
-                            format!("{name} is already on Strava - nothing was uploaded"),
+                            format!("{name} is already on Strava - nothing was uploaded{picture}"),
                             false,
                         );
                     } else {
@@ -3414,7 +3428,7 @@ impl Root {
                             Some(id) => format!("{name} is on Strava (activity {id})"),
                             None => format!("{name} is on Strava"),
                         };
-                        self.start.report_upload(text, false);
+                        self.start.report_upload(format!("{text}{picture}"), false);
                     }
                     match crate::history::mark_uploaded(
                         &sidecar,
@@ -5557,7 +5571,7 @@ mod tests {
     #[test]
     fn a_ride_that_is_not_kept_leaves_only_its_journal() {
         let config = test_config("ride-discard");
-        let rides = config.data_dir().join("rides");
+        let rides = config.rides_dir();
         let mut root = Root::new(
             config,
             Options {

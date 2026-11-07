@@ -9,6 +9,10 @@ keywords = ["cycling", "indoor", "trainer", "ftms", "ble", "gpx"]
 categories = ["command-line-utilities"]
 
 [dependencies]
+# Rasterising the words on a ride's card (`card`): the glyph rasteriser egui itself uses, already in the
+# tree as a dependency of winit's Wayland decorations — so the card costs no new download and no second
+# font (the face comes from egui's own definitions).
+ab_glyph = "0.2"
 anyhow = "1.0.104"
 btleplug = "0.13.4"
 directories = "6.0.0"

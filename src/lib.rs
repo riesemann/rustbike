@@ -6,6 +6,7 @@
 pub mod app;
 pub mod awake;
 pub mod ble;
+pub mod card;
 pub mod cli;
 pub mod compare;
 pub mod config;

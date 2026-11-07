@@ -19,6 +19,9 @@ pub struct Args {
     pub history: bool,
     /// `--mqtt`: print what would be published over MQTT and exit (no broker).
     pub mqtt: bool,
+    /// `--card <RIDE>`: draw the card of an archived ride and exit. The ride may be named by its stem or by
+    /// any of its three files; the picture lands in the export directory.
+    pub card: Option<PathBuf>,
     /// `--probe`: run the headless BLE probe.
     pub probe: bool,
     /// `--grade <pct>`: slope the probe sends.
@@ -82,6 +85,11 @@ impl Args {
                 "--check" => out.check = true,
                 "--history" => out.history = true,
                 "--mqtt" => out.mqtt = true,
+                "--card" => {
+                    out.card = Some(PathBuf::from(
+                        it.next().ok_or_else(|| anyhow!("{arg} needs a ride"))?,
+                    ));
+                }
                 "--probe" => out.probe = true,
                 "--no-hr" => out.no_hr = true,
                 "--no-ble" => out.no_ble = true,
@@ -231,6 +239,7 @@ pub fn help() -> String {
          \x20   --check              load the route and print a headless summary\n\
          \x20   --history            list the recorded rides and exit\n\
          \x20   --mqtt               print the MQTT conversation (discovery + state) and exit\n\
+         \x20   --card <RIDE>        draw the card of an archived ride (its stem or any of its files) and exit\n\
          \x20   --probe              scan and connect the trainer, send a slope, print telemetry\n\
          \x20   --grade <PCT>        slope the probe sends in percent (default 0)\n\
         \x20   --gear <N>           start gear for virtual shifting (1..24, default 12)\n\

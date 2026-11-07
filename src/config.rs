@@ -146,6 +146,12 @@ impl Config {
         expand_tilde(&self.paths.data_dir)
     }
 
+    /// Where recorded rides are archived: the sidecars there are the index
+    /// ([`crate::history::list_rides`]), and a ride's three files share a name.
+    pub fn rides_dir(&self) -> PathBuf {
+        self.data_dir().join("rides")
+    }
+
     /// Resolved export directory: `[paths] export_dir` when it is set, else
     /// `<data_dir>/exports` — the standard target for the end screen's export.
     pub fn export_dir(&self) -> PathBuf {
