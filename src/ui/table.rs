@@ -15,8 +15,9 @@ use egui::{Color32, FontId, Rect, Ui};
 
 use crate::ui::profile::PREVIEW;
 
-/// One column: its heading, whether its values are read **right-aligned**, and whether it is the one that
-/// takes what the other columns leave (and is cut when the window is narrow).
+/// One column: its heading, whether its values are read **right-aligned**, whether it is the one that takes
+/// what the other columns leave (and is cut when the window is narrow), and whether it holds a **control of
+/// the row** rather than a value.
 #[derive(Debug, Clone, Copy)]
 pub struct Column {
     pub heading: &'static str,
@@ -24,6 +25,9 @@ pub struct Column {
     pub right: bool,
     /// The column that takes the remaining width and gives way first — a name, not a number.
     pub flexible: bool,
+    /// `true` for a column that is a **control** ([`RowControls`]): its width is the control's own (or its
+    /// heading's, whichever is wider) and the cell is drawn by the list rather than from a value.
+    pub action: bool,
 }
 
 /// A column of words: when, where, what it is.
@@ -32,6 +36,7 @@ pub const fn text(heading: &'static str) -> Column {
         heading,
         right: false,
         flexible: false,
+        action: false,
     }
 }
 
@@ -41,6 +46,7 @@ pub const fn number(heading: &'static str) -> Column {
         heading,
         right: true,
         flexible: false,
+        action: false,
     }
 }
 
@@ -51,6 +57,19 @@ pub const fn name(heading: &'static str) -> Column {
         heading,
         right: false,
         flexible: true,
+        action: false,
+    }
+}
+
+/// A column that holds one of the row's **own controls** ([`RowControls`]) — the heading says what that
+/// control does, and both heading and control stand **centred** in it, because it is one square with one
+/// symbol rather than a value read down a column.
+pub const fn action(heading: &'static str) -> Column {
+    Column {
+        heading,
+        right: false,
+        flexible: false,
+        action: true,
     }
 }
 
@@ -96,41 +115,77 @@ pub struct Outcome {
     pub clicked: Option<usize>,
     /// The row a double click landed on — what `enter` means.
     pub double_clicked: Option<usize>,
-    /// The row whose **own control** was clicked ([`RowControls`]) — not the row.
+    /// The control a click landed on, as `(row, which of its controls)` — not the row.
     ///
-    /// A click on the control is not a click on the row, and the two must not both be reported: a row that
-    /// is also picked opens what the row is for, and the button that was pressed would have done something
+    /// A click on a control is not a click on the row, and the two must not both be reported: a row that is
+    /// also picked opens what the row is for, and the button that was pressed would have done something
     /// else entirely.
-    pub control: Option<usize>,
+    pub control: Option<(usize, usize)>,
 }
 
-/// A control a list puts at the **right end of a row** — the one thing a row is for that a page-level
-/// button cannot name: uploading *this* ride.
+/// The controls a list puts at the **right end of its rows** — the things a row is for that a page-level
+/// button cannot name: uploading *this* ride, deleting *this* ride.
 ///
-/// The table owns the geometry, so it also owns where such a control sits: it asks how wide one is
-/// ([`RowControls::width`]) before it measures the columns, holds that much back from the flexible one, and
-/// then hands the same rect to [`RowControls::paint`] for every row. The list draws it and the table does
-/// the hit test ([`Outcome::control`]), because the geometry is the table's business and the look is not.
+/// **One per [`Column::action`] column**, in the same order, so a list declares its actions once in its
+/// columns and once here and the table has the two halves it needs: the headings come from the columns, the
+/// squares from this.
+///
+/// The table owns the geometry, so it also owns where a control sits: it asks how wide one is
+/// ([`RowControls::width`]) before it measures the columns, hands the same cell to [`RowControls::paint`]
+/// for every row, and does the hit test ([`Outcome::control`]). The list draws; the table measures, places
+/// and hears.
 ///
 /// Drawing rather than an egui widget on purpose: the row is already one allocated rect with a click sense,
 /// and a widget placed inside it would advance the layout a second time — the rows would grow taller than
 /// the row height the table reserved for them.
 pub trait RowControls {
-    /// How much room the control needs, at this text scale — measured with the `ui`, because a width is
-    /// the width of what is actually drawn. Zero means "no control", and then nothing is reserved and
-    /// nothing is drawn.
-    fn width(&self, ui: &Ui, scale: f32) -> f32;
+    /// How many controls every row carries.
+    fn count(&self) -> usize;
 
-    /// Draw the control of one row. `hovered` is the pointer resting on it.
-    fn paint(&self, painter: &egui::Painter, rect: Rect, row: usize, hovered: bool, scale: f32);
+    /// How much room one needs — the side of its square, measured with the `ui`, because a width is the
+    /// width of what is drawn.
+    fn width(&self, ui: &Ui, scale: f32, control: usize) -> f32;
+
+    /// Whether this one is a **button** in this row.
+    ///
+    /// A control that only states something — a ride Strava already has — is drawn and is not pressable: no
+    /// hover, no tooltip that offers an action, and nothing to click.
+    fn enabled(&self, row: usize, control: usize) -> bool;
+
+    /// What the pointer resting on it is told, in one line: **what happens**, not which key does it.
+    fn tip(&self, row: usize, control: usize) -> Option<String>;
+
+    /// Draw it, centred in the cell it was given. `hovered` is the pointer resting on a control that can be
+    /// pressed.
+    fn paint(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        row: usize,
+        control: usize,
+        hovered: bool,
+        scale: f32,
+    );
 }
 
-/// A list whose rows carry no control of their own.
+/// A list whose rows carry no controls of their own.
 pub struct NoControls;
 
 impl RowControls for NoControls {
-    fn width(&self, _ui: &Ui, _scale: f32) -> f32 {
+    fn count(&self) -> usize {
+        0
+    }
+
+    fn width(&self, _ui: &Ui, _scale: f32, _control: usize) -> f32 {
         0.0
+    }
+
+    fn enabled(&self, _row: usize, _control: usize) -> bool {
+        false
+    }
+
+    fn tip(&self, _row: usize, _control: usize) -> Option<String> {
+        None
     }
 
     fn paint(
@@ -138,6 +193,7 @@ impl RowControls for NoControls {
         _painter: &egui::Painter,
         _rect: Rect,
         _row: usize,
+        _control: usize,
         _hovered: bool,
         _scale: f32,
     ) {
@@ -177,7 +233,8 @@ impl Widths {
 /// Draw a table: the heading row, then the rows in a scroll area, and report what the pointer did.
 ///
 /// `selected` is the row the picked plate marks — `None` where nothing is picked (inside a ride, where the
-/// list is read and not picked). `widths` is the caller's measurement cache.
+/// list is read and not picked). `widths` is the caller's measurement cache, `controls` the row's own
+/// controls ([`RowControls`]), one per [`Column::action`] column.
 ///
 /// `max_width` is how wide the table may get: a list of nine columns wants the whole drawing area (the ride
 /// list passes `f32::INFINITY`), while one of three columns does not — stretched across a wide window its
@@ -205,11 +262,25 @@ pub fn show(
         .y;
     let row_height = PREVIEW.y.max(text_height) + 2.0 * ROW_PAD_Y;
 
+    // The row's own controls: which columns they stand in, and how wide each of them comes out. Both are
+    // worked out **before** the columns are measured, because a control's column is as wide as the control
+    // — or as its heading, whichever is wider.
+    let scale = font.size / crate::ui::style::ROW_PT;
+    let action_columns: Vec<usize> = columns
+        .iter()
+        .enumerate()
+        .filter(|(_, column)| column.action)
+        .map(|(index, _)| index)
+        .collect();
+    let control_sides: Vec<f32> = (0..action_columns.len())
+        .map(|control| controls.width(ui, scale, control))
+        .collect();
+
     // The columns: what the numbers need, measured once per set of rows, and what is left for the flexible
     // one. The scroll bar floats over the content in egui, so the room it needs is held back here rather
     // than taken off the rows — the heading row and the rows have to add up to the same thing.
     if widths.0.len() != columns.len() {
-        widths.0 = column_widths(ui, columns, rows, font);
+        widths.0 = column_widths(ui, columns, rows, font, &control_sides);
     }
     let table = (ui.available_width() - SCROLLBAR_ROOM).min(max_width);
     // The strip the cells may use: the plate's width minus the air it keeps inside its own edges.
@@ -222,30 +293,12 @@ pub fn show(
         .x
         / 10.0;
     let picture_width = PREVIEW.x + PICTURE_GAP;
-    // The row's own control, if the list has one: measured before the columns are, so that the flexible
-    // column gives way to it exactly as it gives way to the picture.
-    let scale = font.size / crate::ui::style::ROW_PT;
-    let control_width = controls.width(ui, scale);
-    let draw_picture =
-        cells_width - fixed - picture_width - control_width >= MIN_NAME_CHARS * character;
+    let draw_picture = cells_width - fixed - picture_width >= MIN_NAME_CHARS * character;
     let mut column_widths = widths.0.clone();
     if let Some(index) = columns.iter().position(|column| column.flexible) {
         column_widths[index] =
-            (cells_width - fixed - if draw_picture { picture_width } else { 0.0 } - control_width)
-                .max(0.0);
+            (cells_width - fixed - if draw_picture { picture_width } else { 0.0 }).max(0.0);
     }
-    // Where a row's own control stands: the right end of the plate, inside the padding the cells keep —
-    // and **only as far as it can be seen**. The last row of a long list is regularly cut off by the
-    // scrolling area, and a control drawn for the whole of that row would paint past the window's edge,
-    // which is a rectangle nobody can click hanging over whatever is below.
-    let clip = ui.clip_rect();
-    let control_rect = |rect: Rect| {
-        Rect::from_min_max(
-            egui::pos2(rect.right() - ROW_PAD_X - control_width, rect.top()),
-            egui::pos2(rect.right() - ROW_PAD_X, rect.bottom()),
-        )
-        .intersect(clip)
-    };
 
     // The heading row, once per frame and **outside** the scroll area: inside it, it scrolls away.
     let (head_rect, _) =
@@ -264,6 +317,11 @@ pub fn show(
         head_colour,
         steep_max_pct,
     );
+
+    let clip = ui.clip_rect();
+    let pointer = ui.ctx().pointer_interact_pos();
+    // One tier below a row's own size, as every tooltip in the app reads.
+    let tip_size = font.size * (crate::ui::style::TIP_PT / crate::ui::style::ROW_PT);
 
     // The rows. The width fills the drawing area (a table has to) and the height shrinks to what there is, so
     // a long list scrolls and a short one leaves the rest of the page to what is left to say.
@@ -286,7 +344,7 @@ pub fn show(
                         egui::StrokeKind::Inside,
                     );
                 }
-                draw_line(
+                let cells = draw_line(
                     painter,
                     rect,
                     columns,
@@ -300,25 +358,65 @@ pub fn show(
                     text_colour,
                     steep_max_pct,
                 );
-                // The pointer over the row's own control belongs to the control, not to the row.
-                let at_control = control_rect(rect);
-                let on_control = control_width > 0.0
-                    && !at_control.is_negative()
-                    && ui
-                        .ctx()
-                        .pointer_interact_pos()
-                        .is_some_and(|pos| at_control.contains(pos));
-                if control_width > 0.0 && !at_control.is_negative() {
-                    controls.paint(ui.painter(), at_control, index, on_control, scale);
-                }
-                if response.clicked() {
-                    if on_control {
-                        outcome.control = Some(index);
-                    } else {
-                        outcome.clicked = Some(index);
+                // Where this row's controls ended up, for the fallback below: a click the *row* heard is
+                // turned into a click on a control when the pointer stood on one.
+                let mut here: Vec<(usize, egui::Rect)> = Vec::with_capacity(action_columns.len());
+                // The row's own controls, in the cells their columns reserved — clipped to what can be
+                // seen, because the last row of a long list is regularly cut off by the scrolling area and
+                // a control drawn for the whole of that row would paint past the window's edge.
+                for (control, column) in action_columns.iter().enumerate() {
+                    let cell = cells[*column].intersect(clip);
+                    let side = control_sides
+                        .get(control)
+                        .copied()
+                        .unwrap_or(0.0)
+                        .min(cell.width())
+                        .min(cell.height());
+                    if cell.is_negative() || side <= 0.0 {
+                        continue;
+                    }
+                    let at = egui::Rect::from_center_size(cell.center(), egui::vec2(side, side));
+                    let may_press = controls.enabled(index, control);
+                    let held = ui.interact(
+                        at,
+                        ui.id().with(("row-control", index, control)),
+                        if may_press {
+                            egui::Sense::click()
+                        } else {
+                            egui::Sense::hover()
+                        },
+                    );
+                    controls.paint(
+                        ui.painter(),
+                        at,
+                        index,
+                        control,
+                        may_press && held.hovered(),
+                        scale,
+                    );
+                    if held.clicked() {
+                        outcome.control = Some((index, control));
+                    }
+                    here.push((control, at));
+                    // Last, because it takes the response with it.
+                    if let Some(tip) = controls.tip(index, control) {
+                        crate::ui::style::tip(held, tip, tip_size);
                     }
                 }
-                if response.double_clicked() && !on_control {
+                if response.clicked() {
+                    // A click the *row* heard while the pointer stood on one of its controls belongs to the
+                    // control: egui hands a click to one widget, and which of the two gets it must not
+                    // depend on the order two rects were allocated in.
+                    match here
+                        .iter()
+                        .rev()
+                        .find(|(_, rect)| pointer.is_some_and(|pos| rect.contains(pos)))
+                    {
+                        Some((control, _)) => outcome.control = Some((index, *control)),
+                        None => outcome.clicked = Some(index),
+                    }
+                }
+                if response.double_clicked() {
                     outcome.double_clicked = Some(index);
                 }
                 if let Some(hint) = rows.hint(index) {
@@ -327,33 +425,45 @@ pub fn show(
                     // in the app reads at that one size. The table has no scale of its own, and it does not
                     // need one: the rows are drawn at the font it was handed, which *is* [`crate::ui::style::ROW_PT`]
                     // × the rider's scale, so the tooltip's tier is that much of it.
-                    let size = font.size * (crate::ui::style::TIP_PT / crate::ui::style::ROW_PT);
-                    crate::ui::style::tip(response, hint, size);
+                    crate::ui::style::tip(response, hint, tip_size);
                 }
             }
         });
     outcome
 }
 
-/// How wide each fixed column has to be: the widest thing in it — its heading or any row's value — plus the
-/// air that separates it from the next one.
+/// How wide each column has to be: the widest thing in it — its heading or any row's value — plus the air
+/// that separates it from the next one. An action column is as wide as its control, or as its heading where
+/// that is wider, because one square with one symbol must not be cut off by the word above it.
 ///
 /// Measured rather than guessed from a character count, because "2026-10-25 14:03" is sixteen narrow
 /// characters and "1:23:45" is seven wide ones, and a table whose columns line up is the whole point of it.
 /// egui keeps the laid-out text of a string around, so measuring the same value twice is a lookup.
-fn column_widths(ui: &Ui, columns: &[Column], rows: &impl Rows, font: &FontId) -> Vec<f32> {
+fn column_widths(
+    ui: &Ui,
+    columns: &[Column],
+    rows: &impl Rows,
+    font: &FontId,
+    control_sides: &[f32],
+) -> Vec<f32> {
     let width_of = |text: &str| {
         ui.painter()
             .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER)
             .size()
             .x
     };
+    let mut control = 0;
     columns
         .iter()
         .enumerate()
         .map(|(index, column)| {
             if column.flexible {
                 return 0.0;
+            }
+            if column.action {
+                let side = control_sides.get(control).copied().unwrap_or(0.0);
+                control += 1;
+                return width_of(column.heading).max(side) + COLUMN_GAP;
             }
             let widest = (0..rows.len())
                 .map(|row| width_of(&rows.cells(row)[index]))
@@ -365,6 +475,9 @@ fn column_widths(ui: &Ui, columns: &[Column], rows: &impl Rows, font: &FontId) -
 
 /// One line of the table: the picture in its column, then the cells, each in its own column and each aligned
 /// the way its column says. `cells` is `None` for the heading row, which prints the columns' own headings.
+///
+/// Returns where every column ended up, in the order of `columns` — the row's own controls stand in the
+/// action columns, and the table is the thing that knows where those are.
 #[allow(clippy::too_many_arguments)]
 fn draw_line(
     painter: &egui::Painter,
@@ -379,7 +492,8 @@ fn draw_line(
     coloured_cell: Option<(usize, Color32)>,
     head_colour: Color32,
     steep_max_pct: f64,
-) {
+) -> Vec<Rect> {
+    let mut placed = Vec::with_capacity(columns.len());
     let mut x = rect.left() + ROW_PAD_X;
     if draw_picture {
         // The column is reserved whether or not this row has a picture, so that the heading row and the rows
@@ -394,6 +508,25 @@ fn draw_line(
     }
     for (index, column) in columns.iter().enumerate() {
         let width = widths[index];
+        let cell = Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(width, rect.height()));
+        placed.push(cell);
+        // An action column holds no value: it is a square the list draws into, and the heading row only
+        // says what that square does — **centred** over it, because a word left-aligned above a centred
+        // square reads as belonging to the column before it.
+        if column.action {
+            if cells.is_none() {
+                let galley =
+                    painter.layout_no_wrap(column.heading.to_string(), font.clone(), head_colour);
+                let size = galley.size();
+                painter.galley(
+                    egui::pos2(x + (width - size.x) / 2.0, rect.center().y - size.y / 2.0),
+                    galley,
+                    head_colour,
+                );
+            }
+            x += width;
+            continue;
+        }
         let (text, colour) = match cells {
             None => (column.heading.to_string(), head_colour),
             Some(cells) => {
@@ -426,4 +559,5 @@ fn draw_line(
         painter.galley(pos, galley, colour);
         x += width;
     }
+    placed
 }

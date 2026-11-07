@@ -697,85 +697,71 @@ pub fn toggle_value<T: PartialEq>(ui: &mut Ui, value: &mut T, this: T, label: &s
 /// rather than laid out.
 pub const CORNER: u8 = 6;
 
-/// Paint the plate of a **compact control** — one that sits inside something else and is drawn by hand
-/// instead of being laid out as a widget (the upload button at the end of a ride-list row).
+/// How a **compact control** — one that is painted into the thing it belongs to rather than laid out as a
+/// widget — wears its plate.
 ///
-/// The shape a [`Variant::Secondary`] button wears, because it is the same kind of thing: the surface
-/// navy, a hairline edge, the app's own radius, and one tone up under the pointer. Where the control *is*
-/// stays the caller's business — the list that placed it also does the hit test — so nothing here reads
-/// the pointer; `hovered` is handed in.
-pub fn control_plate(painter: &egui::Painter, rect: egui::Rect, hovered: bool) {
+/// Four states and no `bool`s, because "there is a button here", "the pointer is on it", "it is there but
+/// nothing can be pressed" and "there is no plate at all" are four different things, and a control that is
+/// only a **state** (a ride Strava already has) is not a disabled button: it has no plate to be greyed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plate {
+    /// A button, resting.
+    Resting,
+    /// A button under the pointer.
+    Hovered,
+    /// A control that is there and cannot be pressed.
+    Disabled,
+    /// No plate at all.
+    None,
+}
+
+/// Paint the plate of a compact control — the shape a [`Variant::Secondary`] button wears, because it is
+/// the same kind of thing: the surface navy, a hairline edge, the app's own radius, one tone up under the
+/// pointer, and one tone **down** where nothing can be pressed.
+///
+/// Where the control *is* stays the caller's business — the list that placed it also does the hit test — so
+/// nothing here reads the pointer; the state is handed in.
+pub fn control_plate(painter: &egui::Painter, rect: egui::Rect, plate: Plate) {
     let (base, ..) = Variant::Secondary.tones();
+    let (fill, edge) = match plate {
+        Plate::None => return,
+        Plate::Resting => (base, lighten(base, 0.22)),
+        Plate::Hovered => (lighten(base, 0.10), lighten(base, 0.38)),
+        // `darken(…, 0.80)` is the pressed tone of the same variant: a control that cannot be pressed is
+        // drawn a step under the surface it rests on, which is what "greyed out" looks like here.
+        Plate::Disabled => (darken(base, 0.55), darken(base, 0.70)),
+    };
     painter.rect(
         rect,
         CORNER,
-        if hovered { lighten(base, 0.10) } else { base },
-        Stroke::new(HAIRLINE, lighten(base, 0.22)),
+        fill,
+        Stroke::new(HAIRLINE, edge),
         egui::StrokeKind::Inside,
     );
 }
 
-/// Draw a mark and a name **side by side, centred in `rect`**, and report the width they took.
-///
-/// For a control that is painted rather than laid out: the glyph comes out of the icon face at the size
-/// given, its word stands [`ICON_GAP_OF_TEXT`] off it, and the pair is centred as a whole — which is what
-/// egui's own layout does for a button, done here by hand because the row it sits in is one painted line.
-/// The width is returned so that the list which draws the control can reserve exactly that much.
-pub fn control_content(
+/// Draw a **mark alone**, centred in `rect` — the whole content of a control that is only a pictogram,
+/// which is what a row's own buttons are: one square, one symbol, and the meaning in its tooltip.
+pub fn control_mark(
     painter: &egui::Painter,
     rect: egui::Rect,
     icon: egui_material_icons::MaterialIcon,
-    label: &str,
     size: f32,
     colour: Color32,
-) -> f32 {
-    let (glyph, word) = mark_and_name(painter, icon, label, size, colour);
-    let gap = ICON_GAP_OF_TEXT * size;
-    let width = glyph.size().x + gap + word.size().x;
-    let mut x = rect.center().x - width / 2.0;
-    for (galley, advance) in [(glyph, 0.0), (word, gap)] {
-        x += advance;
-        painter.galley(
-            egui::pos2(x, rect.center().y - galley.size().y / 2.0),
-            galley.clone(),
-            colour,
-        );
-        x += galley.size().x;
-    }
-    width
-}
-
-/// The width [`control_content`] comes out at, **without drawing anything**.
-///
-/// A list has to know how much room to reserve before it draws a single row — the room comes out of the
-/// row's own layout, so guessing it and drawing it would be two answers to how wide the control is.
-pub fn control_content_width(
-    ui: &Ui,
-    icon: egui_material_icons::MaterialIcon,
-    label: &str,
-    size: f32,
-) -> f32 {
-    let (glyph, word) = mark_and_name(ui.painter(), icon, label, size, Color32::PLACEHOLDER);
-    glyph.size().x + ICON_GAP_OF_TEXT * size + word.size().x
-}
-
-/// A mark and its word as the two galleys they are drawn as: the glyph out of the icon face, the word out
-/// of the proportional one, laid out but not painted.
-fn mark_and_name(
-    painter: &egui::Painter,
-    icon: egui_material_icons::MaterialIcon,
-    label: &str,
-    size: f32,
-    colour: Color32,
-) -> (std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>) {
-    (
-        painter.layout_no_wrap(
-            icon.codepoint.to_string(),
-            egui::FontId::new(size, icon.font_family()),
-            colour,
+) {
+    let glyph = painter.layout_no_wrap(
+        icon.codepoint.to_string(),
+        egui::FontId::new(size, icon.font_family()),
+        colour,
+    );
+    painter.galley(
+        egui::pos2(
+            rect.center().x - glyph.size().x / 2.0,
+            rect.center().y - glyph.size().y / 2.0,
         ),
-        painter.layout_no_wrap(label.to_string(), egui::FontId::proportional(size), colour),
-    )
+        glyph,
+        colour,
+    );
 }
 
 /// The size of a **tooltip's** line, before the rider's own scaling.

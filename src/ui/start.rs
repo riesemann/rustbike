@@ -2287,6 +2287,31 @@ mod tests {
     use crate::config::{Config, Paths, SurfaceMode};
     use crate::ui::profile::PREVIEW;
 
+    /// The square plates a row's own buttons are drawn as — the only squares the ride list draws, and the
+    /// same rule the list's own tests use: a test presses what the app drew.
+    fn row_buttons(output: &egui::FullOutput) -> Vec<egui::Rect> {
+        let mut found: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.corner_radius == egui::CornerRadius::same(6)
+                        && (rect.rect.width() - rect.rect.height()).abs() < 1.0 =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        found.sort_by(|a, b| {
+            a.center()
+                .y
+                .total_cmp(&b.center().y)
+                .then(a.center().x.total_cmp(&b.center().x))
+        });
+        found
+    }
+
     fn gpx(name: &str) -> String {
         format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -3649,16 +3674,10 @@ mod tests {
             }],
         );
         let (_, output) = frame(&mut screen, vec![]);
-        let at = output
-            .shapes
-            .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) if text.galley.text() == "Upload" => {
-                    Some(text.pos + egui::vec2(4.0, 4.0))
-                }
-                _ => None,
-            })
-            .expect("the row offers its own upload");
+        // The row's own buttons: the square plates, left to right — the upload first, the delete after it.
+        let squares = row_buttons(&output);
+        assert_eq!(squares.len(), 2, "one ride, two buttons: {squares:?}");
+        let at = squares[0].center();
 
         let (_, _) = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
         let (_, _) = frame(&mut screen, press(at, true));
@@ -4108,9 +4127,27 @@ mod tests {
         assert!(screen.history.is_some(), "h opens the ride list");
         let _ = frame(&mut screen, vec![]);
 
-        // `d` asks; nothing is gone yet, and the box names the ride — a table of rides looks alike.
+        // The row's own **delete** asks: nothing is gone yet, and the box names the ride — a table of rides
+        // looks alike. No key does it (there is no shortcut for either of the row's buttons).
         let _ = frame(&mut screen, key(egui::Key::D));
-        assert!(screen.dialog.is_some(), "d asks before it deletes");
+        assert!(
+            screen.dialog.is_none(),
+            "d is not a shortcut for the delete any more"
+        );
+        let output = frame(&mut screen, vec![]);
+        let at = row_buttons(&output)[1].center();
+        let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
+        let press = |pressed| {
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let _ = frame(&mut screen, press(true));
+        let _ = frame(&mut screen, press(false));
+        assert!(screen.dialog.is_some(), "the row's own delete asks first");
         let _ = frame(&mut screen, vec![]);
         let output = frame(&mut screen, vec![]);
         assert!(says(&output, "Delete this ride?"), "the box asks");
@@ -4130,8 +4167,28 @@ mod tests {
             "and the ride is untouched"
         );
 
-        // Asked again and answered: the whole ride goes.
-        let _ = frame(&mut screen, key(egui::Key::D));
+        // Asked again — the row's own button, since no key asks for it — and answered: the whole ride goes.
+        let output = frame(&mut screen, vec![]);
+        let at2 = row_buttons(&output)[1].center();
+        let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at2)]);
+        let _ = frame(
+            &mut screen,
+            vec![egui::Event::PointerButton {
+                pos: at2,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        let _ = frame(
+            &mut screen,
+            vec![egui::Event::PointerButton {
+                pos: at2,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
         let _ = frame(&mut screen, key(egui::Key::Enter));
         assert!(screen.dialog.is_none(), "the answer closes the box");
         assert_eq!(all("ride-2"), vec![false, false, false], "the ride is gone");

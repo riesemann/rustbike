@@ -144,6 +144,12 @@ const COLUMNS: [Column; 9] = [
     table::number("gap"),
 ];
 
+/// The two **actions every row carries**, each in a column of its own at the right end of the table: the
+/// heading says what the square below it does, and the square is one pictogram with its meaning in a
+/// tooltip — a word beside it made the row's own button heavier than the row.
+const UPLOAD_COLUMN: Column = table::action("upload");
+const DELETE_COLUMN: Column = table::action("delete");
+
 /// The column the standing is written in — the one cell that carries a colour of its own.
 const GAP_COLUMN: usize = 8;
 /// The colours the standing is written in: gold for the best ride on that route, green for one that beat
@@ -490,8 +496,6 @@ impl HistoryScreen {
 
         if pickable {
             let mut move_by = 0i64;
-            let mut delete = false;
-            let mut upload = false;
             ui.input(|input| {
                 if input.key_pressed(egui::Key::Escape) {
                     action = HistoryAction::Close;
@@ -502,21 +506,11 @@ impl HistoryScreen {
                 if input.key_pressed(egui::Key::ArrowUp) || input.key_pressed(egui::Key::K) {
                     move_by -= 1;
                 }
-                if input.key_pressed(egui::Key::D) {
-                    delete = true;
-                }
-                if input.key_pressed(egui::Key::U) {
-                    upload = true;
-                }
             });
-            // The same question the row's own control asks, for the row the marker is on — the list has two
-            // ways to be driven, and both name the row the rider is looking at.
-            if upload && let Some(asked) = self.upload_action() {
-                action = asked;
-            }
-            if delete && !self.rows.is_empty() {
-                action = self.delete_action();
-            }
+            // Nothing else: the two things a row can be acted on are its **own** buttons, and neither of
+            // them has a key. `d` and `u` were there for one round and are gone — a key nobody can see is a
+            // shortcut for whoever wrote it, and the delete sitting one keystroke away from the resistance
+            // it means while riding is not a thing to keep.
             if move_by != 0 && !self.rows.is_empty() {
                 let last = self.rows.len() - 1;
                 self.selected = if move_by < 0 {
@@ -576,7 +570,10 @@ impl HistoryScreen {
         // sichtbar"). The settings page keeps its footnote the same way.
         // The page's controls and its lines live in the bottom strip, through the shared helper: what a
         // rider can do here (take a route, leave) sits in the same corner as on every other page.
-        let (pick, delete, back) =
+        // The foot keeps what belongs to the **page**: taking a route, and the way out. Deleting and
+        // uploading moved into the row itself — each has its own column and its own square there, so the
+        // foot no longer offers an action that only ever applies to the row under the marker.
+        let (pick, back) =
             crate::ui::style::foot_panel(ui, "history-foot", &mut self.foot_height, |ui| {
                 // A ride that cannot be read is named, not hidden: the file is on disk, so a rider who
                 // sees the count and not the ride would ask.
@@ -605,7 +602,6 @@ impl HistoryScreen {
                     ui.add_space(6.0);
                 }
                 let mut pick = false;
-                let mut delete = false;
                 let mut back = false;
                 ui.horizontal(|ui| {
                     if pickable {
@@ -621,22 +617,6 @@ impl HistoryScreen {
                                 scale,
                             ),
                             "Enter",
-                            scale,
-                        )
-                        .clicked();
-                        // The other thing a row is for: **deleting it**. The outlined control and not the
-                        // amber plate — the amber one is the page's own action, and a delete is a question
-                        // before it is an action (the box is the page's, [`HistoryAction::Delete`]).
-                        delete = crate::ui::style::shortcut(
-                            crate::ui::style::button_enabled_with_icon(
-                                ui,
-                                !self.rows.is_empty(),
-                                crate::ui::style::Variant::Secondary,
-                                crate::ui::icons::DELETE,
-                                "Delete",
-                                crate::ui::style::CONTROL_PT * scale,
-                            ),
-                            "d",
                             scale,
                         )
                         .clicked();
@@ -657,22 +637,37 @@ impl HistoryScreen {
                 // („kann Raus - ist nicht immer wahr und jetzt unnötig"). What the keys do is the two buttons
                 // right here and the table above; where the rides live is not a question this page is opened
                 // for. A **fault** above the buttons stays — that one is the page's own state, not a hint.
-                (pick, delete, back)
+                (pick, back)
             });
 
         // The table itself: the heading row, the rows, and what the pointer did to them — one drawing for
         // every list in the app, so the ride list and the route pickers cannot drift apart.
-        // What every row says about Strava, worked out once for the frame: the control is drawn from this
-        // and the table reserves its width from it, so the two can never disagree about which row is which.
-        let uploads: Vec<RowStrava> = self.rows.iter().map(|row| self.state_of(row)).collect();
-        let controls = UploadControl {
-            states: &uploads,
-            // The archive is the start screen's to change: the list inside a ride reads it.
-            offered: pickable && config.strava.enabled,
+        // What every row says about Strava, worked out once for the frame: the buttons are drawn from this
+        // and the table reserves their room from it, so the two can never disagree about which row is which.
+        let states: Vec<RowStrava> = self.rows.iter().map(|row| self.state_of(row)).collect();
+        // The actions this table offers, in the order they stand at the right end of a row. The archive is
+        // the start screen's to change — so a list inside a ride offers neither — and the upload is only
+        // there while `[strava] enabled` is on.
+        let mut actions: Vec<RowAction> = Vec::new();
+        if pickable && config.strava.enabled {
+            actions.push(RowAction::Upload);
+        }
+        if pickable {
+            actions.push(RowAction::Delete);
+        }
+        let mut columns: Vec<Column> = COLUMNS.to_vec();
+        for action in &actions {
+            columns.push(action.column());
+        }
+        let controls = RowButtons {
+            states: &states,
+            actions: &actions,
+            fault: crate::ui::style::FAULT,
+            dim: ui.visuals().weak_text_color(),
         };
         let outcome = table::show(
             ui,
-            &COLUMNS,
+            &columns,
             &self.rows,
             pickable.then_some(self.selected),
             &font,
@@ -684,11 +679,14 @@ impl HistoryScreen {
             &mut self.widths,
             &controls,
         );
-        // A press on a row's own control asks about **that** row — and only that row is selected with it,
-        // because the question has to name what the rider pressed.
-        if let Some(index) = outcome.control {
-            self.selected = index;
-            if pickable && let Some(asked) = self.upload_action() {
+        // A press on one of a row's own controls asks about **that** row and **that** action — and only
+        // that row is selected with it, because the question has to name what the rider pressed.
+        if let Some((row, control)) = outcome.control {
+            self.selected = row;
+            if let Some(asked) = actions.get(control).and_then(|action| match action {
+                RowAction::Upload => self.upload_action(),
+                RowAction::Delete => Some(self.delete_action()),
+            }) {
                 action = asked;
             }
         }
@@ -707,10 +705,8 @@ impl HistoryScreen {
         if back {
             action = HistoryAction::Close;
         } else if action != HistoryAction::None {
-            // The upload the key or the control already asked for stands: a press on a row's button is not
-            // a press on the row, and nothing below may turn it into a pick.
-        } else if delete && !self.rows.is_empty() {
-            action = self.delete_action();
+            // What a row's own button asked for stands: a press on it is not a press on the row, and nothing
+            // below may turn it into a pick.
         } else if (entered || pick) && !self.rows.is_empty() {
             action = HistoryAction::Pick(self.rows[self.selected].picked.clone());
         }
@@ -718,65 +714,120 @@ impl HistoryScreen {
     }
 }
 
-/// The control at the right end of every row: the ride's **own** upload.
+/// Which of a row's two actions a control is.
 ///
-/// It is not a widget but a painted line, because the row it stands in is one allocated rect with a click
-/// sense ([`crate::ui::table::RowControls`]); what its states mean is the list's, and what they look like
-/// follows the app's controls — a [`crate::ui::style::Variant::Secondary`] plate while there is something
-/// to press, and quiet grey words once Strava has the ride, because there is nothing left to do to it.
-struct UploadControl<'a> {
+/// A list rather than two fixed places, because a table does not always offer both: the archive is the
+/// start screen's to change, and the upload droppt out when `[strava] enabled` is off — so "the first
+/// control" is the delete when the upload is not there, and an index alone would be a second answer to
+/// which button was pressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowAction {
+    Upload,
+    Delete,
+}
+
+impl RowAction {
+    /// The column this action stands in: its heading says what the square below it does.
+    fn column(self) -> Column {
+        match self {
+            RowAction::Upload => UPLOAD_COLUMN,
+            RowAction::Delete => DELETE_COLUMN,
+        }
+    }
+}
+
+/// The controls at the right end of every row: the ride's **own** upload, and its **own** delete.
+///
+/// They are not widgets but painted squares, because the row they stand in is one allocated rect with a
+/// click sense ([`crate::ui::table::RowControls`]); each is a column of the table, so the two are told
+/// apart by **where** they stand rather than by a word beside them — the word lives in the heading above
+/// and in the tooltip.
+///
+/// The look follows the app's controls: a [`crate::ui::style::Plate`] while there is something to press,
+/// the mark in the colour the action is written in (the delete in the fault red, the upload in the app's
+/// grey), and a control with nothing left to do — a ride Strava already has, an upload on its way — drawn
+/// greyed with a plate that cannot be pressed.
+struct RowButtons<'a> {
     /// What every row says about Strava, in the order of the table's rows.
     states: &'a [RowStrava],
-    /// Whether the list may offer the upload at all: only the page that owns the archive does, and only
-    /// while `[strava] enabled` is on.
-    offered: bool,
+    /// The actions this table offers, in the order they stand in its columns.
+    actions: &'a [RowAction],
+    /// The colour the delete's mark is drawn in — handed in because a painted control has no widget to read
+    /// a colour from, and the app's faults are written in exactly one red.
+    fault: Color32,
+    /// The quiet tone a control wears when it cannot be pressed.
+    dim: Color32,
 }
 
-impl UploadControl<'_> {
-    fn label(state: &RowStrava) -> &'static str {
-        match state {
-            RowStrava::Open => "Upload",
-            RowStrava::Uploading => "Uploading",
-            RowStrava::Uploaded(_) => "Uploaded",
+/// The side of a row's control, as a share of the row's own text size: one square, one symbol, the same size
+/// for both actions.
+const BUTTON_SIDE_OF_TEXT: f32 = 1.75;
+
+impl RowButtons<'_> {
+    fn action(&self, control: usize) -> Option<RowAction> {
+        self.actions.get(control).copied()
+    }
+
+    /// Whether this control is a button **in this row**: the delete always is (it asks first anyway), the
+    /// upload only while nothing is on Strava and nothing is on its way.
+    fn pressable(&self, row: usize, control: usize) -> bool {
+        match self.action(control) {
+            Some(RowAction::Upload) => self.states.get(row) == Some(&RowStrava::Open),
+            Some(RowAction::Delete) => true,
+            None => false,
         }
     }
 
-    fn mark(state: &RowStrava) -> egui_material_icons::MaterialIcon {
-        match state {
-            RowStrava::Open | RowStrava::Uploading => crate::ui::icons::UPLOAD,
-            RowStrava::Uploaded(_) => crate::ui::icons::OK,
+    /// The mark: the upload's own pictogram until Strava has the ride — then the tick that says so — and the
+    /// bin for the delete.
+    fn mark(&self, row: usize, control: usize) -> egui_material_icons::MaterialIcon {
+        match self.action(control) {
+            Some(RowAction::Upload) => match self.states.get(row) {
+                Some(RowStrava::Uploaded(_)) => crate::ui::icons::OK,
+                _ => crate::ui::icons::UPLOAD,
+            },
+            _ => crate::ui::icons::DELETE,
         }
     }
 
-    /// The three states, so the widest of them is what every row reserves: a column that changed width the
-    /// moment an upload finished would move every other column of the table with it.
-    fn every_state() -> [RowStrava; 3] {
-        [
-            RowStrava::Open,
-            RowStrava::Uploading,
-            RowStrava::Uploaded(None),
-        ]
-    }
-
-    fn measured(ui: &Ui, state: &RowStrava, size: f32) -> f32 {
-        crate::ui::style::control_content_width(ui, Self::mark(state), Self::label(state), size)
-            + 2.0 * (CONTROL_PAD_OF_TEXT * size)
+    /// The colour the mark is drawn in: the action's own, greyed where it cannot be pressed.
+    fn colour(&self, row: usize, control: usize) -> Color32 {
+        if !self.pressable(row, control) {
+            return self.dim;
+        }
+        match self.action(control) {
+            Some(RowAction::Delete) => self.fault,
+            _ => crate::ui::style::GREY,
+        }
     }
 }
 
-/// The air a row's control keeps inside its own plate, as a share of the text's size — the padding of the
-/// app's own buttons, in the same proportion.
-const CONTROL_PAD_OF_TEXT: f32 = 0.62;
+impl crate::ui::table::RowControls for RowButtons<'_> {
+    fn count(&self) -> usize {
+        self.actions.len()
+    }
 
-impl crate::ui::table::RowControls for UploadControl<'_> {
-    fn width(&self, ui: &Ui, scale: f32) -> f32 {
-        if !self.offered {
-            return 0.0;
+    fn width(&self, _ui: &Ui, scale: f32, _control: usize) -> f32 {
+        ROW_PT * scale * BUTTON_SIDE_OF_TEXT
+    }
+
+    fn enabled(&self, row: usize, control: usize) -> bool {
+        self.pressable(row, control)
+    }
+
+    /// What the pointer is told — and it says **what happens**, not which key does it: this page's keys are
+    /// its two buttons and nothing else, so a tooltip naming one would name something that is not there.
+    fn tip(&self, row: usize, control: usize) -> Option<String> {
+        match self.action(control)? {
+            RowAction::Upload => Some(match self.states.get(row) {
+                Some(RowStrava::Uploaded(_)) => "This ride is already on Strava".to_string(),
+                Some(RowStrava::Uploading) => "Uploading this ride to Strava…".to_string(),
+                _ => "Uploads this ride to Strava".to_string(),
+            }),
+            RowAction::Delete => {
+                Some("Deletes this ride: its ride file, its record and its journal".to_string())
+            }
         }
-        Self::every_state()
-            .iter()
-            .map(|state| Self::measured(ui, state, ROW_PT * scale))
-            .fold(0.0, f32::max)
     }
 
     fn paint(
@@ -784,26 +835,27 @@ impl crate::ui::table::RowControls for UploadControl<'_> {
         painter: &egui::Painter,
         rect: egui::Rect,
         row: usize,
+        control: usize,
         hovered: bool,
         scale: f32,
     ) {
-        let Some(state) = self.states.get(row) else {
-            return;
-        };
-        let size = ROW_PT * scale;
-        let colour = crate::ui::style::GREY;
-        // The plate is what "you can press this" looks like, and only the state that offers something
-        // wears it: an upload in flight and a ride already on Strava are states, not buttons.
-        if *state == RowStrava::Open || *state == RowStrava::Uploading {
-            crate::ui::style::control_plate(painter, rect, hovered && *state == RowStrava::Open);
-        }
-        crate::ui::style::control_content(
+        use crate::ui::style::Plate;
+        let pressable = self.pressable(row, control);
+        crate::ui::style::control_plate(
             painter,
             rect,
-            Self::mark(state),
-            Self::label(state),
-            size,
-            colour,
+            match (pressable, hovered) {
+                (false, _) => Plate::Disabled,
+                (true, false) => Plate::Resting,
+                (true, true) => Plate::Hovered,
+            },
+        );
+        crate::ui::style::control_mark(
+            painter,
+            rect,
+            self.mark(row, control),
+            ROW_PT * scale,
+            self.colour(row, control),
         );
     }
 }
@@ -829,6 +881,7 @@ mod tests {
     use super::*;
     use crate::record::{RideMeta, RideSummary};
     use crate::ui::profile::PREVIEW;
+    use crate::ui::table::RowControls;
     use egui::{Event, Key, Rect, pos2, vec2};
 
     /// A config with a data directory of its own, emptied first, and that directory's `rides/`.
@@ -1004,6 +1057,81 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::default(),
         }
+    }
+
+    /// The square plates the rows' own buttons are drawn as: the app's radius **and** as wide as they are
+    /// tall. They are the only squares on this page — the foot's two buttons are broad and the row's own
+    /// plate has egui's own radius — so a test presses exactly what the app drew rather than a position it
+    /// worked out for itself.
+    fn buttons(shapes: &[egui::epaint::ClippedShape]) -> Vec<Rect> {
+        let mut found: Vec<Rect> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.corner_radius == egui::CornerRadius::same(6)
+                        && (rect.rect.width() - rect.rect.height()).abs() < 1.0 =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        // Left to right, top to bottom: the upload stands before the delete in a row.
+        found.sort_by(|a, b| {
+            a.center()
+                .y
+                .total_cmp(&b.center().y)
+                .then(a.center().x.total_cmp(&b.center().x))
+        });
+        found
+    }
+
+    /// Every drawn glyph of one pictogram, with the colour it was drawn in.
+    fn glyphs(
+        shapes: &[egui::epaint::ClippedShape],
+        icon: egui_material_icons::MaterialIcon,
+    ) -> Vec<(egui::Pos2, Color32)> {
+        texts(shapes)
+            .into_iter()
+            .filter(|text| text.galley.text() == icon.codepoint)
+            .map(|text| (text.pos, text.fallback_color))
+            .collect()
+    }
+
+    /// Press and release at one point, over three frames — the shape every click in these tests has.
+    fn click(
+        ctx: &egui::Context,
+        screen: &mut HistoryScreen,
+        config: &Config,
+        pickable: bool,
+        at: egui::Pos2,
+    ) -> HistoryAction {
+        let _ = frame(ctx, screen, config, pickable, vec![Event::PointerMoved(at)]);
+        let _ = frame(
+            ctx,
+            screen,
+            config,
+            pickable,
+            vec![Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        let (_, action) = frame(
+            ctx,
+            screen,
+            config,
+            pickable,
+            vec![Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+        );
+        action
     }
 
     fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::epaint::TextShape> {
@@ -1212,7 +1340,7 @@ mod tests {
         // the upload button at the end of a row wears that same plate, and counting it as a foot button
         // would let this guard pass while the real buttons were pushed out of the window.
         let plates_of = |shapes: &[egui::epaint::ClippedShape]| -> Vec<Rect> {
-            ["Choose", "Delete", "Back"]
+            ["Choose", "Back"]
                 .iter()
                 .map(|word| {
                     let text = texts(shapes)
@@ -1424,31 +1552,44 @@ mod tests {
         assert_eq!(screen.selected, 0, "clamped to the last row there is");
     }
 
-    /// **Deleting** is asked for, never done here: `d` — and the button beside *Choose* — hand the row's own
-    /// record and its own words back to the page that owns the archive, so the question can only be about
-    /// the ride the rider is pointing at. Inside a ride the same key is the resistance, and that list is a
-    /// look-up: nothing is asked for there.
+    /// **Deleting** is asked for, never done here: the row's own button hands the ride's own record and its
+    /// own words back to the page that owns the archive, so the question can only be about the ride the
+    /// rider is pointing at. Nothing else on this page deletes — not a key, not the foot — and inside a ride
+    /// the list is a look-up and carries no buttons at all.
     #[test]
     fn deleting_a_row_is_asked_for_with_the_rows_own_words() {
-        let (config, _) = two_rides("delete-key");
+        let (config, _) = two_rides("delete-button");
         let dir = config.data_dir().join("rides");
         let mut screen = HistoryScreen::new();
         screen.load(&config, &dir);
         let ctx = crate::ui::style::headless_context();
         let units = Units::from_name(&config.ui.units);
+
+        // Nothing asking on its own, and nothing that a key can ask for.
         let (_, action) = frame(&ctx, &mut screen, &config, true, vec![]);
         assert_eq!(
             action,
             HistoryAction::None,
             "an untouched list asks nothing"
         );
+        for pressed in [Key::D, Key::U, Key::Delete] {
+            let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(pressed)]);
+            assert_eq!(action, HistoryAction::None, "{pressed:?} asks nothing");
+        }
 
-        // The marker walks with the arrows, and the question is about the row he walked to.
-        let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(Key::ArrowDown)]);
-        assert_eq!(action, HistoryAction::None, "walking is not asking");
-        let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(Key::D)]);
+        // The **second** square of a row is the delete: the row's own button, pressed with the mouse.
+        let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
+        let squares = buttons(&shapes);
+        assert_eq!(squares.len(), 4, "two rides, two buttons each: {squares:?}");
+        assert!(
+            !texts(&shapes)
+                .iter()
+                .any(|text| text.galley.text() == "Delete"),
+            "and the foot no longer offers it"
+        );
+        let action = click(&ctx, &mut screen, &config, true, squares[3].center());
         let HistoryAction::Delete { sidecar, what } = action else {
-            panic!("d asks about the row under the marker: {action:?}");
+            panic!("the row's second button asks to delete: {action:?}");
         };
         assert_eq!(
             sidecar,
@@ -1465,107 +1606,28 @@ mod tests {
         );
         assert_eq!(screen.rows.len(), 2, "asking deletes nothing by itself");
 
-        // The mouse asks the same thing — a row that answers the pointer everywhere else has to here.
-        let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
-        let at = texts(&shapes)
-            .iter()
-            .find(|text| text.galley.text() == "Delete")
-            .map(|text| text.pos + vec2(4.0, 4.0))
-            .expect("the Delete button is drawn");
-        let _ = frame(
-            &ctx,
-            &mut screen,
-            &config,
-            true,
-            vec![Event::PointerMoved(at)],
-        );
-        let _ = frame(
-            &ctx,
-            &mut screen,
-            &config,
-            true,
-            vec![Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::default(),
-            }],
-        );
-        let (_, action) = frame(
-            &ctx,
-            &mut screen,
-            &config,
-            true,
-            vec![Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::default(),
-            }],
-        );
-        assert!(
-            matches!(action, HistoryAction::Delete { .. }),
-            "the button asks too: {action:?}"
-        );
-
-        // Inside a ride, `d` is the resistance and this page is a look-up.
-        let (_, action) = frame(&ctx, &mut screen, &config, false, vec![key(Key::D)]);
-        assert_eq!(
-            action,
-            HistoryAction::None,
-            "the ride view's list only reads"
-        );
+        // Inside a ride the same list carries neither button: `d` there is the resistance and the archive
+        // is not the ride's to change.
+        let (shapes, action) = frame(&ctx, &mut screen, &config, false, vec![]);
+        assert!(buttons(&shapes).is_empty(), "a look-up has no buttons");
+        assert_eq!(action, HistoryAction::None);
     }
 
-    /// The button at the end of a row asks about **that** ride, and a press on it is not a press on the
-    /// row: the row's own click would pick the route, and the rider pressed something else entirely.
+    /// The **first** square of a row is the upload, and it asks about *that* ride — while a press on the row
+    /// itself still picks it, because a button in a row is not the row.
     #[test]
-    fn the_button_at_the_end_of_a_row_asks_about_that_ride() {
+    fn the_upload_button_of_a_row_asks_about_that_ride() {
         let (config, _) = two_rides("upload");
         let dir = config.data_dir().join("rides");
         let mut screen = HistoryScreen::new();
         screen.load(&config, &dir);
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
-        let buttons: Vec<egui::epaint::TextShape> = texts(&shapes)
-            .into_iter()
-            .filter(|text| text.galley.text() == "Upload")
-            .collect();
-        assert_eq!(buttons.len(), 2, "every row offers its own upload");
-        // The newest ride is the first row, and its button is the one pressed.
-        let at = buttons[0].pos + vec2(4.0, 4.0);
+        let squares = buttons(&shapes);
+        assert_eq!(squares.len(), 4, "two rides, two buttons each");
 
-        let _ = frame(
-            &ctx,
-            &mut screen,
-            &config,
-            true,
-            vec![Event::PointerMoved(at)],
-        );
-        let _ = frame(
-            &ctx,
-            &mut screen,
-            &config,
-            true,
-            vec![Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::default(),
-            }],
-        );
-        let (_, action) = frame(
-            &ctx,
-            &mut screen,
-            &config,
-            true,
-            vec![Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::default(),
-            }],
-        );
+        // The newest ride is the first row, and its first square is the upload.
+        let action = click(&ctx, &mut screen, &config, true, squares[0].center());
         let HistoryAction::Upload {
             sidecar,
             tcx,
@@ -1592,41 +1654,10 @@ mod tests {
             "asking changes nothing in the archive"
         );
 
-        // The row itself still picks: the button is the right end of the row, not the row.
+        // The row itself still picks: a button in the row is not the row.
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
-        let row = plates(&shapes)[1].center().y;
-        let at = pos2(200.0, row);
-        let _ = frame(
-            &ctx,
-            &mut screen,
-            &config,
-            true,
-            vec![Event::PointerMoved(at)],
-        );
-        let _ = frame(
-            &ctx,
-            &mut screen,
-            &config,
-            true,
-            vec![Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::default(),
-            }],
-        );
-        let (_, action) = frame(
-            &ctx,
-            &mut screen,
-            &config,
-            true,
-            vec![Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::default(),
-            }],
-        );
+        let at = pos2(200.0, plates(&shapes)[1].center().y);
+        let action = click(&ctx, &mut screen, &config, true, at);
         assert_eq!(
             action,
             HistoryAction::None,
@@ -1635,10 +1666,11 @@ mod tests {
         assert_eq!(screen.selected, 1, "and it moved the marker to that row");
     }
 
-    /// A ride Strava already has offers **nothing to press** — and the key that asks is quiet about it too,
-    /// because a second upload of the same ride is what this is all about.
+    /// A ride Strava already has wears the **tick**, greyed, where its upload button was — and pressing it
+    /// does nothing, because a second upload of the same ride is exactly what this is all about. Its delete
+    /// is unaffected.
     #[test]
-    fn a_ride_that_is_already_on_strava_offers_no_button() {
+    fn a_ride_that_is_already_on_strava_offers_no_upload() {
         let (config, _) = two_rides("uploaded");
         let dir = config.data_dir().join("rides");
         let mut screen = HistoryScreen::new();
@@ -1654,44 +1686,176 @@ mod tests {
 
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
-        let all = texts(&shapes);
-        assert_eq!(
-            all.iter()
-                .filter(|text| text.galley.text() == "Upload")
-                .count(),
-            1,
-            "only the ride Strava does not have is offered"
+        let squares = buttons(&shapes);
+        assert_eq!(squares.len(), 4, "both buttons stand in every row");
+
+        // The mark says which is which: the tick over the ride Strava has, the upload glyph over the other.
+        let ticks = glyphs(&shapes, crate::ui::icons::OK);
+        assert_eq!(ticks.len(), 1, "exactly one ride wears the tick: {ticks:?}");
+        let uploads = glyphs(&shapes, crate::ui::icons::UPLOAD);
+        assert_eq!(uploads.len(), 1, "and one still offers the upload");
+        // Greyed: the tick is the quiet tone, not the app's button ink — and not the fault red either.
+        let (_, tick_colour) = ticks[0];
+        assert_ne!(
+            tick_colour,
+            crate::ui::style::GREY,
+            "the tick is greyed out"
         );
-        assert!(
-            all.iter().any(|text| text.galley.text() == "Uploaded"),
-            "and the other says what it is: {:?}",
-            all.iter()
-                .map(|text| text.galley.text())
-                .collect::<Vec<_>>()
+        assert_ne!(tick_colour, crate::ui::style::FAULT);
+        assert_eq!(
+            uploads[0].1,
+            crate::ui::style::GREY,
+            "while the one that still does something wears the control's own ink"
         );
 
-        // `u` asks nothing about it: the marker starts on the newest row, which is the uploaded one.
-        let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(Key::U)]);
+        // Pressing the greyed square asks nothing; the delete beside it still works.
+        let action = click(&ctx, &mut screen, &config, true, squares[0].center());
         assert_eq!(
             action,
             HistoryAction::None,
-            "the key does not upload what the list says is uploaded"
+            "a ride Strava has cannot be uploaded twice"
         );
-
-        // On the row that is not on Strava it asks, and names that ride.
-        let (_, _) = frame(&ctx, &mut screen, &config, true, vec![key(Key::ArrowDown)]);
-        let (_, action) = frame(&ctx, &mut screen, &config, true, vec![key(Key::U)]);
-        let HistoryAction::Upload { sidecar, .. } = action else {
-            panic!("the key asks about the row under the marker: {action:?}");
-        };
-        assert_eq!(sidecar, dir.join("ride-file.meta.json"));
+        let action = click(&ctx, &mut screen, &config, true, squares[1].center());
+        assert!(
+            matches!(action, HistoryAction::Delete { .. }),
+            "and its delete is untouched: {action:?}"
+        );
     }
 
-    /// The button's room is **reserved** in the row and not taken from it: with the offer switched off the
-    /// rows stand exactly where they stood, and no button is drawn. A button that pushed the columns around
-    /// would move the table every time one row changed state.
+    /// The two buttons of a row are **one square each, the same size**, standing in the two columns the
+    /// table reserves for them — and the delete is written in the colour a fault is written in.
     #[test]
-    fn the_button_does_not_move_the_rows() {
+    fn the_two_buttons_are_the_same_size_and_one_column_each() {
+        let (config, _) = two_rides("buttons");
+        let dir = config.data_dir().join("rides");
+        let mut screen = HistoryScreen::new();
+        screen.load(&config, &dir);
+        let ctx = crate::ui::style::headless_context();
+        let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
+        let squares = buttons(&shapes);
+        assert_eq!(squares.len(), 4);
+
+        let side = squares[0].width();
+        assert!(side > 12.0, "a button is a control, not a dot: {side} px");
+        for square in &squares {
+            assert!(
+                (square.width() - side).abs() < 0.5 && (square.height() - side).abs() < 0.5,
+                "every button is the same square: {square:?} against {side} px"
+            );
+        }
+        // Per row: side by side, an upload column and then a delete column, both inside the row's height.
+        let rows = plates(&shapes);
+        for (row, pair) in squares.chunks(2).enumerate() {
+            assert!(
+                pair[1].min.x > pair[0].max.x,
+                "the delete stands right of the upload: {pair:?}"
+            );
+            let row_rect = rows[row];
+            assert!(
+                row_rect.y_range().contains(pair[0].center().y)
+                    && row_rect.y_range().contains(pair[1].center().y),
+                "both stand in row {row}: {pair:?} against {row_rect:?}"
+            );
+        }
+        // The delete is red, the upload is not: the mark carries the action's colour.
+        let deletes = glyphs(&shapes, crate::ui::icons::DELETE);
+        assert_eq!(deletes.len(), 2, "one bin per row");
+        for (_, colour) in &deletes {
+            assert_eq!(
+                *colour,
+                crate::ui::style::FAULT,
+                "the delete is the fault red"
+            );
+        }
+        for (_, colour) in glyphs(&shapes, crate::ui::icons::UPLOAD) {
+            assert_ne!(
+                colour,
+                crate::ui::style::FAULT,
+                "the upload is not written in red"
+            );
+        }
+        // And the columns are named, above the squares they hold.
+        let headings = texts(&shapes);
+        for heading in ["upload", "delete"] {
+            assert!(
+                headings.iter().any(|text| text.galley.text() == heading),
+                "the column is labelled {heading:?}: {:?}",
+                headings
+                    .iter()
+                    .map(|text| text.galley.text())
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    /// What each button says it does — as **words**, from the thing that owns them.
+    ///
+    /// Not from the drawn frame: a tooltip is an interaction's answer and egui opens it only for a pointer
+    /// that rests, so its look belongs to the eye ([[rustbike-pitfalls]] Nr. 46). The words are a value, and
+    /// they are the half a test can hold.
+    #[test]
+    fn each_button_says_what_it_does() {
+        let states = [
+            RowStrava::Open,
+            RowStrava::Uploading,
+            RowStrava::Uploaded(Some(1)),
+        ];
+        let buttons = RowButtons {
+            states: &states,
+            actions: &[RowAction::Upload, RowAction::Delete],
+            fault: crate::ui::style::FAULT,
+            dim: Color32::GRAY,
+        };
+        assert_eq!(buttons.count(), 2);
+        assert_eq!(
+            buttons.tip(0, 0).as_deref(),
+            Some("Uploads this ride to Strava")
+        );
+        assert_eq!(
+            buttons.tip(1, 0).as_deref(),
+            Some("Uploading this ride to Strava…")
+        );
+        assert_eq!(
+            buttons.tip(2, 0).as_deref(),
+            Some("This ride is already on Strava")
+        );
+        for row in 0..3 {
+            assert_eq!(
+                buttons.tip(row, 1).as_deref(),
+                Some("Deletes this ride: its ride file, its record and its journal"),
+                "the delete says what goes, in every row"
+            );
+            assert!(buttons.enabled(row, 1), "and it can always be pressed");
+        }
+        assert!(
+            buttons.enabled(0, 0),
+            "a ride Strava has not seen can go up"
+        );
+        assert!(!buttons.enabled(1, 0), "one on its way already cannot");
+        assert!(
+            !buttons.enabled(2, 0),
+            "and one Strava has certainly cannot"
+        );
+
+        // A table without the upload — `[strava] enabled = false` — has one control, and it is the delete.
+        let only_delete = RowButtons {
+            states: &states,
+            actions: &[RowAction::Delete],
+            fault: crate::ui::style::FAULT,
+            dim: Color32::GRAY,
+        };
+        assert_eq!(only_delete.count(), 1);
+        assert_eq!(
+            only_delete.mark(0, 0).codepoint,
+            crate::ui::icons::DELETE.codepoint,
+            "the one control left is the delete"
+        );
+    }
+
+    /// The buttons' room is **reserved** in the row and not taken from it: with the upload switched off the
+    /// rows stand exactly where they stood, the upload column is gone and the delete is still there.
+    #[test]
+    fn the_buttons_do_not_move_the_rows() {
         let (mut config, _) = two_rides("room");
         let dir = config.data_dir().join("rides");
         let ctx = crate::ui::style::headless_context();
@@ -1702,9 +1866,10 @@ mod tests {
         assert!(
             texts(&shapes)
                 .iter()
-                .any(|text| text.galley.text() == "Upload"),
-            "the offer is there"
+                .any(|text| text.galley.text() == "upload"),
+            "the upload column is there"
         );
+        assert_eq!(buttons(&shapes).len(), 4);
         let with = plates(&shapes);
 
         config.strava.enabled = false;
@@ -1714,8 +1879,13 @@ mod tests {
         assert!(
             !texts(&shapes)
                 .iter()
-                .any(|text| text.galley.text() == "Upload"),
-            "switched off, nothing is offered"
+                .any(|text| text.galley.text() == "upload"),
+            "switched off, the upload column is gone"
+        );
+        assert_eq!(
+            buttons(&shapes).len(),
+            2,
+            "and the delete is still there — one square per row"
         );
         let without = plates(&shapes);
 
