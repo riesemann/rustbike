@@ -96,6 +96,10 @@ pub struct Session {
     sim_crr: f64,
     sim_cw: f64,
     last_hr: Option<u16>,
+    /// Whether the strap has said it has no contact with the skin. Kept so that the line about it is a
+    /// **state**, printed when it changes — the strap sends about a packet a second, and one note per packet
+    /// is 25 identical lines in 17 s (measured on his own ride's log).
+    contact_lost: bool,
     /// The most recent telemetry, for the next engine tick.
     inputs: Inputs,
     /// Condenses a press's repeat frames into one line (see [`RepeatLog`]).
@@ -164,6 +168,7 @@ impl Session {
             sim_crr: f64::from(config.trainer.sim.crr) / 10_000.0,
             sim_cw: f64::from(config.trainer.sim.cf_wind) / 100.0,
             last_hr: None,
+            contact_lost: false,
             inputs: Inputs::default(),
             repeats: RepeatLog::default(),
             controllers: Vec::new(),
@@ -597,10 +602,10 @@ impl Session {
                 out.push(SessionEvent::Telemetry(self.inputs));
             }
             Event::HeartRate(hr) => {
-                if hr.contact == Contact::NotDetected {
-                    out.push(SessionEvent::Note(
-                        "heart rate: the strap reports no contact".into(),
-                    ));
+                if let Some(note) =
+                    contact_note(hr.contact == Contact::NotDetected, &mut self.contact_lost)
+                {
+                    out.push(SessionEvent::Note(note.into()));
                 }
                 self.last_hr = Some(hr.bpm);
                 self.inputs.heart_rate_bpm = Some(hr.bpm);
@@ -730,6 +735,23 @@ const ASYNC_LOGGED: usize = 3;
 const CHANNEL_WATCH: Duration = Duration::from_secs(6);
 
 /// The key/value pairs of an `ASYNC` frame as one readable line.
+/// The line a strap's **contact** is worth: one per change, never one per packet.
+///
+/// A chest strap repeats "no contact" for as long as it is off the skin, and at a packet a second the log
+/// filled with the same sentence (25 lines in 17 s in his own ride). A state that does not change is not
+/// news — the same rule the note about a held-back output follows, in the other direction.
+fn contact_note(lost: bool, was_lost: &mut bool) -> Option<&'static str> {
+    if lost == *was_lost {
+        return None;
+    }
+    *was_lost = lost;
+    Some(if lost {
+        "heart rate: the strap reports no contact"
+    } else {
+        "heart rate: the strap reports contact again"
+    })
+}
+
 /// What to say when the strap the config pins is not in the scan.
 ///
 /// Naming only the address sends the rider looking for a bug: with a *second* strap on his chest the
@@ -946,6 +968,34 @@ mod tests {
             pinned.ends_with("is not in the scan - riding without one"),
             "the strap the config waits for is not the one to offer: {pinned}"
         );
+    }
+
+    /// The contact line is a **state**: it appears when the strap loses the skin and when it finds it again,
+    /// and never twice for the same state — however many packets arrive in between.
+    #[test]
+    fn the_strap_s_contact_is_reported_once_per_change() {
+        let mut was_lost = false;
+        assert_eq!(
+            contact_note(false, &mut was_lost),
+            None,
+            "contact was there"
+        );
+        assert_eq!(
+            contact_note(true, &mut was_lost),
+            Some("heart rate: the strap reports no contact")
+        );
+        for _ in 0..25 {
+            assert_eq!(
+                contact_note(true, &mut was_lost),
+                None,
+                "the same state is not news"
+            );
+        }
+        assert_eq!(
+            contact_note(false, &mut was_lost),
+            Some("heart rate: the strap reports contact again")
+        );
+        assert_eq!(contact_note(false, &mut was_lost), None);
     }
 
     #[test]
