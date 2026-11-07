@@ -54,6 +54,13 @@ pub fn view(view: View) -> MaterialIcon {
 /// The ride itself: **Start ride**, and the way into a route.
 pub const RIDE: MaterialIcon = icons::ICON_PLAY_ARROW;
 
+/// A ride's **picture**: what the row's picture square draws, and the card the export folder gets.
+///
+/// A photograph frame rather than an arrow out of a box: the square does not hand the file to another
+/// program (`upload`, `download`), it makes the picture — and the picture is also the thing the rider then
+/// drags onto Strava himself.
+pub const PICTURE: MaterialIcon = icons::ICON_IMAGE;
+
 /// Waking the hardware — and letting it go again. The same mark, struck through, so a button that
 /// changes its name does not change its meaning.
 pub const CONNECT: MaterialIcon = icons::ICON_BLUETOOTH;

@@ -700,9 +700,9 @@ impl StartScreen {
         }
     }
 
-    /// What Strava answered, in this screen's foot. A completed upload is a line and a fault is a fault, so
-    /// the two take the colours every other line on this screen takes.
-    pub fn report_upload(&mut self, text: String, is_fault: bool) {
+    /// What the list's own work answered, in this screen's foot — an upload, a picture, a delete. A finished
+    /// one is a line and a fault is a fault, so the two take the colours every other line on this screen takes.
+    pub fn report(&mut self, text: String, is_fault: bool) {
         if is_fault {
             self.complain(text);
         } else {
@@ -791,6 +791,7 @@ impl StartScreen {
         };
         let mut picked = None;
         let mut delete = None;
+        let mut picture: Option<(std::path::PathBuf, String)> = None;
         let mut upload: Option<(String, String, crate::strava::Job)> = None;
         match crate::ui::style::padded(ui, |ui| history.show(ui, &self.config, true)) {
             HistoryAction::None => {}
@@ -808,6 +809,12 @@ impl StartScreen {
             // one row of a table of identical-looking rows, so the box has to say *which* one goes.
             HistoryAction::Delete { sidecar, what } => {
                 delete = Some((sidecar, what));
+            }
+            // Drawing a ride's picture is **not** a question — nothing is changed and nothing leaves the
+            // machine — so the row's ask is carried out, below, as soon as the frame that asked for it is
+            // over (a box takes its keys out of the frame, but writing a file needs no box at all).
+            HistoryAction::Picture { sidecar, what } => {
+                picture = Some((sidecar, what));
             }
             // An upload is asked about too, and the question names the ride the same way the delete does.
             // The **job** is built here, from the row the rider pressed and the config as it stands, so the
@@ -853,6 +860,8 @@ impl StartScreen {
                 ),
                 Ask::Upload { job },
             ));
+        } else if let Some((sidecar, what)) = picture {
+            self.draw_picture(&sidecar, &what);
         } else if let Some(choice) = picked {
             self.take_route(choice);
         } else if leave {
@@ -873,6 +882,25 @@ impl StartScreen {
     /// A route that cannot be ridden is still not a ride: that is a line in the foot with the reason.
     fn start_asked(&mut self) -> StartAction {
         self.start()
+    }
+
+    /// Draw one ride's picture and show it where it landed.
+    ///
+    /// The card is written from the ride's own files ([`crate::card`]) and the file manager is then asked to
+    /// show it, **selected** — so the next gesture is a drag onto the activity's Media box on Strava, which is
+    /// the only way a picture gets there: the API takes no media. A file manager that will not open (no
+    /// desktop, a session without one) is not a failure of the picture: the line names the file anyway.
+    fn draw_picture(&mut self, sidecar: &std::path::Path, what: &str) {
+        match crate::card::write_for(&self.config, sidecar) {
+            Ok(path) => {
+                let mut text = format!("{what} - picture: {}", path.display());
+                if let Err(err) = crate::desktop::reveal(&path) {
+                    text.push_str(&format!(" (could not be shown: {err:#})"));
+                }
+                self.report(text, false);
+            }
+            Err(err) => self.report(format!("the picture could not be drawn: {err:#}"), true),
+        }
     }
 
     /// Delete one ride out of the archive, and read the list again.
@@ -3674,9 +3702,10 @@ mod tests {
             }],
         );
         let (_, output) = frame(&mut screen, vec![]);
-        // The row's own buttons: the square plates, left to right — the upload first, the delete after it.
+        // The row's own buttons: the square plates, left to right — the upload first, then the picture,
+        // then the delete.
         let squares = row_buttons(&output);
-        assert_eq!(squares.len(), 2, "one ride, two buttons: {squares:?}");
+        assert_eq!(squares.len(), 3, "one ride, three buttons: {squares:?}");
         let at = squares[0].center();
 
         let (_, _) = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
@@ -4135,7 +4164,8 @@ mod tests {
             "d is not a shortcut for the delete any more"
         );
         let output = frame(&mut screen, vec![]);
-        let at = row_buttons(&output)[1].center();
+        // The third square of the row is the delete (upload, picture, delete).
+        let at = row_buttons(&output)[2].center();
         let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
         let press = |pressed| {
             vec![egui::Event::PointerButton {
@@ -4169,7 +4199,8 @@ mod tests {
 
         // Asked again — the row's own button, since no key asks for it — and answered: the whole ride goes.
         let output = frame(&mut screen, vec![]);
-        let at2 = row_buttons(&output)[1].center();
+        // The delete again: the third square of the row (upload, picture, delete).
+        let at2 = row_buttons(&output)[2].center();
         let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at2)]);
         let _ = frame(
             &mut screen,
@@ -4204,6 +4235,127 @@ mod tests {
         assert!(says(&output, "deleted"), "the list reports the deletion");
         assert!(says(&output, "Elsewhere"), "naming the ride: it is gone");
         assert!(says(&output, "1 rides"), "and the caption counts one");
+    }
+
+    /// The row's **picture** square draws the ride's card and says where it landed — and it is **not** a
+    /// question: nothing is changed and nothing leaves the machine, so no box stands between the press and
+    /// the file. What the press does *not* do here is the launch under it (`crate::desktop` starts nothing
+    /// under a test), which is why this can be driven at all.
+    #[test]
+    fn the_picture_square_draws_the_card_of_that_ride() {
+        let (config, config_path, _library, _shelf) = scratch("history-picture");
+        let rides = config.data_dir().join("rides");
+        std::fs::create_dir_all(&rides).unwrap();
+        let stem = "ride-9";
+        let mut meta = crate::record::RideMeta::new(
+            "not-a-profile".into(),
+            Some("Somewhere".into()),
+            1_700_000_000.0,
+            1.0,
+            true,
+            1_200.0,
+            100.0,
+        );
+        meta.distance_m = 1_200.0;
+        meta.duration_s = 600.0;
+        std::fs::write(
+            rides.join(format!("{stem}.meta.json")),
+            serde_json::to_string(&meta).unwrap(),
+        )
+        .unwrap();
+        // A journal the card can be drawn from: five samples up a small hill.
+        let journal = (0..=4)
+            .map(|step| {
+                let gone = step as f64 / 4.0;
+                serde_json::json!({
+                    "wall_s": gone * 600.0,
+                    "elapsed_s": gone * 600.0,
+                    "distance_m": gone * 1_200.0,
+                    "lat": null,
+                    "lon": null,
+                    "elevation_m": 100.0 + gone * 50.0,
+                    "gradient_real_pct": 3.0,
+                    "gradient_ridden_pct": 3.0,
+                    "speed_kmh": 24.0,
+                    "power_w": 200,
+                    "cadence_rpm": 85.0,
+                    "heart_rate_bpm": 140,
+                    "paused": false
+                })
+                .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(rides.join(format!("{stem}.jsonl")), journal).unwrap();
+
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let _ = frame(&mut screen, key(egui::Key::H));
+        let output = frame(&mut screen, vec![]);
+        let squares = row_buttons(&output);
+        assert_eq!(squares.len(), 3, "one ride, three buttons: {squares:?}");
+
+        // The middle square is the picture (upload, picture, delete).
+        let at = squares[1].center();
+        let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            let _ = frame(
+                &mut screen,
+                vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                }],
+            );
+        }
+        assert!(
+            screen.dialog.is_none(),
+            "a picture is drawn, not asked about"
+        );
+        let path = config.export_dir().join(format!("{stem}.png"));
+        assert!(path.exists(), "the card is at {}", path.display());
+        let image = image::open(&path).expect("a readable PNG");
+        assert_eq!(
+            (image.width(), image.height()),
+            (crate::card::WIDTH, crate::card::HEIGHT),
+            "the card's own size"
+        );
+
+        // And the line in the foot says which ride it was, and where the file is.
+        let _ = frame(&mut screen, vec![]);
+        assert!(
+            screen
+                .status
+                .as_deref()
+                .is_some_and(|line| line.contains("Somewhere") && line.contains("picture")),
+            "status: {:?}",
+            screen.status
+        );
     }
 
     /// Saving on the settings page answers in a **box** — the file's path, and what was written into it —

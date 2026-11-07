@@ -3383,9 +3383,9 @@ impl Root {
         };
         for word in uploader.poll() {
             match word {
-                crate::strava::Word::Saying(text) => self.start.report_upload(text, false),
+                crate::strava::Word::Saying(text) => self.start.report(text, false),
                 crate::strava::Word::Authorized => {
-                    self.start.report_upload(
+                    self.start.report(
                         "Strava is connected - the token stays on this machine".to_string(),
                         false,
                     );
@@ -3419,7 +3419,7 @@ impl Root {
                         }
                     };
                     if duplicate {
-                        self.start.report_upload(
+                        self.start.report(
                             format!("{name} is already on Strava - nothing was uploaded{picture}"),
                             false,
                         );
@@ -3428,7 +3428,7 @@ impl Root {
                             Some(id) => format!("{name} is on Strava (activity {id})"),
                             None => format!("{name} is on Strava"),
                         };
-                        self.start.report_upload(format!("{text}{picture}"), false);
+                        self.start.report(format!("{text}{picture}"), false);
                     }
                     match crate::history::mark_uploaded(
                         &sidecar,
@@ -3436,7 +3436,7 @@ impl Root {
                         crate::strava::now_unix() as f64,
                     ) {
                         Ok(()) => self.start.reload_history(),
-                        Err(err) => self.start.report_upload(
+                        Err(err) => self.start.report(
                             format!(
                                 "the ride is on Strava, but the note could not be written: {err:#}"
                             ),
@@ -3452,7 +3452,7 @@ impl Root {
                     if let Some(crate::strava::Job::Upload { sidecar, .. }) = &job {
                         self.start.uploading(sidecar, false);
                     }
-                    self.start.report_upload(reason.clone(), true);
+                    self.start.report(reason.clone(), true);
                     if needs_authorize {
                         // The ride he wanted goes in first, so the yes in the browser is followed by the
                         // upload he asked for instead of leaving him to find the row again.

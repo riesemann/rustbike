@@ -673,7 +673,7 @@ fn authorize(client: &Client, say: &mut dyn FnMut(Word)) {
         say(Word::Saying(
             "waiting for the browser - allow rustbike on Strava's page".to_string(),
         ));
-        if let Err(err) = open_browser(&url) {
+        if let Err(err) = crate::desktop::open_url(&url) {
             return Err(Problem::Failed(format!(
                 "{err:#} - open this address in a browser yourself: {url}"
             )));
@@ -985,27 +985,6 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .http_status_as_error(false)
         .build()
         .new_agent()
-}
-
-/// Hand an address to the desktop's own opener.
-fn open_browser(url: &str) -> Result<()> {
-    #[cfg(target_os = "linux")]
-    let mut command = std::process::Command::new("xdg-open");
-    #[cfg(target_os = "macos")]
-    let mut command = std::process::Command::new("open");
-    #[cfg(target_os = "windows")]
-    let mut command = {
-        let mut command = std::process::Command::new("cmd");
-        command.args(["/C", "start", ""]);
-        command
-    };
-    command
-        .arg(url)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .with_context(|| "cannot open a browser")?;
-    Ok(())
 }
 
 #[cfg(test)]

@@ -47,6 +47,17 @@ pub enum HistoryAction {
         sidecar: PathBuf,
         what: String,
     },
+    /// Draw one ride's picture and show it where it landed.
+    ///
+    /// The row's own control asks for it, and — unlike the delete and the upload — it is **not a question**:
+    /// nothing is changed and nothing leaves the machine, so asking would be a box for a file being written
+    /// into the rider's own export folder. The list still does not write it itself: the file belongs to the
+    /// ride's own files and the config's folders, which is the page's, so the ask travels on with the sidecar
+    /// it is drawn from and the words the row shows.
+    Picture {
+        sidecar: PathBuf,
+        what: String,
+    },
     /// Hand one ride to Strava.
     ///
     /// Asked for by the row's own control, and a question before it is an action like the delete: the box
@@ -148,6 +159,7 @@ const COLUMNS: [Column; 9] = [
 /// heading says what the square below it does, and the square is one pictogram with its meaning in a
 /// tooltip — a word beside it made the row's own button heavier than the row.
 const UPLOAD_COLUMN: Column = table::action("upload");
+const PICTURE_COLUMN: Column = table::action("picture");
 const DELETE_COLUMN: Column = table::action("delete");
 
 /// The column the standing is written in — the one cell that carries a colour of its own.
@@ -382,6 +394,15 @@ impl HistoryScreen {
     ///
     /// Only a ride that is **not** on Strava and **not** already on its way gets one: the control of such a
     /// row is not a button, and a key that acted anyway would upload what the list says is uploaded.
+    /// The picture of the ride the marker is on: what to draw it from, and the words the row shows.
+    fn picture_action(&self) -> Option<HistoryAction> {
+        let row = self.rows.get(self.selected)?;
+        Some(HistoryAction::Picture {
+            sidecar: row.sidecar.clone(),
+            what: row.describe(),
+        })
+    }
+
     fn upload_action(&self) -> Option<HistoryAction> {
         let row = self.rows.get(self.selected)?;
         let state = self.state_of(row);
@@ -653,6 +674,10 @@ impl HistoryScreen {
             actions.push(RowAction::Upload);
         }
         if pickable {
+            // The picture needs no Strava and no account: it is drawn from the ride's own files. It is here
+            // — and only here — because the archive is the page's to work on, exactly like its two
+            // neighbours.
+            actions.push(RowAction::Picture);
             actions.push(RowAction::Delete);
         }
         let mut columns: Vec<Column> = COLUMNS.to_vec();
@@ -685,6 +710,7 @@ impl HistoryScreen {
             self.selected = row;
             if let Some(asked) = actions.get(control).and_then(|action| match action {
                 RowAction::Upload => self.upload_action(),
+                RowAction::Picture => self.picture_action(),
                 RowAction::Delete => Some(self.delete_action()),
             }) {
                 action = asked;
@@ -723,6 +749,7 @@ impl HistoryScreen {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowAction {
     Upload,
+    Picture,
     Delete,
 }
 
@@ -731,6 +758,7 @@ impl RowAction {
     fn column(self) -> Column {
         match self {
             RowAction::Upload => UPLOAD_COLUMN,
+            RowAction::Picture => PICTURE_COLUMN,
             RowAction::Delete => DELETE_COLUMN,
         }
     }
@@ -773,7 +801,9 @@ impl RowButtons<'_> {
     fn pressable(&self, row: usize, control: usize) -> bool {
         match self.action(control) {
             Some(RowAction::Upload) => self.states.get(row) == Some(&RowStrava::Open),
-            Some(RowAction::Delete) => true,
+            // The picture is drawn from the ride's own files whatever Strava knows about it — before an
+            // upload as much as after — and the delete asks before it acts, so both are always offered.
+            Some(RowAction::Picture) | Some(RowAction::Delete) => true,
             None => false,
         }
     }
@@ -786,6 +816,7 @@ impl RowButtons<'_> {
                 Some(RowStrava::Uploaded(_)) => crate::ui::icons::OK,
                 _ => crate::ui::icons::UPLOAD,
             },
+            Some(RowAction::Picture) => crate::ui::icons::PICTURE,
             _ => crate::ui::icons::DELETE,
         }
     }
@@ -824,6 +855,10 @@ impl crate::ui::table::RowControls for RowButtons<'_> {
                 Some(RowStrava::Uploading) => "Uploading this ride to Strava…".to_string(),
                 _ => "Uploads this ride to Strava".to_string(),
             }),
+            RowAction::Picture => Some(
+                "Draws this ride's picture and shows it in the file manager - drag it onto the activity on Strava"
+                    .to_string(),
+            ),
             RowAction::Delete => {
                 Some("Deletes this ride: its ride file, its record and its journal".to_string())
             }
@@ -1087,6 +1122,20 @@ mod tests {
     }
 
     /// Every drawn glyph of one pictogram, with the colour it was drawn in.
+    /// The control a mark stands in.
+    ///
+    /// A glyph is drawn **inside** its square, so the square that contains it is the button it belongs to —
+    /// which is how a test names a button by **what it draws** instead of by a position in a list of
+    /// controls ([[rustbike-pitfalls]] Nr. 68: with three controls in a row, an index is a second answer to
+    /// which one it is).
+    fn square_of(squares: &[Rect], mark: egui::Pos2) -> Rect {
+        squares
+            .iter()
+            .copied()
+            .find(|square| square.contains(mark))
+            .unwrap_or_else(|| panic!("no square holds the mark at {mark:?}: {squares:?}"))
+    }
+
     fn glyphs(
         shapes: &[egui::epaint::ClippedShape],
         icon: egui_material_icons::MaterialIcon,
@@ -1580,14 +1629,28 @@ mod tests {
         // The **second** square of a row is the delete: the row's own button, pressed with the mouse.
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let squares = buttons(&shapes);
-        assert_eq!(squares.len(), 4, "two rides, two buttons each: {squares:?}");
+        assert_eq!(
+            squares.len(),
+            6,
+            "two rides, three buttons each: {squares:?}"
+        );
         assert!(
             !texts(&shapes)
                 .iter()
                 .any(|text| text.galley.text() == "Delete"),
             "and the foot no longer offers it"
         );
-        let action = click(&ctx, &mut screen, &config, true, squares[3].center());
+        // The delete is found by its **mark** and not by a position: with three controls in a row the index
+        // of "the one that deletes" is a second answer to which square it is ([[rustbike-pitfalls]] Nr. 68).
+        let bins = glyphs(&shapes, crate::ui::icons::DELETE);
+        assert_eq!(bins.len(), 2, "one bin per row");
+        let action = click(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            square_of(&squares, bins[1].0).center(),
+        );
         let HistoryAction::Delete { sidecar, what } = action else {
             panic!("the row's second button asks to delete: {action:?}");
         };
@@ -1624,7 +1687,7 @@ mod tests {
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let squares = buttons(&shapes);
-        assert_eq!(squares.len(), 4, "two rides, two buttons each");
+        assert_eq!(squares.len(), 6, "two rides, three buttons each");
 
         // The newest ride is the first row, and its first square is the upload.
         let action = click(&ctx, &mut screen, &config, true, squares[0].center());
@@ -1687,7 +1750,7 @@ mod tests {
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let squares = buttons(&shapes);
-        assert_eq!(squares.len(), 4, "both buttons stand in every row");
+        assert_eq!(squares.len(), 6, "all three buttons stand in every row");
 
         // The mark says which is which: the tick over the ride Strava has, the upload glyph over the other.
         let ticks = glyphs(&shapes, crate::ui::icons::OK);
@@ -1715,17 +1778,53 @@ mod tests {
             HistoryAction::None,
             "a ride Strava has cannot be uploaded twice"
         );
-        let action = click(&ctx, &mut screen, &config, true, squares[1].center());
+        let bins = glyphs(&shapes, crate::ui::icons::DELETE);
+        let action = click(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            square_of(&squares, bins[0].0).center(),
+        );
         assert!(
             matches!(action, HistoryAction::Delete { .. }),
             "and its delete is untouched: {action:?}"
         );
+
+        // The picture beside them is the one control that does not care what Strava knows: it is drawn from
+        // the ride's own files, so it is offered for a ride Strava has just as much as for one it has not.
+        let pictures = glyphs(&shapes, crate::ui::icons::PICTURE);
+        assert_eq!(pictures.len(), 2, "a picture square in every row");
+        let action = click(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            square_of(&squares, pictures[0].0).center(),
+        );
+        let HistoryAction::Picture { sidecar, what } = action else {
+            panic!("the picture square asks for the ride's picture: {action:?}");
+        };
+        assert_eq!(
+            sidecar,
+            dir.join("ride-flat.meta.json"),
+            "the ride of the row it stands in"
+        );
+        assert!(
+            what.contains("Flat"),
+            "in the row's own words — the first row is the built-in session: {what}"
+        );
+        assert_eq!(
+            pictures[0].1,
+            crate::ui::style::GREY,
+            "and it is written like the app's own controls, in the grey the upload wears"
+        );
     }
 
-    /// The two buttons of a row are **one square each, the same size**, standing in the two columns the
-    /// table reserves for them — and the delete is written in the colour a fault is written in.
+    /// The buttons of a row are **one square each, the same size**, standing in the columns the table
+    /// reserves for them — and the delete is written in the colour a fault is written in.
     #[test]
-    fn the_two_buttons_are_the_same_size_and_one_column_each() {
+    fn the_buttons_are_the_same_size_and_one_column_each() {
         let (config, _) = two_rides("buttons");
         let dir = config.data_dir().join("rides");
         let mut screen = HistoryScreen::new();
@@ -1733,7 +1832,7 @@ mod tests {
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let squares = buttons(&shapes);
-        assert_eq!(squares.len(), 4);
+        assert_eq!(squares.len(), 6);
 
         let side = squares[0].width();
         assert!(side > 12.0, "a button is a control, not a dot: {side} px");
@@ -1743,18 +1842,19 @@ mod tests {
                 "every button is the same square: {square:?} against {side} px"
             );
         }
-        // Per row: side by side, an upload column and then a delete column, both inside the row's height.
+        // Per row: side by side, an upload column, the picture and then the delete, all inside the row's
+        // height — the same order the rider reads them in.
         let rows = plates(&shapes);
-        for (row, pair) in squares.chunks(2).enumerate() {
+        for (row, trio) in squares.chunks(3).enumerate() {
             assert!(
-                pair[1].min.x > pair[0].max.x,
-                "the delete stands right of the upload: {pair:?}"
+                trio[0].max.x < trio[1].min.x && trio[1].max.x < trio[2].min.x,
+                "upload, picture, delete — left to right: {trio:?}"
             );
             let row_rect = rows[row];
             assert!(
-                row_rect.y_range().contains(pair[0].center().y)
-                    && row_rect.y_range().contains(pair[1].center().y),
-                "both stand in row {row}: {pair:?} against {row_rect:?}"
+                trio.iter()
+                    .all(|square| row_rect.y_range().contains(square.center().y)),
+                "all three stand in row {row}: {trio:?} against {row_rect:?}"
             );
         }
         // The delete is red, the upload is not: the mark carries the action's colour.
@@ -1802,11 +1902,11 @@ mod tests {
         ];
         let buttons = RowButtons {
             states: &states,
-            actions: &[RowAction::Upload, RowAction::Delete],
+            actions: &[RowAction::Upload, RowAction::Picture, RowAction::Delete],
             fault: crate::ui::style::FAULT,
             dim: Color32::GRAY,
         };
-        assert_eq!(buttons.count(), 2);
+        assert_eq!(buttons.count(), 3);
         assert_eq!(
             buttons.tip(0, 0).as_deref(),
             Some("Uploads this ride to Strava")
@@ -1822,10 +1922,21 @@ mod tests {
         for row in 0..3 {
             assert_eq!(
                 buttons.tip(row, 1).as_deref(),
+                Some(
+                    "Draws this ride's picture and shows it in the file manager - drag it onto the activity on Strava"
+                ),
+                "the picture says what it draws and where it goes, in every row"
+            );
+            assert!(
+                buttons.enabled(row, 1),
+                "and it can be pressed whatever Strava knows about the ride"
+            );
+            assert_eq!(
+                buttons.tip(row, 2).as_deref(),
                 Some("Deletes this ride: its ride file, its record and its journal"),
                 "the delete says what goes, in every row"
             );
-            assert!(buttons.enabled(row, 1), "and it can always be pressed");
+            assert!(buttons.enabled(row, 2), "and it can always be pressed");
         }
         assert!(
             buttons.enabled(0, 0),
@@ -1840,15 +1951,20 @@ mod tests {
         // A table without the upload — `[strava] enabled = false` — has one control, and it is the delete.
         let only_delete = RowButtons {
             states: &states,
-            actions: &[RowAction::Delete],
+            actions: &[RowAction::Picture, RowAction::Delete],
             fault: crate::ui::style::FAULT,
             dim: Color32::GRAY,
         };
-        assert_eq!(only_delete.count(), 1);
+        assert_eq!(only_delete.count(), 2);
         assert_eq!(
             only_delete.mark(0, 0).codepoint,
+            crate::ui::icons::PICTURE.codepoint,
+            "with the upload switched off, the picture comes first"
+        );
+        assert_eq!(
+            only_delete.mark(0, 1).codepoint,
             crate::ui::icons::DELETE.codepoint,
-            "the one control left is the delete"
+            "and the bin is still the last thing in the row"
         );
     }
 
@@ -1863,13 +1979,15 @@ mod tests {
         let mut offered = HistoryScreen::new();
         offered.load(&config, &dir);
         let (shapes, _) = frame(&ctx, &mut offered, &config, true, vec![]);
-        assert!(
-            texts(&shapes)
-                .iter()
-                .any(|text| text.galley.text() == "upload"),
-            "the upload column is there"
-        );
-        assert_eq!(buttons(&shapes).len(), 4);
+        for heading in ["upload", "picture", "delete"] {
+            assert!(
+                texts(&shapes)
+                    .iter()
+                    .any(|text| text.galley.text() == heading),
+                "the {heading} column is there"
+            );
+        }
+        assert_eq!(buttons(&shapes).len(), 6);
         let with = plates(&shapes);
 
         config.strava.enabled = false;
@@ -1882,10 +2000,18 @@ mod tests {
                 .any(|text| text.galley.text() == "upload"),
             "switched off, the upload column is gone"
         );
+        for heading in ["picture", "delete"] {
+            assert!(
+                texts(&shapes)
+                    .iter()
+                    .any(|text| text.galley.text() == heading),
+                "but the {heading} column stays — the picture needs no Strava"
+            );
+        }
         assert_eq!(
             buttons(&shapes).len(),
-            2,
-            "and the delete is still there — one square per row"
+            4,
+            "and the picture and the delete are still there — the picture needs no Strava either"
         );
         let without = plates(&shapes);
 
