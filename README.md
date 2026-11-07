@@ -690,7 +690,7 @@ surface and difficulty it is ridden with are the ones the home screen is showing
 other route picked there. Inside a ride (`h` in the keys above) the list is read and not
 picked: `enter` there would mean ending the ride in progress.
 
-**Every row ends in two squares** — an **upload** and a **delete**, one in each of the two columns the
+**Every row ends in three squares** — an **upload**, a **picture** and a **delete**, one in each of the columns the
 table reserves for them (headings `upload` and `delete`, and both squares the same size). Each is a single
 pictogram: an earlier version carried the word beside it, and the button came out heavier than the row it
 belongs to; the word lives in the heading above and in the **tooltip**, which says what happens rather than
@@ -713,7 +713,12 @@ not the ride's to change.
 before it acts, like the delete beside it, and the box names the ride and says what the activity will be
 called. A ride Strava already has wears the **tick**, greyed out, where its upload button was — the whole
 point of the feature is that a ride is not handed over twice — and a ride on its way is greyed as well.
-The two squares are the app's only per-row controls, which is why they are painted into the row instead of
+The **picture** square between them draws the ride's card and shows it in the file manager, selected — ready
+to be dragged onto the activity on Strava, which is the only way a picture gets there (the API takes no
+media): see [A ride's card](docs/card.md). It is the one per-row control that needs no Strava at all, and the
+only one that asks nothing, because nothing is changed and nothing leaves the machine.
+
+The three squares are the app's only per-row controls, which is why they are painted into the row instead of
 being laid out as widgets, and why they stand in columns of their own: see the paragraph above.
 
 The permission is asked for once and is **`activity:write` alone** (`src/strava.rs`, `SCOPE`): the app never

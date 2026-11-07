@@ -82,8 +82,10 @@ Five things, in this order — each one is what the app tells you if it is that:
    has to be listening on it, and the callback **domain** must be `127.0.0.1` in your API application.
 
 6. **Where is the picture?** It is **not** on Strava, and it cannot be: the public API takes no media, so the
-   app draws the card as a file (the foot names it after an upload, `--card <ride>` draws it any time) and you
-   drag it onto the activity yourself. See [A ride's card](card.md).
+   app draws the card as a file — the **picture square** in the ride's row does it and shows the file in your
+   file manager, `--card <ride>` does it without a window, and after an upload the foot names the file it
+   wrote — and you drag it onto the activity yourself (activity → pencil → the **Media** box → drag → Save).
+   See [A ride's card](card.md).
 
 Neither the unit nor the type is configurable: a TCX saying `Sport="Biking"` becomes a ride, and the upload
 always marks the activity as **ridden on a trainer** (there is no switch for it, and no field for the activity

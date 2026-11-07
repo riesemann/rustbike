@@ -37,7 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carries the activity file and nothing else, and pictures are behind the partner API — so the app draws the
   card and the rider hangs it on the activity by hand. The renderer is a pure function over a ride's own
   values (sidecar for the numbers, journal for the profile), testable without a window: a test renders a card
-  and holds its pixels, and the layout is checked against the face it is set in.
+  and holds its pixels, and the layout is checked against the face it is set in. **The row draws it too**: a
+  third square, between the upload and the delete, writes the card and shows it in the file manager —
+  *selected*, so the next gesture is a drag onto the activity's Media box on Strava. It is the one per-row
+  control that needs no Strava (the card comes from the ride's own files) and the only one that asks nothing
+  (nothing is changed, nothing leaves the machine); under a test run no window is opened by it, so the suite
+  can drive it.
 
 ### Changed
 

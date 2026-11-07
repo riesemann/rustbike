@@ -4,6 +4,10 @@ Every ride in the archive can have a **picture of itself**: the mark, the ride's
 profile, drawn by the app as a PNG. It is written beside the ride's export, and you hang it on the activity on
 Strava **by hand**.
 
+**The quick way:** the **picture square** in the ride's row (`h` for the ride list) writes the card and shows
+it in your file manager, **selected** — so the next gesture is a drag onto the activity. It needs no Strava and
+no account, and it asks nothing: nothing is changed and nothing leaves the machine.
+
     cargo run -- --card ride-1794074007
 
 That prints the path it wrote. The ride may be named by its stem or by any of its three files
@@ -47,10 +51,18 @@ From the ride's own files, nothing is recomputed: the numbers from the sidecar, 
 the ride was recorded through. The units are `[ui] units`'s, so the picture and the screens say the same thing
 about the same ride — and a card is written **only** from a finished ride, the way the list is.
 
+## Getting it onto the activity
+
+Strava's own steps for the website — from their support article *"How do I Add Videos and Photos to my
+Activity?"*: open the activity, pick the **pencil** (Edit Activity), and in the **Media** box at the bottom
+either choose the file or **drag it in** — then *Save* in the top right. There is no way to fill that box from
+outside the browser, so the drag (or the file dialog) is the last gesture whatever the app does, and what the
+app does is make the file easy to grab.
+
 ## When it is written
 
-* whenever you ask for it: `--card <ride>`, which needs no window at all — that is also how you look the
-  picture over **before** anything is uploaded;
+* whenever you ask for it: the **picture square in the ride's row**, or `--card <ride>`, which needs no window
+  at all — that is also how you look the picture over **before** anything is uploaded;
 * after an upload that Strava accepted (or answered as `duplicate`), the card is drawn and the line in the
   foot names the file. That is best effort: an upload that worked is not undone by a card that did not — the
   line then says *the picture could not be drawn* and the reason goes to the terminal the app was started

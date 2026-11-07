@@ -32,6 +32,7 @@ from the built-in profile when the ride was one, otherwise from the ride's own r
 | double click, `enter` | take that route |
 | the *Choose* button | the same, for the row the cursor is on |
 | the row's own **upload** square | upload that ride to Strava — it asks first |
+| the row's own **picture** square | draw that ride's card and show it in the file manager |
 | the row's own **delete** square | delete that ride — it asks first |
 | `esc` | back where you came from |
 
@@ -41,7 +42,8 @@ way to a route, beside the two pickers, and picking a route and starting one are
 wherever the route came from. A row picks the same route, not the same day: the ride starts from the
 beginning.
 
-**Every row ends in two squares** — an **upload** and a **delete**, each in a column of its own, with the
+**Every row ends in three squares** — an **upload**, a **picture** and a **delete**, each in a column of its
+own, with the
 heading above it saying which is which. Each is one pictogram and nothing else: a word beside it made the
 row's own button heavier than the row it belongs to, so what it does is in its **tooltip**. **Neither has a
 keyboard shortcut**: the two things that act on a single row are pressed on that row.
@@ -59,6 +61,13 @@ by you alone). The upload itself is a request in the background — the list can
 while it runs — and the row is marked as uploaded only when Strava has confirmed the file became an
 activity, so an upload that fails leaves the ride exactly as it was and can simply be done again. See
 [Configuration](../configuration.md#strava-uploading-a-ride) for the two values you have to enter yourself.
+
+**The picture of a ride is drawn from the row too**, with the square between the two: it writes the card
+(see [A ride's card](../card.md)) into the export folder and shows it in the file manager, **selected**, so the
+next gesture is a drag onto the activity on Strava — which is the only way a picture gets there, because the
+API takes no media. Unlike its two neighbours it **asks nothing**: nothing is changed and nothing leaves the
+machine. And unlike the upload it needs no Strava and no account at all — it is drawn from the ride's own
+files, so it is offered before an upload as much as after one.
 
 **A ride can be deleted here**, on the row the cursor is on, with the row's own delete square.
 It is asked before it is done: the box names the ride in the row's own words
