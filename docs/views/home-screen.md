@@ -65,10 +65,10 @@ and the view, start**.
   trainer stays awake, the handshake is not repeated, and the remote never lets go of its keys — the next
   route is one press away instead of a second connection. A ride that ended *because* the link went hands
   back nothing, and the column honestly says *nothing connected yet* again.
-* **Connect** (`o`, and the button beside *Start ride* — a filled `Secondary` plate, because it is an
-  action and not the way out of a screen) — the rider decides **when** the hardware is woken. Picking a
-  route does *not* connect: the trainer may be paired to the Wahoo app and the remote to a phone, so a
-  highlight on a row has no business taking them.
+* **Connect** (`o`, and the button in the connection column on the right, under the device rows — a
+  filled `Secondary` plate, because it is an action and not the way out of a screen) — the rider decides
+  **when** the hardware is woken. Picking a route does *not* connect: the trainer may be paired to the
+  Wahoo app and the remote to a phone, so a highlight on a row has no business taking them.
   It takes the **remote as well**: its reader holds the device exclusively, so from this moment the
   desktop stops seeing its keys (see [`[devices]`](../configuration.md#devices-the-handlebar-remote)).
   Starting that reader only with the ride meant the volume keys stayed with the system while the rider
@@ -76,10 +76,11 @@ and the view, start**.
   reads *Disconnect* and gives both back.
   A route given on the command line (`rustbike route.gpx`) connects on its way into the ride, because
   there is no screen to press it on.
-* **The foot reads in the order a rider acts**: **Connect** first, then the verdict (*ready*, with the
-  green tick, or *waiting for the trainer*), and **Start ride** last — and the Start button **only exists
-  once the hardware is really in**. A button that stands there while the trainer is missing is an
-  invitation to a ride that cannot happen. `Enter` refuses the same way and says why in the log. A rider
+* **The foot reads in the order a rider acts**: **Start ride** (the amber button, `enter`) — which exists
+  only once the hardware is in — and at the right end what is about the *app* rather than about this ride:
+  **Config** and
+  **Quit**. The hardware has its own column (see above): *Connect* is there, under the rows it opens, with
+  the verdict — so the foot no longer has to say "waiting for the trainer" twice. A rider
   who knows what they are doing is never blocked by a missing strap: the strap is not the trainer, and
   the column says which one is missing.
 * **Surface** — which surface the ride is ridden on: **street**, **gravel** or **mtb** (`1`/`2`/`3`; the
@@ -99,9 +100,9 @@ and the view, start**.
   out to its vanishing point with the sun on the horizon** for the arcade, and the **glider's own triangle**
   for the glider.
 * **Difficulty** — `+` and `-` scale the route's gradient before it is sent to the trainer.
-* **The foot**: reading left to right, **Connect**, then the verdict (*ready* / *waiting for the
-  trainer*), then **Start ride** (the amber button, `enter`) — which exists only while the hardware is
-  in — and at the right end what is about the *app* rather than about this ride: **Config** and
+* **The foot**: reading left to right, **Start ride** (the amber button, `enter`) — which exists only
+  while the hardware is in — and at the right end what is about the *app* rather than about this ride:
+  **Config** and
   **Quit**. The page's own controls live down here, as on every other page. Each of them answers to a key
   too, and that key is in the button's *tooltip* rather than in its label: a label says what a button does.
 * Under them: **only the status** — the one line that answers what the *app* did (an import that copied

@@ -158,6 +158,13 @@ on the home screen and lives through the whole ride, so the desktop stops seeing
 (and gets them back on *Disconnect*). A key the config does not name is reported in the log — *pressed
 key 163 - no gear is on that key* — which is how the buttons are learned in the first place.
 
+**A remote that comes back on a new node is picked up again.** The event number is not stable across a
+Bluetooth drop and reconnect, so a reader that was opened once would keep reading a handle that no longer
+exists — silently, while the row still said *shifter*. It notices the end of its file now, says
+`remote: … went away (the device was re-created?) - looking for it again`, and looks the device up again by
+name (every two seconds at most, and the home screen repeats the search every five while Connect is up). No
+restart is needed, and a lost reader keeps its name in the row but loses the tick.
+
 **Naming a remote turns the shells' own hunt off.** The app scans again by itself (three tries, ten
 seconds apart, only while nobody is pedalling) when no shifter has reported in — that is how a Click v2
 gets caught, since it sleeps until a paddle is tapped — but every one of those scans tears the running

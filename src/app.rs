@@ -4650,6 +4650,9 @@ mod tests {
         rects: Vec<egui::epaint::RectShape>,
         /// Every line the frame drew — a playhead, a road's edge, a table's rule.
         segments: Vec<(egui::Pos2, egui::Pos2, egui::Stroke)>,
+        /// Every piece of writing, as the box it takes up: what a test can hang "this stands under
+        /// that" on without guessing at a constant.
+        texts: Vec<egui::Rect>,
         commands: Vec<egui::ViewportCommand>,
     }
 
@@ -4724,6 +4727,16 @@ mod tests {
                 .filter_map(|clipped| match &clipped.shape {
                     egui::Shape::LineSegment { points, stroke } => {
                         Some((points[0], points[1], *stroke))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            texts: output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => {
+                        Some(egui::Rect::from_min_size(text.pos, text.galley.size()))
                     }
                     _ => None,
                 })
@@ -5399,9 +5412,11 @@ mod tests {
                 ..Options::default()
             },
         );
+        // The project's own default, and it is the *one row* of seven cells: a narrower start would
+        // wrap the seventh to a second row.
         assert_eq!(
             root.start.config().ui.overlay_width,
-            660.0,
+            780.0,
             "the size it starts on"
         );
 
@@ -5665,9 +5680,19 @@ mod tests {
             .find(|rect| rect.fill == profile_view::PLATE)
             .map(|rect| rect.rect)
             .expect("the HUD draws the ride's profile");
+        // The strip stands **under** the numbers: every line the HUD wrote ends above its top edge.
+        // The assertion used to be "in the lower half of the window", which is a proxy — with seven
+        // big cells the numbers fill more of a one-row HUD, and half the window is no longer the
+        // line between them and the strip.
+        let numbers_bottom = shown
+            .texts
+            .iter()
+            .map(|text| text.max.y)
+            .filter(|bottom| *bottom <= plate.min.y + 0.5)
+            .fold(0.0f32, f32::max);
         assert!(
-            plate.min.y > hud.height() * 0.5,
-            "under the numbers, not over them: {plate:?} in {hud:?}"
+            numbers_bottom > 0.0 && plate.min.y >= numbers_bottom,
+            "under the numbers, not over them: {plate:?} in {hud:?} (numbers end at {numbers_bottom:.1})"
         );
         assert!(
             plate.width() >= hud.width() * 0.8,

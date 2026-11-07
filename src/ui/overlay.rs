@@ -1,11 +1,14 @@
 //! The compact HUD: the handful of numbers a rider glances at, in a small window that can float
 //! over something else (a video, another app).
 //!
-//! What it shows, in the rider's own order and in large type: speed, watts, cadence, time, distance,
-//! gear. Heart rate and the gradient sit under them in small type — the numbers the HUD exists for
-//! are the six across the middle. The HUD's window is **resizable like any window**, and the six
-//! rearrange themselves when it is resized: as many side by side as fit, the rest on the next row,
-//! so nothing runs off an edge.
+//! What it shows, in the rider's own order and in large type: speed, watts, cadence, heart rate,
+//! time, distance, gear. All seven are big; there is no small line under them any more (the heart
+//! rate used to sit there at a third of the size, where it is not read from a bike). The gradient
+//! is deliberately still nowhere in the HUD — the number the app has is the grade it *sent to the
+//! trainer*, surface offset included, so on a flat gravel route it reads as a climb (see
+//! [`Hud::big_cells`]). The HUD's window is **resizable like any window**, and the seven rearrange
+//! themselves when it is resized: as many side by side as fit, the rest on the next row, so nothing
+//! runs off an edge.
 //!
 //! Three capabilities are involved and none of them is the app's own doing on Wayland, so the
 //! honest split looks like this:
@@ -55,20 +58,41 @@ const DRAG_ID: &str = "rustbike-overlay-drag";
 const DRAG_SENT_ID: &str = "rustbike-overlay-drag-sent";
 
 /// The numbers the HUD is built around.
-pub const BIG_CELLS: usize = 6;
-/// The smallest the HUD may be dragged to: below this the five cannot be read anyway.
-pub const MIN_W: f32 = 260.0;
-/// The smallest HUD the rider can drag the window to — the numbers, the small line, and a strip of profile
-/// under them that is still a strip. A window that could not hold the strip would leave the rider with the
-/// progress line missing and no reason why.
-pub const MIN_H: f32 = 150.0;
+pub const BIG_CELLS: usize = 7;
+/// The smallest the HUD may be dragged to. **The width is what decides how many rows the numbers
+/// need**, so the minimum is the narrowest window that still lays all seven out in two rows: four
+/// cells at [`MIN_CELL_W`] plus their gaps (390 px) and the plate's own margin. A narrower window
+/// would need a third row and with it a minimum height no rider wants on a HUD that floats over a
+/// video. Pinned by `the_smallest_hud_holds_every_number_and_the_strip`.
+pub const MIN_W: f32 = 414.0;
+/// The smallest HUD the rider can drag the window to — the two rows the seven numbers take at
+/// [`MIN_W`], and a strip of profile under them that is still a strip. A window that could not hold
+/// the strip would leave the rider with the progress line missing and no reason why.
+///
+/// Measured at [`MIN_W`] (a probe that drew the plate at growing heights and read back where the
+/// strip appeared): the two rows of numbers end **172 px** down — state line to 23.5, the first row
+/// from 29.5, 62 px per cell and 10 px between the rows — and the strip's own least
+/// ([`STRIP_LEAST_H`]) needs **204**. 210 is that with a couple of px of air. It is the *pair* of
+/// constants that carries the promise: a narrower window needs a third row, a shorter one loses the
+/// strip. Pinned by `the_smallest_hud_holds_every_number_and_the_strip`.
+pub const MIN_H: f32 = 210.0;
 /// The progress strip under the numbers: the air above it, and the room it takes — whatever is left, within
 /// these two ends. Taller than this and it stops being a glance and starts being the ride view.
 const STRIP_GAP: f32 = 6.0;
 const STRIP_LEAST_H: f32 = 14.0;
 const STRIP_MOST_H: f32 = 90.0;
+/// The hair a sized-to-fit row is left short of the width it was measured against.
+///
+/// The cells are laid out to *exactly* fill the row (`(available - gaps) / n`), and a wrapped row
+/// breaks as soon as an item does not fit — which a float sum that lands on the available width
+/// does, half the time: measured, all seven were sized to fill 852 px and the seventh still went to
+/// the next row. Half a pixel short is invisible and decides it.
+const ROW_SLACK: f32 = 0.5;
+
 /// The narrowest a cell may get before the row breaks instead of squeezing: below this the
-/// numbers start to collide, and a second row is the better answer.
+/// numbers start to collide, and a second row is the better answer. It is a floor on the width a
+/// cell **keeps**, measured (see `the_big_numbers_do_not_overlap`), which is why the gaps between
+/// the cells are part of the fit ([`cells_per_row`]) and not handed out of the cell's share.
 const MIN_CELL_W: f32 = 90.0;
 const CELL_GAP: f32 = 10.0;
 /// Room for a cell's label, its number and — in the gear's case — a third small line.
@@ -84,11 +108,9 @@ const NOTE_SIZE: f32 = 10.0;
 /// is the difference between a hairline and something to read from the bike. A real bold font would be
 /// the better answer; it would also mean shipping one.
 const BOLD_OFFSET: f32 = 0.7;
-/// The line under the big five: cadence, heart rate, gradient. Small on purpose.
-const REST_SIZE: f32 = 12.0;
 const STATE_SIZE: f32 = 15.0;
 
-/// One of the five big cells: label, number, and (for the gear) a small third line.
+/// One of the seven big cells: label, number, and (for the gear) a small third line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
     pub label: &'static str,
@@ -136,10 +158,17 @@ pub struct Hud {
 }
 
 impl Hud {
-    /// The five the HUD is built around, in the rider's order: speed, watts, time, distance, gear.
+    /// The seven the HUD is built around, in the rider's order: speed, watts, cadence, heart rate,
+    /// time, distance, gear.
     ///
     /// The unit is the *label* and the number is the value, because "21.4 km/h" at this size is
-    /// too wide for a cell and the unit does not change while riding.
+    /// too wide for a cell and the unit does not change while riding. The gradient is deliberately
+    /// **not** here and not anywhere else in the HUD either: the number the app has is the grade it
+    /// *sent to the trainer* — the route's gradient after the surface's constant offset (gravel is
+    /// +1.2 %) — so on a flat route in gravel it reads "+1.2 %", which is a lie the moment it is
+    /// read as "the route's gradient", which is what a gradient next to a video is read as. The
+    /// value did not stop existing: the full view's `Grade` cell in the telemetry row still carries
+    /// it, where there is room to know what it is, and the log says it too.
     pub fn big_cells(&self) -> [Cell; BIG_CELLS] {
         [
             cell(
@@ -157,6 +186,13 @@ impl Hud {
                 "rpm",
                 self.cadence_rpm
                     .map(|cadence| cadence.to_string())
+                    .unwrap_or_else(|| "-".into()),
+            ),
+            // Beside the watts and the cadence: what the rider's own body is doing about them.
+            cell(
+                "bpm",
+                self.heart_rate_bpm
+                    .map(|heart_rate| heart_rate.to_string())
                     .unwrap_or_else(|| "-".into()),
             ),
             cell("Time", Units::format_duration(self.elapsed_s)),
@@ -183,23 +219,15 @@ impl Hud {
         self.metres_per_turn
             .map(|per_turn| format!("{per_turn:.1} m/turn"))
     }
+}
 
-    /// The line under the big ones, in reading order: only what the ride really reports, so a ride
-    /// without a strap is one entry shorter instead of showing a heart rate of zero.
-    ///
-    /// The gradient is deliberately **not** here, and not anywhere in the HUD. The number the app has
-    /// is the grade it *sent to the trainer* — the route's gradient after the surface's constant offset
-    /// (gravel is +3.2 %) — so on a flat route in gravel it reads "+3.5 %", which is a lie the moment
-    /// it is read as "the route's gradient", which is what a gradient next to a video is read as. The
-    /// value did not stop existing: the full view's `Grade` cell in the telemetry row still carries it,
-    /// where there is room to know what it is, and the log says it too.
-    pub fn rest(&self) -> Vec<(&'static str, String)> {
-        let mut rest = Vec::new();
-        if let Some(hr) = self.heart_rate_bpm {
-            rest.push(("HR", format!("{hr} bpm")));
-        }
-        rest
-    }
+/// Whether a cell's value is one the ride really reports.
+///
+/// A value the ride does not report is *absent*, not zero: `0 bpm` is a lie, and on a HUD it is a
+/// lie the rider would act on. But the seven cells keep their place either way (with a dash),
+/// because a hole in the middle of the row would move the numbers the rider is reading.
+pub fn reports_value(cell: &Cell) -> bool {
+    cell.value != "-"
 }
 
 fn cell(label: &'static str, value: String) -> Cell {
@@ -245,15 +273,20 @@ fn cell_line(ui: &mut egui::Ui, text: &str, size: f32, color: Color32, bold: boo
     }
 }
 
-/// How many of the five fit side by side in a window this wide.
+/// How many of the seven fit side by side in a window this wide.
 ///
 /// The HUD is resizable, so the row has to **break** rather than run off the right edge: as many
 /// cells as the width holds at [`MIN_CELL_W`], never more than there are, never fewer than one.
+///
+/// The gaps count: a cell does not keep `available / n` but `(available - gaps) / n`, so a fit
+/// computed without them hands out slightly less than it promised. At six cells the difference was
+/// 8 px and the numbers still fitted; at seven it is the difference between a row and an overlap.
 fn cells_per_row(available: f32, min_cell: f32) -> usize {
     if !available.is_finite() || min_cell <= 0.0 {
         return 1;
     }
-    ((available / min_cell).floor() as usize).clamp(1, BIG_CELLS)
+    let with_gap = min_cell + CELL_GAP;
+    (((available + CELL_GAP) / with_gap).floor() as usize).clamp(1, BIG_CELLS)
 }
 
 /// Whether the window size seen this frame is the **rider resizing** the HUD, rather than our own
@@ -366,8 +399,9 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud, strip: Option<&ProfileStrip>) -> bool 
                 // which is the whole point of a window the rider can size.
                 let available = ui.available_width();
                 let per_row = cells_per_row(available, MIN_CELL_W);
-                let cell_w =
-                    ((available - CELL_GAP * (per_row as f32 - 1.0)) / per_row as f32).max(48.0);
+                let cell_w = ((available - CELL_GAP * (per_row as f32 - 1.0)) / per_row as f32
+                    - ROW_SLACK)
+                    .max(48.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = CELL_GAP;
                     for cell in &cells {
@@ -385,17 +419,6 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud, strip: Option<&ProfileStrip>) -> bool 
                         );
                     }
                 });
-
-                // Everything else, small: it is there to be glanced at, not read.
-                let rest = hud.rest();
-                if !rest.is_empty() {
-                    let line = rest
-                        .iter()
-                        .map(|(label, value)| format!("{label} {value}"))
-                        .collect::<Vec<_>>()
-                        .join("   ·   ");
-                    ui.label(egui::RichText::new(line).weak().size(REST_SIZE));
-                }
 
                 // The progress line, under the numbers: the ride's own profile with a marker where the rider is.
                 // It takes whatever room the window has left, so a HUD the rider has dragged small shows a thin
@@ -512,7 +535,7 @@ mod tests {
     }
 
     /// The rows the *big numbers* are on: their y positions, told apart from the small text by the
-    /// height of their glyphs. One row means the five sit side by side.
+    /// height of their glyphs. One row means the seven sit side by side.
     fn number_rows(output: &egui::FullOutput) -> usize {
         let mut rows: Vec<f32> = Vec::new();
         for clipped in &output.shapes {
@@ -526,45 +549,36 @@ mod tests {
         rows.len()
     }
 
-    /// The six the HUD is built around keep their place with a dash when the ride reports
-    /// nothing — a hole in the row would move the numbers the rider is reading — while the small
-    /// line under them only carries what exists.
+    /// The seven the HUD is built around keep their place with a dash when the ride reports
+    /// nothing — a hole in the row would move the numbers the rider is reading. A value that does
+    /// not exist is a dash and never a zero: `0 bpm` is a lie the rider would act on.
     #[test]
-    fn a_missing_value_is_a_dash_in_the_big_row_and_absent_in_the_small_one() {
+    fn a_missing_value_is_a_dash_and_keeps_its_cell() {
         let empty = nothing_reported();
         let cells = empty.big_cells();
         assert_eq!(cells[1].value, "-", "watts without a session");
         assert_eq!(cells[2].value, "-", "cadence without a session");
-        assert_eq!(cells[5].value, "-", "gear without a shifter");
-        assert_eq!(
-            empty.rest().iter().map(|(l, _)| *l).collect::<Vec<_>>(),
-            [] as [&str; 0],
-            "nothing but the big row: no strap, and the gradient is not in the HUD at all"
-        );
-
-        let with_strap = Hud {
-            heart_rate_bpm: Some(141),
-            ..hud()
-        };
-        assert!(
-            with_strap
-                .rest()
-                .iter()
-                .any(|(label, value)| *label == "HR" && value == "141 bpm")
-        );
+        assert_eq!(cells[3].value, "-", "a heart rate without a strap");
+        assert_eq!(cells[6].value, "-", "gear without a shifter");
+        let missing: Vec<&str> = cells
+            .iter()
+            .filter(|cell| !reports_value(cell))
+            .map(|cell| cell.label)
+            .collect();
+        assert_eq!(missing, ["W", "rpm", "bpm", "Gear"]);
     }
 
-    /// The big row reads speed, watts, cadence, time, distance, gear — in that order, the unit as
-    /// the label and the number as the value, and only the speed emphasised.
+    /// The big row reads speed, watts, cadence, heart rate, time, distance, gear — in that order,
+    /// the unit as the label and the number as the value, and only the speed emphasised.
     #[test]
     fn the_big_row_keeps_the_rider_s_order_and_units() {
         let cells = hud().big_cells();
         let labels: Vec<&str> = cells.iter().map(|cell| cell.label).collect();
-        assert_eq!(labels, ["km/h", "W", "rpm", "Time", "km", "Gear"]);
+        assert_eq!(labels, ["km/h", "W", "rpm", "bpm", "Time", "km", "Gear"]);
         let values: Vec<&str> = cells.iter().map(|cell| cell.value.as_str()).collect();
-        assert_eq!(values, ["21.4", "154", "72", "12:34", "4.12", "11/24"]);
+        assert_eq!(values, ["21.4", "154", "72", "-", "12:34", "4.12", "11/24"]);
         let emphasised: Vec<bool> = cells.iter().map(|cell| cell.emphasise).collect();
-        assert_eq!(emphasised, [true, false, false, false, false, false]);
+        assert_eq!(emphasised, [true, false, false, false, false, false, false]);
 
         // The units follow the config, not the numbers.
         let imperial = Hud {
@@ -574,14 +588,33 @@ mod tests {
         let cells = imperial.big_cells();
         assert_eq!(cells[0].label, "mph");
         assert_eq!(cells[0].value, "13.3");
-        assert_eq!(cells[4].label, "mi");
+        assert_eq!(cells[5].label, "mi");
+    }
+
+    /// The heart rate is a big number now, in the cell beside the watts and the cadence — and the
+    /// gradient is in **none** of them: the app's number is the grade it sent to the trainer, the
+    /// surface's offset included, so on a flat gravel route it reads as a climb.
+    #[test]
+    fn the_heart_rate_is_a_big_number_and_the_gradient_is_in_no_cell() {
+        let with_strap = Hud {
+            heart_rate_bpm: Some(141),
+            ..hud()
+        };
+        assert_eq!(with_strap.big_cells()[3].label, "bpm");
+        assert_eq!(with_strap.big_cells()[3].value, "141");
+
+        let labels: Vec<&str> = hud().big_cells().iter().map(|cell| cell.label).collect();
+        assert!(
+            !labels.iter().any(|label| label.contains('%')),
+            "no gradient in the HUD at all: {labels:?}"
+        );
     }
 
     /// The gear cell says what the gear is worth for a real bike, and drops that half when the
     /// config carries no wheel constant.
     #[test]
     fn the_gear_cell_keeps_the_metres_per_crank_turn() {
-        let gear = &hud().big_cells()[5];
+        let gear = &hud().big_cells()[6];
         assert_eq!(gear.label, "Gear", "the unit is not in the label");
         assert_eq!(gear.note.as_deref(), Some("6.0 m/turn"));
 
@@ -589,56 +622,51 @@ mod tests {
             metres_per_turn: None,
             ..hud()
         };
-        let gear = &without_wheel.big_cells()[5];
+        let gear = &without_wheel.big_cells()[6];
         assert_eq!(gear.label, "Gear");
         assert_eq!(gear.note, None);
     }
 
-    /// The small line under the six is in reading order: heart rate, gradient — the cadence moved
-    /// up into the big row, where the rider reads it next to the watts.
-    #[test]
-    fn the_rest_line_keeps_what_the_big_row_does_not_carry() {
-        let with_strap = Hud {
-            heart_rate_bpm: Some(141),
-            ..hud()
-        };
-        let line: Vec<String> = with_strap
-            .rest()
-            .into_iter()
-            .map(|(label, value)| format!("{label} {value}"))
-            .collect();
-        assert_eq!(line, ["HR 141 bpm"]);
-        assert!(
-            !with_strap.rest().iter().any(|(label, _)| *label == "grade"),
-            "no gradient in the HUD: the sent grade carries the surface's offset, so on a flat route \
-             it reads as a climb"
-        );
-        assert!(
-            !hud().rest().iter().any(|(label, _)| *label == "cadence"),
-            "the cadence is a big number now, not a small one"
-        );
-    }
-
     /// How many cells a window width holds: it breaks the row rather than squeezing the numbers
     /// into each other, and never reports more than there are cells.
+    ///
+    /// The gaps are part of the count, so the width it promises a cell is the width the cell
+    /// really keeps — the fit used to ignore [`CELL_GAP`] and hand out 8 px less than the floor it
+    /// was asked to hold (harmless at six cells, an overlap at seven).
     #[test]
     fn the_row_holds_as_many_cells_as_the_width_allows() {
-        assert_eq!(cells_per_row(620.0, MIN_CELL_W), 6, "all six fit");
-        assert_eq!(cells_per_row(470.0, MIN_CELL_W), 5);
+        assert_eq!(cells_per_row(690.0, MIN_CELL_W), 7, "all seven fit");
+        assert_eq!(cells_per_row(620.0, MIN_CELL_W), 6, "and the seventh wraps");
+        assert_eq!(cells_per_row(470.0, MIN_CELL_W), 4);
         assert_eq!(cells_per_row(300.0, MIN_CELL_W), 3);
         assert_eq!(cells_per_row(120.0, MIN_CELL_W), 1);
         assert_eq!(cells_per_row(0.0, MIN_CELL_W), 1, "never zero");
         assert_eq!(cells_per_row(f32::NAN, MIN_CELL_W), 1);
         assert_eq!(cells_per_row(620.0, 0.0), 1, "a zero cell is nonsense");
+
+        // What it promises, it keeps: `n` cells at the floor leave the cell at least that wide.
+        for available in [MIN_W, 520.0, 690.0, 876.0, 1400.0] {
+            let per_row = cells_per_row(available, MIN_CELL_W);
+            let cell_w = (available - CELL_GAP * (per_row as f32 - 1.0)) / per_row as f32;
+            assert!(
+                cell_w >= MIN_CELL_W,
+                "{per_row} cells in {available} leave {cell_w:.1}, below the floor"
+            );
+        }
     }
 
-    /// Resizing the HUD re-arranges the numbers instead of clipping them: at the default 620 px the
-    /// six sit side by side, and a narrow window gives them a second row.
+    /// Resizing the HUD re-arranges the numbers instead of clipping them: the default window is
+    /// wide enough for all seven, and a narrow one gives them a second row. [`MIN_W`] is the
+    /// narrowest that still holds two rows.
     #[test]
     fn a_narrow_hud_breaks_the_row_instead_of_clipping_it() {
-        let wide = draw(&hud(), egui::vec2(660.0, 130.0));
-        let narrow = draw(&hud(), egui::vec2(300.0, 220.0));
-        assert_eq!(number_rows(&wide), 1, "the six on one row");
+        let default = crate::config::Ui::default();
+        let wide = draw(
+            &hud(),
+            egui::vec2(default.overlay_width, default.overlay_height),
+        );
+        let narrow = draw(&hud(), egui::vec2(MIN_W, MIN_H));
+        assert_eq!(number_rows(&wide), 1, "the seven on one row");
         assert!(
             number_rows(&narrow) > number_rows(&wide),
             "a narrow HUD needs more than one row: {} vs {}",
@@ -647,11 +675,12 @@ mod tests {
         );
     }
 
-    /// At the default width the six numbers do not touch each other: a HUD whose values overlap is
+    /// At the default width the seven numbers do not touch each other: a HUD whose values overlap is
     /// a HUD nobody can read, and "as many as fit" is only right if they fit.
     #[test]
     fn the_big_numbers_do_not_overlap() {
-        let output = draw(&hud(), egui::vec2(660.0, 130.0));
+        let ui = crate::config::Ui::default();
+        let output = draw(&hud(), egui::vec2(ui.overlay_width, ui.overlay_height));
         let mut boxes: Vec<egui::Rect> = Vec::new();
         for clipped in &output.shapes {
             if let egui::Shape::Text(text) = &clipped.shape
@@ -660,13 +689,35 @@ mod tests {
                 boxes.push(egui::Rect::from_min_size(text.pos, text.galley.size()));
             }
         }
-        assert_eq!(boxes.len(), 6, "six numbers, one box each: {boxes:?}");
+        assert_eq!(boxes.len(), 7, "seven numbers, one box each: {boxes:?}");
         for (index, one) in boxes.iter().enumerate() {
             for other in &boxes[index + 1..] {
                 assert_eq!(
                     one.intersect(*other).area(),
                     0.0,
                     "{one:?} and {other:?} overlap"
+                );
+            }
+        }
+
+        // And at the smallest window the rider can make: the floor is a floor in *both* rows, not
+        // only where the window happens to be wide.
+        let small = draw(&hud(), egui::vec2(MIN_W, MIN_H));
+        let mut boxes: Vec<egui::Rect> = Vec::new();
+        for clipped in &small.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape
+                && is_number(text)
+            {
+                boxes.push(egui::Rect::from_min_size(text.pos, text.galley.size()));
+            }
+        }
+        assert_eq!(boxes.len(), 7, "seven numbers at the minimum too");
+        for (index, one) in boxes.iter().enumerate() {
+            for other in &boxes[index + 1..] {
+                assert_eq!(
+                    one.intersect(*other).area(),
+                    0.0,
+                    "at {MIN_W}x{MIN_H}: {one:?} and {other:?} overlap"
                 );
             }
         }
@@ -704,7 +755,11 @@ mod tests {
     #[test]
     fn the_progress_strip_sits_under_the_numbers() {
         let ctx = egui::Context::default();
-        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(660.0, 180.0));
+        let ui = crate::config::Ui::default();
+        let screen = Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(ui.overlay_width, ui.overlay_height),
+        );
         let profile = crate::route::profile::ElevationProfile::from_route(
             &crate::training::route(
                 crate::training::PROFILES
@@ -910,6 +965,67 @@ mod tests {
         );
     }
 
+    /// The promise of [`MIN_W`] and [`MIN_H`]: at the smallest window the rider can drag the HUD
+    /// to, all seven numbers are there, laid out in two rows, **and** the progress strip is drawn.
+    /// The two constants are a pair — a narrower window would need a third row, a shorter one would
+    /// drop the strip — so this is what keeps them honest against the layout.
+    #[test]
+    fn the_smallest_hud_holds_every_number_and_the_strip() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(MIN_W, MIN_H));
+        let profile = crate::route::profile::ElevationProfile::from_route(
+            &crate::training::route(&crate::training::PROFILES[0]),
+            &crate::config::Profile::default(),
+        );
+        let strip = ProfileStrip {
+            profile: &profile,
+            steep_max_pct: 8.0,
+            playhead_m: 1_000.0,
+            view: crate::ui::profile::View::Gradient,
+        };
+        let full = Hud {
+            heart_rate_bpm: Some(141),
+            ..hud()
+        };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                assert!(
+                    !show(ui, &full, Some(&strip)),
+                    "the way back was not clicked"
+                );
+            },
+        );
+        output.textures_delta.clear();
+
+        assert_eq!(
+            number_rows(&output),
+            2,
+            "the seven take two rows at the minimum"
+        );
+        let values = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if is_number(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<String>>();
+        assert_eq!(
+            values,
+            ["21.4", "154", "72", "141", "12:34", "4.12", "11/24"],
+            "every number is drawn at the smallest window"
+        );
+        assert!(
+            output.shapes.iter().any(|clipped| matches!(&clipped.shape,
+                egui::Shape::Rect(rect) if rect.fill == crate::ui::profile::PLATE)),
+            "and the strip is still a strip: {MIN_W}x{MIN_H}"
+        );
+    }
+
     /// A cell's label is struck **twice** and sits centred over its number — and neither of the two
     /// is something `ui.label` does. egui has no font weight, so the second strike *is* the weight;
     /// and in a centred layout `Label` puts the galley at `rect.center_top()`
@@ -951,7 +1067,7 @@ mod tests {
             middle(value[0])
         );
 
-        // And the widest of the six stays on the plate: it used to be drawn past the window's edge.
+        // And the widest of the seven stays on the plate: it used to be drawn past the window's edge.
         let gear = text("11/24");
         assert_eq!(gear.len(), 1);
         let right = gear[0].pos.x + gear[0].galley.size().x;

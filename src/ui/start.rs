@@ -208,6 +208,13 @@ pub struct StartScreen {
     /// the rider was getting ready, which is exactly how it was reported ("nur z.B. Lauter anstatt
     /// schaltung").
     remote: Option<crate::input::Remote>,
+    /// When the configured remote was last looked for after it could not be opened.
+    ///
+    /// Pressing *Connect* opens the reader once. A remote whose radio is still coming back is not
+    /// in the kernel's list at that moment, and the row then stayed grey for the whole session
+    /// ("nach einem manuellen disconnect wird die Schaltung nicht neu verbunden; ich starte dann
+    /// die app neu") — so the search is repeated, quietly, until the device answers.
+    remote_looked_at: Option<std::time::Instant>,
     /// What the connection column says about the fan. The fan's worker lives in the root — a fan is
     /// not a thing of the ride: it runs before one and after one — and this is the row it draws there.
     fan: Option<crate::ui::connect::FanRow>,
@@ -275,6 +282,7 @@ impl StartScreen {
             session: None,
             connect: None,
             remote: None,
+            remote_looked_at: None,
             fan: None,
             sim_speed_kmh: None,
             scan_seconds: None,
@@ -437,6 +445,10 @@ impl StartScreen {
         self.fan = fan;
     }
 
+    /// How often a configured remote that is not there is looked for again. The device can be gone
+    /// for as long as its radio takes, and every press while it is gone does nothing.
+    const REMOTE_LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
     /// Whether a connection is up (or a synthetic ride needs none at all).
     fn connected(&self) -> bool {
         self.session.is_some() || self.sim_speed_kmh.is_some()
@@ -472,9 +484,15 @@ impl StartScreen {
         // A press from the remote while the rider is still on this screen is read and dropped: the queue
         // has to be empty when the ride takes the very same reader over, or a key pressed while choosing a
         // route would shift a gear inside the ride.
+        //
+        // Draining it is also what lets a reader whose device was re-created find it again — the reader
+        // looks for it on its own (see [`crate::input::Remote`]), so its row comes back by itself.
         if let Some(remote) = self.remote.as_mut() {
             while remote.direction().is_some() {}
         }
+        self.look_for_the_remote_again();
+        // The shifter row is a claim about shifting: a reader that has ended must not wear a tick.
+        self.sync_remote_row();
         let (Some(session), Some(connect)) = (self.session.as_mut(), self.connect.as_mut()) else {
             return;
         };
@@ -493,6 +511,47 @@ impl StartScreen {
             // A fault, not a note: this is the line that explains why the Start button is gone.
             self.complain(format!("connection ended - {reason}"));
         }
+    }
+
+    /// Look for the configured remote again, quietly, while it is not there.
+    ///
+    /// Only when the config names one (an empty name means "no remote": hunting for nothing would be
+    /// a look every five seconds for a device the rider does not have), and at most every
+    /// [`StartScreen::REMOTE_LOOK_AGAIN`]. The check opens the node exclusively and gives it straight
+    /// back — the same question the form asks — so a device that is there but held by somebody else is
+    /// not opened here.
+    fn look_for_the_remote_again(&mut self) {
+        let wanted = self.config.devices.shifter_name.trim().to_lowercase();
+        if wanted.is_empty() || self.remote.is_some() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if self
+            .remote_looked_at
+            .is_some_and(|at| now.duration_since(at) < Self::REMOTE_LOOK_AGAIN)
+        {
+            return;
+        }
+        self.remote_looked_at = Some(now);
+        if !crate::input::readiness(&crate::input::read(), &wanted).usable() {
+            return;
+        }
+        // Found: `Remote::start` is the one place that opens it, and it says so in the log.
+        self.remote = crate::input::Remote::start(&self.config);
+    }
+
+    /// The remote's row, as the reader really is: a lost reader ticks nothing. The name stays, so the
+    /// rider reads "there, but dead" instead of a green tick over keys that do nothing.
+    fn sync_remote_row(&mut self) {
+        let label = self
+            .remote
+            .as_ref()
+            .filter(|remote| !remote.lost())
+            .map(|remote| remote.label.clone());
+        let Some(connect) = self.connect.as_mut() else {
+            return;
+        };
+        connect.set_remote(label);
     }
 
     /// Open the connection — on the Connect button, and on the way into a ride that was handed in on
@@ -1369,12 +1428,11 @@ impl StartScreen {
             .status
             .as_deref()
             .map(|text| (text, self.status_is_error));
-        let (start_clicked, config_clicked, quit_clicked, connect_clicked) =
+        let (start_clicked, config_clicked, quit_clicked) =
             crate::ui::style::foot_panel(ui, FOOT_ID, &mut self.foot_height, |ui| {
                 let mut start = false;
                 let mut config = false;
                 let mut quit = false;
-                let mut connect_clicked = false;
                 ui.horizontal(|ui| {
                     // Left to right, in the order a rider acts on this screen: **Connect** wakes the
                     // hardware, the **status** says what came of it, and the ride itself comes last —
@@ -1382,41 +1440,11 @@ impl StartScreen {
                     // trainer is missing invites a ride that cannot happen ("trotzdem gestartet ... keine
                     // Fahrt möglich"), and a button that leads nowhere is worse than no button.
                     //
-                    // `Secondary`, not `Outline`: Connect is an action, not the way out of a screen — and
-                    // in this app the outline is what a *link* looks like ("Button als Button darstellen").
-                    if crate::ui::style::shortcut(
-                        crate::ui::style::button(
-                            ui,
-                            crate::ui::style::Variant::Secondary,
-                            RichText::new(connect_label).size(CONTROL_PT * scale),
-                        ),
-                        "o",
-                        scale,
-                    )
-                    .clicked()
-                    {
-                        connect_clicked = true;
-                    }
-                    match hardware {
-                        Some(true) => {
-                            crate::ui::style::tick_marker(ui, 15.0 * scale, crate::ui::style::OK);
-                            ui.label(
-                                RichText::new("ready")
-                                    .size(BODY_PT * scale)
-                                    .color(Color32::WHITE),
-                            );
-                        }
-                        // Said here rather than in a corner: a rider who is waiting wants to know what
-                        // for, and the connection column says *which* device is still missing.
-                        Some(false) => {
-                            ui.label(
-                                RichText::new("waiting for the trainer")
-                                    .size(BODY_PT * scale)
-                                    .weak(),
-                            );
-                        }
-                        None => {}
-                    }
+                    // **Connect itself is no longer here**: it stands in the connection column on the
+                    // right, under the rows it opens ("Startseite: verschiebe den Connect Button (und
+                    // die dazugehörigen Info-Anzeigen) in die rechte Spalte unter die Geräte-Infos").
+                    // The foot keeps what belongs to the *page* — the ride it starts, the settings, the
+                    // way out, and the line about the last answer.
                     if hardware == Some(true) {
                         // The one amber button of the screen, and it waits until a route is picked too: a
                         // ride that begins because a highlight was on a row is a ride nobody chose.
@@ -1456,7 +1484,7 @@ impl StartScreen {
                 });
                 ui.add_space(4.0);
                 foot_status(ui, status, scale);
-                (start, config, quit, connect_clicked)
+                (start, config, quit)
             });
         // The button takes the same path as the key, so a route that cannot be read says why instead of
         // closing the screen.
@@ -1469,9 +1497,6 @@ impl StartScreen {
         if quit_clicked {
             action = StartAction::Quit;
         }
-        if connect_clicked {
-            self.toggle_connection();
-        }
 
         // The hardware gets a column of its own on the right ("die Position der Verbindungsinfo ist noch
         // nicht richtig"): it is the app's *state*, not part of the form the ride is set up in, so it
@@ -1481,6 +1506,7 @@ impl StartScreen {
         // A connection that has been asked for and has not arrived yet: the column says so with a spinner
         // rather than standing still for the seconds a scan of the trainer takes.
         let busy = self.session.is_some() && !hardware.unwrap_or(false);
+        let mut connect_clicked = false;
         if let Some(connect) = self.connect.as_mut() {
             egui::Panel::right(CONNECT_PANEL_ID)
                 .resizable(false)
@@ -1488,23 +1514,66 @@ impl StartScreen {
                 .frame(egui::Frame::new())
                 .show(ui, |ui| {
                     connect.ui(ui, scale, busy);
+                    // What came of it, and the button that asked: the same pair that used to stand in
+                    // the foot beside *Start ride*, in the column it is about — the hardware is the
+                    // app's state, and its switch belongs with it ("verschiebe den Connect Button und
+                    // die dazugehörigen Info-Anzeigen in die rechte Spalte unter die Geräte-Infos").
+                    if hardware == Some(true) {
+                        crate::ui::style::padded(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                crate::ui::style::tick_marker(
+                                    ui,
+                                    15.0 * scale,
+                                    crate::ui::style::OK,
+                                );
+                                ui.label(
+                                    RichText::new("ready")
+                                        .size(BODY_PT * scale)
+                                        .color(Color32::WHITE),
+                                );
+                            });
+                        });
+                    }
                     if !live {
                         // The line under the rows keeps **the page's own padding**, like the rows above it
                         // ("der Text steht zu nah an der linken Linie - füge das padding hinzu"): flush
                         // against the panel's edge it reads as if it had fallen out of the layout, and the
                         // same inset is what makes it read as part of the column. The air above it comes on
                         // top of that inset, so the comment is not glued to the last row it is about
-                        // ("gleich noch einen Abstand nach oben").
+                        // ("gleich noch einen Abstand nach oben"). Since the button moved in under it, the
+                        // line no longer has to point at it ("press Connect") — it names the state, and the
+                        // button is right below.
                         crate::ui::style::padded(ui, |ui| {
                             ui.add_space(CONNECT_NOTE_GAP * scale);
                             ui.label(
-                                RichText::new("nothing connected yet - press Connect")
+                                RichText::new("nothing connected yet")
                                     .size(BODY_PT * scale)
                                     .weak(),
                             );
                         });
                     }
+                    // The button last, so it stands under everything it reports: a column that grows a
+                    // row keeps its switch where the eye leaves it.
+                    crate::ui::style::padded(ui, |ui| {
+                        ui.add_space(CONNECT_NOTE_GAP * scale);
+                        // `Secondary`, not `Outline`: Connect is an action, not the way out of a screen —
+                        // and in this app the outline is what a *link* looks like ("Button als Button
+                        // darstellen").
+                        connect_clicked = crate::ui::style::shortcut(
+                            crate::ui::style::button(
+                                ui,
+                                crate::ui::style::Variant::Secondary,
+                                RichText::new(connect_label).size(CONTROL_PT * scale),
+                            ),
+                            "o",
+                            scale,
+                        )
+                        .clicked();
+                    });
                 });
+        }
+        if connect_clicked {
+            self.toggle_connection();
         }
 
         // The content scrolls, because a window can be small: what does not fit is reachable, instead of
@@ -2979,8 +3048,8 @@ mod tests {
         let output = frame(&mut screen);
         assert!(says(&output, "Connect"), "the way in is there");
         assert!(
-            says(&output, "waiting for the trainer"),
-            "and it says what it is waiting for"
+            says(&output, "nothing connected yet"),
+            "and it says what it is waiting for — in the column the button moved into"
         );
         assert!(
             !says(&output, "Start ride"),
@@ -2995,6 +3064,60 @@ mod tests {
             "a synthetic ride is ready by definition"
         );
         assert!(says(&output, "Start ride"), "and can be started");
+    }
+
+    /// The Connect button stands in the connection column now — on the right, under the rows it opens —
+    /// and no longer in the foot ("verschiebe den Connect Button … in die rechte Spalte unter die
+    /// Geräte-Infos"). A claim about a place is a claim about a rect, so it is measured: the label's x is
+    /// past the middle of the window (the foot's controls start at the page's own padding) and it stands
+    /// below the column's heading, i.e. under the rows.
+    #[test]
+    fn the_connect_button_stands_in_the_column_and_not_in_the_foot() {
+        let (config, config_path, _library, _shelf) = scratch("connect-in-column");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.with_ble(None, None);
+
+        let width = 1440.0;
+        let ctx = egui::Context::default();
+        let frame = |screen: &mut StartScreen| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(width, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let _ = frame(&mut screen);
+        let output = frame(&mut screen);
+        let at = |needle: &str| -> egui::Pos2 {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == needle => Some(text.pos),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{needle} was not drawn"))
+        };
+
+        let button = at("Connect");
+        assert!(
+            button.x > width * 0.6,
+            "the button belongs to the column on the right, not to the foot: {button:?} of {width}"
+        );
+        let heading = at("CONNECTION");
+        assert!(
+            button.y > heading.y,
+            "and under the rows it reports: button {button:?}, heading {heading:?}"
+        );
     }
 
     /// A ride hands its hardware back when it ends, and the library reload that follows must not throw
@@ -3106,7 +3229,7 @@ mod tests {
         // The column's own content — its heading and its rows — starts at the page's padding inside the
         // panel; the note has to land on the same edge as the heading ("füge das padding hinzu").
         let (head_at, _) = text("CONNECTION");
-        let (note_at, _) = text("nothing connected yet - press Connect");
+        let (note_at, _) = text("nothing connected yet");
         assert!(
             (note_at.x - head_at.x).abs() < 1.5,
             "the note keeps the same inset as the rest of the column: {} against {}",
@@ -3321,6 +3444,10 @@ mod tests {
     fn a_buttons_key_is_in_its_tooltip_and_not_in_its_label() {
         let (config, config_path, _library, _shelf) = scratch("shortcut-tip");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
+        // The app always tells the screen how a ride is launched, and that is what builds the columns —
+        // including the Connect button, which lives in the connection column now. Without it there is no
+        // column to read a label from.
+        screen.with_ble(None, None);
         let ctx = egui::Context::default();
         let frame = |screen: &mut StartScreen, events: Vec<egui::Event>, time: f64| {
             let mut output = ctx.run_ui(

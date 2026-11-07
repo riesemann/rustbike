@@ -661,8 +661,9 @@ impl Session {
                 }
                 None => {
                     if let Some(address) = assigned(Role::Strap) {
-                        out.push(SessionEvent::Note(format!(
-                            "the strap assigned in the config ({address}) is not in the scan - riding without one"
+                        out.push(SessionEvent::Note(strap_waited_for(
+                            &address,
+                            &self.devices,
                         )));
                     }
                 }
@@ -729,6 +730,31 @@ const ASYNC_LOGGED: usize = 3;
 const CHANNEL_WATCH: Duration = Duration::from_secs(6);
 
 /// The key/value pairs of an `ASYNC` frame as one readable line.
+/// What to say when the strap the config pins is not in the scan.
+///
+/// Naming only the address sends the rider looking for a bug: with a *second* strap on his chest the
+/// app is not failing to detect it, it is waiting for the one the config names (measured: a Polar H10
+/// went unfound while `[devices.roles] strap` still held the older H6M's address). So the line says
+/// both — which address it waits for, and which strap *is* advertising.
+fn strap_waited_for(address: &str, devices: &[crate::ble::DeviceInfo]) -> String {
+    let others: Vec<String> = devices
+        .iter()
+        .filter(|device| device.advertises_hrs && !device.address.eq_ignore_ascii_case(address))
+        .map(|device| format!("{} ({})", device.name, device.address))
+        .collect();
+    if others.is_empty() {
+        return format!(
+            "the strap assigned in the config ({address}) is not in the scan - riding without one"
+        );
+    }
+    format!(
+        "the strap assigned in the config ({address}) is not in the scan - riding without one. \
+         Advertising a strap: {} - clear `[devices.roles] strap` in the config to let the app \
+         take whichever strap is there",
+        others.join(", ")
+    )
+}
+
 fn pairs_text(pairs: &[(u8, u64)]) -> String {
     pairs
         .iter()
@@ -869,6 +895,59 @@ mod tests {
 
     /// The channel's unnamed values are printed as `key=value`, because that is the form in which
     /// a field nobody has named can be spotted changing when the gear changes.
+    /// A wait that names only the address is read as a bug. With a second strap on the chest the app
+    /// is not failing to *detect* it — it is waiting for the one the config pins — so the line names
+    /// the strap that is advertising and what to clear.
+    #[test]
+    fn a_pinned_strap_that_is_absent_names_the_one_that_is_there() {
+        let strap = |name: &str, address: &str| crate::ble::DeviceInfo {
+            id: format!("hci0/dev_{}", address.replace(':', "_")),
+            name: name.to_string(),
+            address: address.to_string(),
+            advertises_hrs: true,
+            ..Default::default()
+        };
+        let kickr = crate::ble::DeviceInfo {
+            id: "hci0/dev_D7_20_12_61_93_7A".into(),
+            name: "KICKR CORE 3684".into(),
+            address: "D7:20:12:61:93:7A".into(),
+            advertises_ftms: true,
+            ..Default::default()
+        };
+
+        // Nobody else advertising a strap: the plain line.
+        let alone = strap_waited_for("FE:A9:95:EA:54:13", std::slice::from_ref(&kickr));
+        assert!(
+            alone.ends_with("is not in the scan - riding without one"),
+            "{alone}"
+        );
+
+        // A second strap in the scan: it is named, with its address, and the fix is in the line.
+        let both = strap_waited_for(
+            "FE:A9:95:EA:54:13",
+            &[kickr, strap("Polar H10 8B2C1D4E", "E4:5F:01:11:22:33")],
+        );
+        assert!(
+            both.contains("Polar H10 8B2C1D4E (E4:5F:01:11:22:33)"),
+            "the strap that is there has to be named: {both}"
+        );
+        assert!(
+            both.contains("[devices.roles] strap"),
+            "and where the change goes: {both}"
+        );
+        assert!(!both.contains("KICKR"), "a trainer is not a strap: {both}");
+
+        // The pinned strap itself is not offered back as the alternative.
+        let pinned = strap_waited_for(
+            "FE:A9:95:EA:54:13",
+            &[strap("H6M 23038", "FE:A9:95:EA:54:13")],
+        );
+        assert!(
+            pinned.ends_with("is not in the scan - riding without one"),
+            "the strap the config waits for is not the one to offer: {pinned}"
+        );
+    }
+
     #[test]
     fn the_channels_pairs_are_printed_for_the_log() {
         assert_eq!(

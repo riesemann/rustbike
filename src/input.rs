@@ -185,6 +185,31 @@ pub fn decode_event(record: &[u8]) -> Option<KeyEvent> {
     Some(KeyEvent { code, state })
 }
 
+/// The device a name points at, open — the one search, used by [`Remote::start`] and by the
+/// search a lost reader makes for itself.
+///
+/// `Err` carries what a rider can act on ([`Readiness`]), never a guess: no such device, no event
+/// node, a node this process may not open, a node somebody else holds exclusively.
+fn locate(wanted: &str, exclusive: bool) -> Result<(String, String, std::fs::File), Readiness> {
+    let devices = read();
+    let Some(device) = find(&devices, wanted) else {
+        return Err(Readiness::Missing);
+    };
+    let label = device.name.clone();
+    let Some(node) = device.node() else {
+        return Err(Readiness::NoNode);
+    };
+    match open(&node, exclusive) {
+        Ok(file) => Ok((label, node, file)),
+        Err(err) => Err(classify(&err, &node)),
+    }
+}
+
+/// Whether a lost remote is due for another look.
+fn look_is_due(next_look: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    next_look.is_none_or(|at| now >= at)
+}
+
 /// Open one input device, optionally **exclusively**.
 ///
 /// Exclusivity is `EVIOCGRAB`: while it holds, this process is the only one the kernel
@@ -361,7 +386,25 @@ pub struct Remote {
     events: std::sync::mpsc::Receiver<KeyEvent>,
     up: u16,
     down: u16,
+    /// What it takes to find the device again: the name the config gave it and whether the grab
+    /// was exclusive.
+    ///
+    /// A reader that was handed its node **once** cannot survive the device being re-created. A
+    /// Bluetooth keyboard that drops and reconnects comes back as a **new** `/dev/input/eventN`:
+    /// the old handle fails and the reader thread ends, and nothing said so — the app went on
+    /// showing the remote as connected while every paddle press went nowhere, and only a restart
+    /// (which enumerates again) brought it back. Measured on his QXS-001.
+    wanted: String,
+    exclusive: bool,
+    /// The reader ended and the device has not been found again yet.
+    lost: bool,
+    /// When to look again. A look reads `/proc/bus/input/devices`, and the device can be gone for
+    /// as long as its radio takes, so this is not free and not every frame.
+    next_look: Option<std::time::Instant>,
 }
+
+/// How often a lost remote is looked for again.
+const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Remote {
     /// Start reading the input device the config names, if it is here.
@@ -376,51 +419,82 @@ impl Remote {
         if wanted.is_empty() {
             return None;
         }
-        let devices = read();
-        let Some(device) = find(&devices, &wanted) else {
-            println!(
-                "remote: no input device matches {:?} - is it awake and connected? \
-                 (/proc/bus/input/devices)",
-                config.devices.shifter_name
-            );
-            return None;
-        };
-        let label = device.name.clone();
-        let Some(node) = device.node() else {
-            println!("remote: {label} has no event node to read");
-            return None;
-        };
         let exclusive = config.devices.shifter_grab;
-        match open(&node, exclusive) {
-            Ok(file) => {
-                let (sender, events) = std::sync::mpsc::channel();
-                std::thread::spawn(move || follow(file, sender));
-                println!(
-                    "remote: {label} ({node}){}{} - key {} up, key {} down",
-                    if exclusive { ", exclusive" } else { ", shared" },
-                    if exclusive {
-                        " (the desktop does not see its keys)"
-                    } else {
-                        " (the desktop sees its keys too)"
-                    },
-                    config.devices.shifter_up_key,
-                    config.devices.shifter_down_key
-                );
-                Some(Self {
-                    label,
-                    events,
-                    up: config.devices.shifter_up_key,
-                    down: config.devices.shifter_down_key,
-                })
-            }
-            Err(err) => {
+        let (label, node, file) = match locate(&wanted, exclusive) {
+            Ok(found) => found,
+            Err(readiness) => {
                 // Classified, not guessed: a forbidden device and a busy one have different
                 // fixes, and the first wording here sent a rider to change their udev setup for a
                 // node that a second copy of the app was holding exclusively.
-                println!("remote: {}", classify(&err, &node).text());
-                None
+                println!(
+                    "remote: {} {}",
+                    config.devices.shifter_name,
+                    readiness.text()
+                );
+                return None;
             }
+        };
+        println!(
+            "remote: {label} ({node}){}{} - key {} up, key {} down",
+            if exclusive { ", exclusive" } else { ", shared" },
+            if exclusive {
+                " (the desktop does not see its keys)"
+            } else {
+                " (the desktop sees its keys too)"
+            },
+            config.devices.shifter_up_key,
+            config.devices.shifter_down_key
+        );
+        let (sender, events) = std::sync::mpsc::channel();
+        std::thread::spawn(move || follow(file, sender));
+        Some(Self {
+            label,
+            events,
+            up: config.devices.shifter_up_key,
+            down: config.devices.shifter_down_key,
+            wanted,
+            exclusive,
+            lost: false,
+            next_look: None,
+        })
+    }
+
+    /// Whether the device this reader was reading is gone.
+    ///
+    /// The row on the start screen is a claim about shifting, so it must not stay green over a
+    /// reader that has ended — that is the state in which every press disappears.
+    pub fn lost(&self) -> bool {
+        self.lost
+    }
+
+    /// Look for the device again — at most every [`LOOK_AGAIN`], and only a device the config
+    /// named: this is the same search [`Remote::start`] does, with the same classifier.
+    fn look_again(&mut self) {
+        let now = std::time::Instant::now();
+        if !look_is_due(self.next_look, now) {
+            return;
         }
+        self.next_look = Some(now + LOOK_AGAIN);
+        if !self.lost {
+            self.lost = true;
+            println!(
+                "remote: {} went away (the device was re-created?) - looking for it again",
+                self.label
+            );
+        }
+        let Ok((label, node, file)) = locate(&self.wanted, self.exclusive) else {
+            return;
+        };
+        let (sender, events) = std::sync::mpsc::channel();
+        std::thread::spawn(move || follow(file, sender));
+        println!(
+            "remote: {label} ({node}) is back - key {} up, key {} down",
+            self.up, self.down
+        );
+        self.label = label;
+        self.events = events;
+        self.lost = false;
+        self.next_look = None;
     }
 
     /// The direction the remote asked for since the last frame, if any.
@@ -430,16 +504,27 @@ impl Remote {
     /// buttons send a code nobody expected must not look like a remote that is dead.
     pub fn direction(&mut self) -> Option<i32> {
         let mut asked = None;
-        while let Ok(event) = self.events.try_recv() {
-            if event.state != KeyState::Pressed {
-                continue;
-            }
-            match direction(event.code, self.up, self.down) {
-                Some(direction) => asked = Some(direction),
-                None => println!(
-                    "remote: {} pressed key {} - no gear is on that key",
-                    self.label, event.code
-                ),
+        loop {
+            match self.events.try_recv() {
+                Ok(event) => {
+                    if event.state != KeyState::Pressed {
+                        continue;
+                    }
+                    match direction(event.code, self.up, self.down) {
+                        Some(direction) => asked = Some(direction),
+                        None => println!(
+                            "remote: {} pressed key {} - no gear is on that key",
+                            self.label, event.code
+                        ),
+                    }
+                }
+                // The reader thread ended: the device it was reading is gone (or the handle
+                // died with it). That is exactly the moment nobody used to notice.
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.look_again();
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
             }
         }
         asked
@@ -694,6 +779,10 @@ B: SND=6
             events,
             up: crate::input::VOLUME_UP,
             down: crate::input::VOLUME_DOWN,
+            wanted: "qxs-001".into(),
+            exclusive: false,
+            lost: false,
+            next_look: None,
         };
         let press = |code, state| crate::input::KeyEvent { code, state };
 
@@ -734,6 +823,67 @@ B: SND=6
             .unwrap();
         assert_eq!(remote.direction(), Some(-1));
         assert_eq!(remote.direction(), None, "the queue is empty again");
+    }
+
+    /// A reader whose device went away is noticed — and it does not eat a press that is still in
+    /// the queue. That is the defect his ride found: the reader ended silently, the row stayed
+    /// green, and only a restart brought the device back.
+    #[test]
+    fn a_reader_whose_device_went_away_is_seen_and_looked_for_again() {
+        let (sender, events) = std::sync::mpsc::channel();
+        let mut remote = Remote {
+            label: "QXS-001 Keyboard".into(),
+            events,
+            up: crate::input::VOLUME_UP,
+            down: crate::input::VOLUME_DOWN,
+            // Nothing in this machine matches, so the look-again cannot come back: the assertion
+            // is about noticing the end, not about a device being here.
+            wanted: "a remote this test does not have".into(),
+            exclusive: false,
+            lost: false,
+            next_look: None,
+        };
+        sender
+            .send(crate::input::KeyEvent {
+                code: crate::input::VOLUME_UP,
+                state: crate::input::KeyState::Pressed,
+            })
+            .unwrap();
+        drop(sender);
+
+        assert_eq!(
+            remote.direction(),
+            Some(1),
+            "the press that was still queued still counts"
+        );
+        assert!(remote.lost(), "and the end of the reader is noticed");
+        assert!(
+            remote.next_look.is_some(),
+            "the next look is scheduled, not run on every frame"
+        );
+        // Still lost, and still nothing to press: the second frame does not report the same end
+        // again (the line is printed once) and does not panic on a dead channel.
+        assert_eq!(remote.direction(), None);
+        assert!(remote.lost());
+    }
+
+    /// A look is not free: it reads the kernel's device list. Twice a second is enough for a
+    /// device whose radio takes seconds to come back — every frame is not.
+    #[test]
+    fn the_look_for_a_lost_remote_is_rate_limited() {
+        let now = std::time::Instant::now();
+        assert!(
+            crate::input::look_is_due(None, now),
+            "a reader that has not looked yet is due"
+        );
+        assert!(
+            !crate::input::look_is_due(Some(now + std::time::Duration::from_secs(1)), now),
+            "a look that is still ahead is not due"
+        );
+        assert!(
+            crate::input::look_is_due(Some(now), now),
+            "the moment it was scheduled for is due"
+        );
     }
 
     /// Off unless a device is named: a ride must not change because a remote is lying on the desk.

@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The heart rate is a big number in the compact HUD.** It used to be the only entry on a small line
+  under the numbers, at a third of their size — a value nobody reads from the saddle. It is one of
+  **seven** cells now (speed, watts, cadence, heart rate, time, distance, gear), with a dash when no
+  strap is reporting, and the small line is gone with the value it carried. Two consequences, both
+  measured rather than guessed: the default window is **780 × 210** instead of 660 × 180, so all seven
+  still sit on one row, and the mode's minimum is **414 × 210** — 414 px is the narrowest width that
+  lays seven cells out in two rows, 210 px is those two rows plus the progress strip. The row's fit now
+  counts the gaps between the cells: it used to promise a cell `available / n` while the cell kept
+  `(available - gaps) / n`, 8 px short, which was invisible at six cells and an overlap at seven. A
+  window that is already wider than the minimum keeps its own size; a HUD dragged narrower than 414 px
+  opens one row wider (`MIN_W`), which is the one size this change takes away.
+
 - **A ride can be deleted out of the archive.** The ride list on the start screen (`h`) offers it on the row
   the marker is on: `d`, or a *Delete* button beside *Choose*. It asks first — the box names the ride in the
   row's own words (`2026-10-24 10:49 · Falkenstein - 14.7 km`), and *Keep* or `escape` leaves every file
@@ -52,6 +64,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sends) and the FTMS references behind the slope.
 
 ### Changed
+
+- **The Connect button lives in the connection column.** It used to be the first thing in the foot, beside
+  *Start ride*, with the verdict (*ready*, or *waiting for the trainer*) trailing it — a switch for the
+  hardware in the strip that is about the page. It stands on the right now, in the column of the devices it
+  wakes, **under the rows it opens**, with the verdict above it. The foot keeps what belongs to the page:
+  *Start ride*, *Config*, *Quit* and the line about the last answer. The note under the rows lost its
+  pointer with the move (*nothing connected yet - press Connect* → *nothing connected yet* — the button is
+  right below it), and the coarse *waiting for the trainer* is gone with the foot's copy: the column's own
+  line (*waiting for the trainer to accept the slope*) says the same thing more precisely. `o`, the tooltip
+  and *Disconnect* are unchanged; a measured test pins the place (the label is right of the window's
+  middle and below the column's heading), so it cannot drift back into the foot.
 
 - **Saving the settings answers in a box, and the page's foot stops naming the file.** *Save* (and `s`)
   wrote the file and left a line under the buttons — `…/config.toml  -  only what you change is written,
@@ -165,6 +188,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   published speed the trainer's, which it has not been since the speed came from the power.
 
 ### Fixed
+
+- **A handlebar remote whose device is re-created is found again — and it says so when it is not.** The
+  reader resolved `/dev/input/eventN` **once** per app start, and `follow()` returned **silently** on a
+  read error. A Bluetooth keyboard that drops and reconnects comes back as a *new* node: the old handle
+  failed, the reader ended, and the app went on showing the remote as connected while every paddle press
+  disappeared — the report was *"nach einem manuellen disconnect wird die Schaltung nicht neu verbunden;
+  ich starte dann die app neu und der shifter wird sofort grün angezeigt"*. The reader notices the end of
+  its channel now, says so (`remote: … went away (the device was re-created?) - looking for it again`), and
+  looks the device up again — at most every two seconds, with the same search (and the same classifier)
+  that started it; when it is back it says that too. The start screen repeats the search for a configured
+  remote every five seconds while it is not there (a radio that is still coming back is usually there a
+  moment later), and a lost reader no longer wears a tick on the shifter row: a green row over keys that do
+  nothing was the misleading half of this.
+
+- **A pinned strap that is not advertising names the strap that is.** The line read *the strap assigned in
+  the config (…) is not in the scan - riding without one*, which is true and unhelpful: with a second
+  strap on the chest the app is not failing to *detect* it, it is waiting for the one the config names
+  (measured: a Polar went unfound while `[devices.roles] strap` still held the older H6M's address). The
+  line now adds which strap **is** advertising (name and address) and where the pin is cleared
+  (`[devices.roles] strap`). The rule itself is unchanged — an assigned address still replaces the name
+  search, because connecting a *different* trainer than the one the rider named is the fault that rule
+  exists to prevent.
 
 - **The ride list announced itself in the foot, and the line stayed there.** Opening it wrote *history: 93
   ride(s) in /home/tobias/.local/share/rustbike/rides* into the screen's status line — a path, which is the

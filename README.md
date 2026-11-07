@@ -240,17 +240,21 @@ keeps asking for it for a few frames, because a compositor may drop a single res
 have a floor as well, and it is the size the config asks for (`[map] panel_height`, `[ui]
 side_panel_width`): a frame laid out while the window is still the HUD's size cannot squeeze them away,
 so the profile strip returns at its height instead of as an empty sliver or a token few pixels. Drag a
-panel if you want it bigger; smaller than the config it does not go. Six numbers carry the HUD, across the middle and in
-large type: **speed, watts, cadence, time, distance, gear** (the unit is the label, the number the
-value — except for the gear, whose unit *is* the thing being watched, so it rides in the small note
-under the value; only the speed is emphasised, and each cell is centred on its own middle — the label above
-the number, larger and struck twice, because egui ships no bold face). Under them, small, the rest: the heart rate, when a strap is
-reporting one — and nothing else. The gradient is deliberately **not** in the HUD: the number the app
+panel if you want it bigger; smaller than the config it does not go. Seven numbers carry the HUD,
+across the middle and in
+large type: **speed, watts, cadence, heart rate, time, distance, gear** (the unit is the label, the
+number the value — except for the gear, whose unit *is* the thing being watched, so it rides in the
+small note under the value; only the speed is emphasised, and each cell is centred on its own middle
+— the label above the number, larger and struck twice, because egui ships no bold face). The heart
+rate used to sit under them in small type, a third of the size, where it is not read from a bike; it
+is a cell of its own now, beside the watts and the cadence. The gradient is deliberately **not** in
+the HUD: the number the app
 has is the grade it *sent the trainer*, i.e. the route's gradient after the surface's constant offset
-(gravel is +3.2 %), so on a flat route in gravel a gradient in the HUD reads as a climb. The full
+(gravel is +1.2 %), so on a flat route in gravel a gradient in the HUD reads as a climb. The full
 view's `Grade` cell in the telemetry row keeps it, where there is room to know what it is; the log
-prints it too. The gear's metres per crank turn ride along in the gear cell's label. The six are sized to sit in
-one row in the default window; make it narrower and they wrap. The plate
+prints it too. The gear's metres per crank turn ride along in the gear cell's label. The seven are
+sized to sit in one row in the default window (780 px); make it narrower and they wrap, and at the
+minimum width they take two rows. The plate
 fills the window edge to edge — a plain rectangle, no border and no rounded corners, dark and
 translucent enough that the video is still there behind it.
 
@@ -258,12 +262,14 @@ translucent enough that the video is still there behind it.
 slimmed to a few dozen pixels — the route in the same gradient colours, with the white marker where you
 are on it. No axes, no legend, no labels: at that height a label would be the only thing left of the
 profile, and what a HUD is read for is the shape of what is coming and how far along it you are. It takes
-whatever room the window has left, up to 90 px, which is why the HUD's own minimum window is 150 px tall —
-a window that could not hold the strip would leave the progress line missing with no reason why. A route
+whatever room the window has left, up to 90 px, which is why the HUD's own minimum window is
+414 x 210 — 414 px is the narrowest that still lays the seven cells out in two rows, and 210 px is
+those two rows plus this strip. A narrower window would need a third row, a shorter one would lose
+the strip; either way the rider would be left with the progress line missing and no reason why. A route
 whose file has no elevation data draws no strip at all: an empty instrument is worse than none.
 
 **The HUD's window is yours to size** — it is the size you left it in next time. Drag it
-smaller and the six re-arrange: as many side by side as fit, the rest on the row below, so
+smaller and the seven re-arrange: as many side by side as fit, the rest on the row below, so
 nothing is ever clipped. A borderless window is resized by the desktop, not by the app: with
 KWin's defaults, **Alt + right mouse button drag** resizes it and **Alt + left** moves it. The
 plate is also a drag handle for moving, and the hand-over goes out with the **press** — an
@@ -272,7 +278,7 @@ until the pointer had moved would be dropped. `t` or **Full view** brings the fu
 size it had before the HUD took over — and **no box is answered in the HUD**: when one goes up while the mode
 is on (the ride finishing asks whether the ride is kept), the window comes back first, and the HUD is not
 entered while a box is standing. The size is remembered in `[ui]
-overlay_width` / `overlay_height` — 660 x 180 out of the box — which is written back when the
+overlay_width` / `overlay_height` — 780 x 210 out of the box — which is written back when the
 full view returns, the same way a resistance tuned by feel is.
 
 **A mode switch asks for a size *and* a state.** A window at the whole work area — or at the whole screen —
@@ -314,7 +320,7 @@ place. Nothing else the app sends moves anything: no move request ever, and once
 asks for nothing at all while the ride runs (a test holds that).
 
 A value the ride does not report is *absent* rather than zero: a ride without a chest strap
-has no heart-rate entry in the small line. The five keep their place either way, with a dash —
+shows `-` in the heart rate's cell, never `0 bpm`. The seven keep their place either way, with a dash —
 a hole in the row would move the numbers the rider is reading.
 
 **Why the HUD is not a second window of its own.** It cannot be, on Wayland:
@@ -618,9 +624,10 @@ trainer goes to sleep, the link goes — the rows go back to waiting, the reason
 and the screen lets go: no ride can be started on a session that is already over.
 
 **When** the hardware is woken is the rider's decision, not the app's: `o` — or the **Connect** button,
-which is the first thing in the foot — opens the connection, and picking a route deliberately does
-**not**. The trainer may be paired to the Wahoo app and the remote to a phone; a highlight on a row has
-no business taking them away. After it comes the verdict (*ready* / *waiting for the trainer*), and
+which now stands in the connection column on the right, under the device rows it opens — opens the
+connection, and picking a route deliberately does **not**. The trainer may be paired to the Wahoo app and the
+remote to a phone; a highlight on a row has no business taking them away. Above it stands the verdict
+(*ready*, with its tick, when the hardware is in), and
 **Start ride exists as a button only once the hardware is in** — a ride that cannot happen is not
 offered. The Connect button reads *Disconnect* while a session is up, and gives both devices back. A
 route handed in on the command line (`rustbike route.gpx`) connects on its way into the ride, because

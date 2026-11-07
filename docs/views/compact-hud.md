@@ -20,9 +20,10 @@ all.
 **The way back** is `t` again, or the *Full view* button in the HUD's corner. The full view
 returns at the size it had before.
 
-**Its size** is `[ui] overlay_width` / `overlay_height` (small on purpose, 660×180 by default — six cells,
-the small line and the profile strip). Its minimum is 150 px tall, which is what keeps the strip readable
-when you drag the window small.
+**Its size** is `[ui] overlay_width` / `overlay_height` (small on purpose, 780×210 by default — the
+seven numbers on one row, and the profile strip under them). Its minimum is **414 × 210**: 414 px is
+the narrowest width that still lays the seven cells out in two rows, and 210 px is those two rows plus
+the strip, which is what keeps the strip readable when you drag the window small.
 
 **A mode switch asks for a size *and* a state** — the state on its own. A window the desktop holds at the whole
 work area, or at the whole screen, cannot be resized by a client request at all, so a HUD that only asked for a
