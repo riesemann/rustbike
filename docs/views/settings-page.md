@@ -50,9 +50,8 @@ rider who is riding harder than his curve allows does not have to open the confi
 lifts a level's speed. Which fan it is about is the `fan` assignment above; with no fan assigned, the group
 has nothing to act on.
 
-**Strava** is the group for the upload, and it is mostly a **report** rather than a form: the two things it
-can decide are `Upload` (the offer of the upload square in the ride list) and `Activity` (`mark the uploaded
-ride as ridden on a trainer`), while `Application` names the client id the app is registered as — or says
+**Strava** is the group for the upload, and it is almost entirely a **report** rather than a form: the one
+thing it decides is `Upload` (the offer of the upload square in the ride list), while `Application` names the client id the app is registered as — or says
 there is none yet — and `Connection` says how the connection stands, in three states: *no API application
 yet - put client_id and client_secret into [strava]*, *not connected - the first upload opens the browser*,
 and plain *connected*. The third is deliberately bare: how long the stored token has left is nothing a rider

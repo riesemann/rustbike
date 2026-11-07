@@ -738,8 +738,8 @@ The token is a file and not a config key: `<data_dir>/strava-token.json`, writte
 rotated refresh token written down at once — Strava invalidates the old one with every renewal. Deleting
 that file is how you disconnect.
 
-The settings page has a **Strava group**, and it is mostly a report: the two things it can decide are the
-`Upload` switch and the trainer flag, while `Application` names the app it is registered as and `Connection`
+The settings page has a **Strava group**, and it is almost entirely a report: the one thing it decides is
+the `Upload` switch, while `Application` names the app it is registered as and `Connection`
 says how the connection stands — three states, from *no API application yet* to a bare *connected*
 (`crate::strava::Connection`). The line says the **state** and nothing to count: how long the token has left
 is the app's business, and a rider does nothing with the hour. The client id, the secret and the token are deliberately **not** on the page:

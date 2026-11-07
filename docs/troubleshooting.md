@@ -81,8 +81,9 @@ Five things, in this order — each one is what the app tells you if it is that:
    If the browser never comes back, the port is the thing to check (`[strava] redirect_port`) — the app
    has to be listening on it, and the callback **domain** must be `127.0.0.1` in your API application.
 
-The unit is not configurable and neither is the type: a TCX saying `Sport="Biking"` becomes a ride, and
-`trainer = true` marks it as ridden on a trainer. Everything that lands in Strava can only be deleted
+Neither the unit nor the type is configurable: a TCX saying `Sport="Biking"` becomes a ride, and the upload
+always marks the activity as **ridden on a trainer** (there is no switch for it, and no field for the activity
+type). Everything that lands in Strava can only be deleted
 there — the app has no permission to touch your activities, by design.
 
 ## The fan does not move (or will not stop)
