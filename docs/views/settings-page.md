@@ -7,7 +7,7 @@ up down the page.
 <!-- screenshot: docs/views/screenshots/settings-page.png -->
 
 **The groups** are *Rider*, *What the ride costs*, *Display*, *Gearing*, *Bluetooth devices*,
-*Handlebar remote*, *Fan*, *Routes* and *MQTT (Home Assistant)*. What each field means, and every key that is
+*Handlebar remote*, *Fan*, *Strava*, *Routes* and *MQTT (Home Assistant)*. What each field means, and every key that is
 **not** on this page, is in [Configuration](../configuration.md) — this page only says how the form
 behaves.
 
@@ -49,6 +49,18 @@ one. The highest level the watts have reached is the one the fan runs at; below 
 rider who is riding harder than his curve allows does not have to open the config file — he adds a level, or
 lifts a level's speed. Which fan it is about is the `fan` assignment above; with no fan assigned, the group
 has nothing to act on.
+
+**Strava** is the group for the upload, and it is mostly a **report** rather than a form: the two things it
+can decide are `Upload` (the offer of the upload square in the ride list) and `Activity` (`mark the uploaded
+ride as ridden on a trainer`), while `Application` names the client id the app is registered as — or says
+there is none yet — and `Connection` says how the connection stands: *no API application yet*, *not connected
+- the first upload opens the browser*, *connected until 21:30*, or *connected - renews itself on the next
+upload* (the token lasts six hours and the app renews it while an hour is left, so that state is normal and
+nothing to do). The two values that **are not** on this page are the client id and the client secret: they
+are entered by hand into `[strava]` in the config file, and the secret is never shown anywhere — a value that
+reaches a screen has been shown. The token itself is not config at all: it is a file beside your rides
+(`<data_dir>/strava-token.json`, readable by you alone), and the page reads its **state** when it opens.
+See [Configuration](../configuration.md#strava-uploading-a-ride).
 
 **Importing routes happens here**, in the *Routes* group of the form — the *Import routes* button beside
 how many routes the library holds, or `i`. It opens the **desktop's own file dialog** and copies every
@@ -100,7 +112,9 @@ routes** is a button of the *Routes* group in the form now, beside the count of 
   working from the copy it started with.
 * Typing in a field is typing: `s`, `i` and `q` are only commands while no field has the keyboard.
 
-**What is deliberately not here**: the broker's username and password. The MQTT group carries
+**What is deliberately not here**: the broker's username and password, and Strava's client id, secret and
+token — the same reason twice: a credential typed into a form ends up in a screenshot, a log line or a
+commit. The Strava group reports the **state** of the connection instead. The MQTT group carries
 everything else (publish on/off, broker, port, base topic, interval) and says in one line that
 the credentials live in `config.toml`, written by hand — a password typed into a form is a
 password that ends up in a screenshot, a log line or a commit. See

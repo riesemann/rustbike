@@ -143,6 +143,11 @@ redirect_port = 8731   # the local port Strava's redirect comes back to
 trainer = true         # mark the activity as ridden on a trainer
 ```
 
+The **settings page** (`c`) has a *Strava* group: it offers the `Upload` switch and the trainer flag, names
+the client id the app is registered as, and reports the state of the connection — but it neither takes the
+client id nor the secret (those are hand-written here, and the secret is never shown) nor touches the token
+file.
+
 `redirect_port` only has to be a port that is free on your machine: Strava matches the **domain**
 (`127.0.0.1`), not the port, and the listener is open for the few seconds the browser is away.
 

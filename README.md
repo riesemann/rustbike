@@ -738,6 +738,15 @@ The token is a file and not a config key: `<data_dir>/strava-token.json`, writte
 rotated refresh token written down at once — Strava invalidates the old one with every renewal. Deleting
 that file is how you disconnect.
 
+The settings page has a **Strava group**, and it is mostly a report: the two things it can decide are the
+`Upload` switch and the trainer flag, while `Application` names the app it is registered as and `Connection`
+says how the connection stands (four states, from *no API application yet* to *connected until 21:30* —
+`crate::strava::Connection`). The client id, the secret and the token are deliberately **not** on the page:
+the first two are hand-written into the config, and a credential that reaches a screen has been shown.
+`the_connection_line_never_carries_the_token` pins that the line is built from the state and from nothing
+else, and `the_strava_group_reports_the_application_and_the_connection` draws the page and looks for every
+one of those lines — including the secret's absence.
+
 The picker of the real routes is the **library**: the files themselves, nothing else — no index, no
 database, so a file dropped into the folder is there on the next look. **Importing** lives on the
 settings page, in the *Routes* group (the *Import routes* button, or `i`), because it is something done to
