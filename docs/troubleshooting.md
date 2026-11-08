@@ -64,7 +64,10 @@ on purpose — a route half understood is a route the ride would be wrong on. Se
 
 The setup itself (registering the API application, the callback domain, the config keys) is
 [Strava](strava.md) — if you have not done that yet, start there. What follows is what to check when it is set
-up and a ride still does not arrive; each point is what the app tells you if it is that:
+up and a ride still does not arrive; each point is what the app tells you if it is that. (If you would rather
+not register an application at all, a ride can also be handed over by hand: the row's **manual** square — see
+[Strava](strava.md#uploading-without-an-api-application). That way reports nothing back, so there is no line
+in the foot and no tick for it below.)
 
 1. **Is the offer there at all?** The *Upload* button at the end of a row in the ride list (`h`). No
    button means `[strava] enabled = false`, or the row already says *Uploaded*. `client_id` and

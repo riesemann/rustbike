@@ -33,8 +33,9 @@ page and the fan's state in the connection column — no hub, no account, no clo
 Verified on one bike: a full ride of 33:46 over the whole route, 1358 accepted slope
 updates, shifting used all the way through, and a fan asked for 100 % and then 30 % that
 answered both. **M5 is in as well** — a finished ride goes up to Strava from its own row in the archive
-(there is no read permission, by design), and it can be given a **picture of itself** to hang on the activity
-by hand — see *Uploading a ride to Strava* below; M6 (Windows/macOS) is still ahead, and what the shifting
+(there is no read permission, by design), it can be given a **picture of itself** to hang on the activity
+by hand, and a ride can be handed over **without any API application at all** — see *Uploading a ride to
+Strava* below; M6 (Windows/macOS) is still ahead, and what the shifting
 line does *not* deliver is listed under *Known limitations* in [CHANGELOG.md](CHANGELOG.md).
 
 The project is assembled from three proven prototypes:
@@ -50,7 +51,7 @@ Milestones (see the project notes in the Obsidian wiki):
 * **M2** ride engine + recorder (TCX output) — done
 * **M3** GUI ride view (map, profile, telemetry) — done
 * **M4** start/detail/end screens, history, config — done
-* **M5** Strava upload — done, with the ride's picture
+* **M5** Strava upload — done: through the API, by hand without one, with the ride's picture
 * **M6** Windows/macOS builds
 
 ## Documentation
@@ -691,11 +692,13 @@ surface and difficulty it is ridden with are the ones the home screen is showing
 other route picked there. Inside a ride (`h` in the keys above) the list is read and not
 picked: `enter` there would mean ending the ride in progress.
 
-**Every row ends in three squares** — an **upload**, a **picture** and a **delete**, one in each of the columns the
-table reserves for them (headings `upload` and `delete`, and both squares the same size). Each is a single
+**Every row ends in three squares** — an **upload**, a **picture** and a **delete** (with `[strava] enabled = false`
+the upload gives way to the **manual** hand-off, the two being alternatives), one
+in each of the columns the table reserves for them (headings `upload`, `picture` and `delete`, or `manual`
+in place of `upload`, and all the same size). Each is a single
 pictogram: an earlier version carried the word beside it, and the button came out heavier than the row it
 belongs to; the word lives in the heading above and in the **tooltip**, which says what happens rather than
-which key does it. **Neither has a keyboard shortcut.** They are painted into the row rather than laid out
+which key does it. **None has a keyboard shortcut.** They are painted into the row rather than laid out
 as widgets (`src/ui/table.rs`, `RowControls`), because the row is already one allocated rect with a click
 sense and a widget inside it would advance the layout a second time — and the room they need is reserved in
 the row's own layout, so a row that changes state does not move the columns beside it.
@@ -716,10 +719,22 @@ called. A ride Strava already has wears the **tick**, greyed out, where its uplo
 point of the feature is that a ride is not handed over twice — and a ride on its way is greyed as well.
 The **picture** square between them draws the ride's card and shows it in the file manager, selected — ready
 to be dragged onto the activity on Strava, which is the only way a picture gets there (the API takes no
-media): see [A ride's card](docs/card.md). It is the one per-row control that needs no Strava at all, and the
-only one that asks nothing, because nothing is changed and nothing leaves the machine.
+media): see [A ride's card](docs/card.md).
 
-The three squares are the app's only per-row controls, which is why they are painted into the row instead of
+**The manual square** is the way up for a rider with **no API application at all**: it shows the
+ride's own TCX — the file the API would have sent — in the file manager, selected, and opens Strava's own
+file uploader, so the two meet in the browser and nothing is sent by the app (`src/strava.rs`, `UPLOAD_PAGE`).
+It asks nothing either, and it is the fallback: it is shown when `[strava] enabled` is **off**, because that
+switch offers the API upload and the two are alternatives rather than two buttons at once. What
+it cannot do is report back: no request is made, so no answer says the ride arrived, and the row wears no
+tick. It does write one note into the ride's own sidecar — *that the app showed the file and opened the
+page*, never that the ride arrived — so the manual square greys out afterwards while the API square stays
+pressable. **Nor is the API upload afterwards an answer** (measured 2026-11-08): it was answered with an
+activity id and no `duplicate`, so whether Strava made a second copy is invisible from here — the upload's
+question therefore names the hand-over and its date first. Hand a ride over *or* upload it, not both.
+Together with the picture it makes the manual way one of the squares that needs no Strava at all.
+
+The row's squares are the app's only per-row controls, which is why they are painted into the row instead of
 being laid out as widgets, and why they stand in columns of their own: see the paragraph above.
 
 The permission is asked for once and is **`activity:write` alone** (`src/strava.rs`, `SCOPE`): the app never
@@ -728,8 +743,10 @@ reads anything back from Strava, so it asks for nothing that would let it. The c
 the app then *adds* the activity id it names), and by a marker in the ride's own sidecar
 (`RideMeta::strava`), which is written **only** once Strava has confirmed the file became an activity:
 `POST /api/v3/uploads` merely queues it, and `GET /uploads/{id}` is what says so
-(`an_upload_walks_from_queued_to_an_activity`). A failed or interrupted upload therefore leaves the ride
-exactly as it was and can be repeated — the file is never the thing that is at risk.
+(`an_upload_walks_from_queued_to_an_activity`). A hand-over writes a field of its own
+(`RideMeta::handed_over`) and makes no claim about Strava — it records only that the app showed the file and
+opened the page. A failed or interrupted upload therefore leaves the ride exactly as it was and can be
+repeated — the file is never the thing that is at risk.
 
 The work runs in a thread of its own with a channel, like the fan and the MQTT publisher, and it lives in
 the **root** of the app rather than in the list that asked: a rider presses the button, closes the list,

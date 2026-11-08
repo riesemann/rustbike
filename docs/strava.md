@@ -50,7 +50,7 @@ config file — never into a commit, a note or a screenshot:
 
 ```toml
 [strava]
-enabled = true          # offer the upload in the ride list
+enabled = true          # offer the API upload in the ride list
 client_id = "123456"    # from your API application
 client_secret = "…"     # the other half of the pair
 redirect_port = 8731    # the local port the browser comes back to
@@ -73,8 +73,9 @@ disconnect.**
 
 1. **Ride and finish a ride.** Only a *finished* ride is in the list — one that is still running has a journal
    and no record yet, so it is not listed at all (`cargo run -- --history` says what is).
-2. **`h`** on the home screen opens the ride list. Every row ends in squares — **upload**, **picture**,
-   **delete** — each in a column of its own with the word over it.
+2. **`h`** on the home screen opens the ride list. Every row ends in three squares — **upload**, **picture**,
+   **delete** — each in a column of its own with the word over it. (With `[strava] enabled = false` the
+   upload square gives way to the **manual** one: the two ways to Strava are alternatives.)
 3. **Press the upload square.** A box names the ride in the row's own words and says what the activity will be
    called; answer *Upload*. Nothing is handed over before that answer.
 4. **The first time, allow it in the browser.** The permission asked for is **`activity:write` and nothing
@@ -87,11 +88,49 @@ disconnect.**
 6. **The row wears a tick** from then on, greyed out where its upload button was. That is the end of the offer:
    a second upload of the same ride is exactly what the feature is not for.
 
+## Uploading without an API application
+
+You do not need any of the above to have your rides on Strava. The app draws the file, Strava takes it, and
+the two meet in your browser:
+
+1. **`h`** opens the ride list, and the row ends in four squares. The second one is **manual** (a file with an
+   arrow in it); the first one is the API upload.
+2. **Press it.** The ride's own file appears in your file manager **selected**, and Strava's file uploader opens
+   — `strava.com/upload/select`, the address Strava's own help names.
+3. **Press *Choose files*** there — Strava's wording — and pick the file that is already highlighted in the file
+   manager. Strava accepts **TCX, FIT and GPX** up to **25 MB** per file, and up to **15 files at once** for an
+   account without a subscription (*"How Do I Bulk Upload Activities to Strava?"* on Strava's help site).
+
+**What the app sends for it: nothing.** No request, no token, no permission — it opens a browser and shows a
+file. It is the **fallback** for a rider without an API application, so it is shown when `[strava] enabled`
+is **off** — the switch offers the API upload, and with it on the row carries that square instead.
+
+**And what it therefore cannot say:** whether the ride arrived. There is no answer to read, so you will not
+see a tick. What the app *does* write down is that **it** handed the file over, and when — a note in the
+ride's own sidecar (`RideMeta::handed_over`), which is not a claim about Strava. The row then greys the
+**manual** square out (nothing left to hand over) and leaves the **API** square pressable.
+
+**The API upload afterwards does not settle it either** (measured 2026-11-08): a ride handed over here and
+then sent through the API was answered with an activity id and **no** *duplicate* notice — so the app cannot
+tell a fresh upload from one Strava already had. It does the next best thing: the upload's question names the
+hand-over and its date, so a second copy is your decision and not an accident. If the upload does go through,
+the row wears the tick and the hand-over note stays as a record of what happened.
+
+So decide **before** you press, or read the question carefully: a ride goes up **either** by hand **or**
+through the API.
+
 ## Tips
 
+* **Two ways up, and the row offers one of them.** `[strava] enabled` decides which: on, the row's first
+  square goes through the API and reports back; off, the **manual** square hands your file over and reports
+  nothing. They are alternatives, not two buttons at once. A ride Strava already has greys its square out —
+  press it and nothing happens.
 * **Nothing is uploaded twice.** A ride with the tick offers no upload. If the ride is *already* on Strava —
   you put it up from the phone app, say — Strava answers **`duplicate`** and names the activity it kept. The
-  app adds that number and marks the ride; nothing was created a second time.
+  app adds that number and marks the ride; nothing was created a second time. That check is **Strava's own**
+  and it does not always fire: a ride that went up *by hand through the upload page* was **not** recognised
+  as a duplicate on 2026-11-08 (see the section above), and the app's handling of the answer has so far only
+  been tested against recorded answers, never seen live.
 * **The settings page reports the connection** (`c` → *Strava*): the switch that offers the upload, the client
   id the app is registered as, and the state of the connection in three cases — *no API application yet*,
   *not connected - the first upload opens the browser*, and a bare *connected*. The client id, the secret and

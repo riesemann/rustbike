@@ -32,6 +32,7 @@ from the built-in profile when the ride was one, otherwise from the ride's own r
 | double click, `enter` | take that route |
 | the *Choose* button | the same, for the row the cursor is on |
 | the row's own **upload** square | upload that ride to Strava — it asks first |
+| the row's own **manual** square | show that ride's file in the file manager and open Strava's upload page |
 | the row's own **picture** square | draw that ride's card, show it in the file manager — and open the activity on Strava where the ride already has one |
 | the row's own **delete** square | delete that ride — it asks first |
 | `esc` | back where you came from |
@@ -42,11 +43,12 @@ way to a route, beside the two pickers, and picking a route and starting one are
 wherever the route came from. A row picks the same route, not the same day: the ride starts from the
 beginning.
 
-**Every row ends in three squares** — an **upload**, a **picture** and a **delete**, each in a column of its
-own, with the
-heading above it saying which is which. Each is one pictogram and nothing else: a word beside it made the
-row's own button heavier than the row it belongs to, so what it does is in its **tooltip**. **Neither has a
-keyboard shortcut**: the two things that act on a single row are pressed on that row.
+**Every row ends in three squares** — an **upload**, a **picture** and a **delete** (with `[strava] enabled = false`
+the upload gives way to the **manual** hand-off, the two being alternatives),
+each in a column of its
+own, with the heading above it saying which is which. Each is one pictogram and nothing else: a word beside
+it made the row's own button heavier than the row it belongs to, so what it does is in its **tooltip**.
+**None of them has a keyboard shortcut**: the things that act on a single row are pressed on that row.
 
 **A ride can be uploaded to Strava from here**, on the row the cursor is on, with the row's own upload
 square. It is asked before it is done, and the box names the ride in the row's own words and says what the
@@ -61,6 +63,20 @@ by you alone). The upload itself is a request in the background — the list can
 while it runs — and the row is marked as uploaded only when Strava has confirmed the file became an
 activity, so an upload that fails leaves the ride exactly as it was and can simply be done again. See
 [Configuration](../configuration.md#strava-uploading-a-ride) for the two values you have to enter yourself.
+
+**A ride can also go to Strava without the API**, with the **manual** square beside the upload: the ride's own
+TCX — exactly the file the API would have sent — appears in the file manager **selected**, and Strava's own
+file uploader opens (`strava.com/upload/select`). You then press *Choose files* there and pick the file that
+is already highlighted. **This is the way for somebody with no API application at all**, so it is the fallback
+and is shown when `[strava] enabled` is **off**; with the API upload on, the row carries that square instead.
+Like the picture it **asks nothing** — no request is made — and like
+the picture it is greyed out once Strava has the ride. It does write one note into the ride's own sidecar
+(`RideMeta::handed_over`): *that the app showed the file and opened the page*, never that the ride arrived.
+The manual square then greys out; the API square stays pressable, because the app cannot know whether the
+rider finished in the browser. **What it cannot do is tell you whether the ride arrived**: there is no answer
+to read, so the row wears no tick. And the API upload afterwards is no answer either — measured 2026-11-08, it
+was answered with an activity id and no *duplicate*, so whether Strava made a second copy is invisible from
+here. Its question therefore names the hand-over and its date first. See [Strava](../strava.md) for the steps.
 
 **The picture of a ride is drawn from the row too**, with the square between the two: it writes the card
 (see [A ride's card](../card.md)) into the export folder and shows it in the file manager, **selected**, so the
@@ -83,8 +99,8 @@ ride that is still listed; the list is then read again, and the marker stays whe
 too" is not a hunt through the list every time. This exists on the page you open from the home screen
 only — see the last paragraph.
 
-**Opened from the home screen** it can take a route (that is what its *Choose* button is for), upload one
-and delete one, and the picked route survives `esc`/`h`: leaving the list just means "not yet". **Opened
+**Opened from the home screen** it can take a route (that is what its *Choose* button is for), upload one,
+hand one over by hand and delete one, and the picked route survives `esc`/`h`: leaving the list just means "not yet". **Opened
 during a ride it is read-only**: `enter` cannot mean "ride this one instead" while a ride is running, so
 there the table is simply there to be read — `e` ends the current ride first. Its rows carry **neither
 square** there: `d` is the resistance while riding, a question would pull the window back out of the compact

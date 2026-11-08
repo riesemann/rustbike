@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A ride can go up to Strava without the API application.** With `[strava] enabled = false` — the API
+  upload's switch — the ride list's rows offer a **manual** square in its place, which shows the ride's own
+  TCX in the file manager, selected, and opens Strava's own file
+  uploader (`strava.com/upload/select`), so a rider with no API application (and no subscription) still gets his
+  rides up by pressing *Choose files* there. The app sends nothing for it and therefore cannot report back: no
+  tick appears. It does write one local note into the ride's own sidecar — *that the app showed the file and
+  opened the page*, never that the ride arrived — so the row greys the manual square out afterwards while the
+  API square stays pressable. An API upload on the same ride is no answer either, measured on 2026-11-08: it
+  came back with an activity id and no `duplicate`, so whether Strava made a second copy is not visible from
+  the app — its question therefore names the hand-over and its date first. The square is the **fallback** and
+  is shown when `[strava] enabled` is **off**, the *API* upload's switch; with the API upload on, the row
+  carries that square instead.
+
 - **A ride's picture now comes with the page it belongs on.** The ride list's **picture** square still draws the
   card and shows the file in the file manager, selected — and where the ride is already on Strava it opens that
   activity's edit page in the browser as well, so the file and the **Media** box it goes into are on screen at

@@ -139,16 +139,20 @@ Two values come from Strava and have to be entered by hand:
 
 ```toml
 [strava]
-enabled = true         # offer the upload in the ride list
+enabled = true         # offer the API upload in the ride list
 client_id = "123456"   # from your API application on Strava's site
 client_secret = ""     # the other half of that pair; never committed
 redirect_port = 8731   # the local port Strava's redirect comes back to
 ```
 
-That is the whole section: the upload always marks the activity as **ridden on a trainer** (it is a constant,
-not a setting — the app is for rides on a trainer, and the activity says so), and the **activity type** cannot
-be chosen at all: the upload endpoint has no field for it, and Strava takes the type out of the file, where a
-TCX saying `Sport="Biking"` becomes a ride.
+`enabled` is the **API** upload only. With it **off**, the row offers the manual way instead: a ride can be
+[handed over by hand](strava.md) — the file appears in the file manager and Strava's upload page opens — which
+is exactly the way for somebody who has no API application. The two are alternatives, not two buttons at once.
+
+The upload always marks the activity as **ridden on a trainer** (it is a constant, not a setting — the app is
+for rides on a trainer, and the activity says so), and the **activity type** cannot be chosen at all: the
+upload endpoint has no field for it, and Strava takes the type out of the file, where a TCX saying
+`Sport="Biking"` becomes a ride.
 
 The **settings page** (`c`) has a *Strava* group: it offers the `Upload` switch, names the client id the app
 is registered as, and reports the state of the connection — but it neither takes the
