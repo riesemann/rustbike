@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lines are paler than the gates they lead to, and palest at a crawl, because a hint must not win over the thing
   it points at.
 
+- **The manual says what Home Assistant's *"no longer has a state class"* message means.** The entities that can
+  be empty (heart rate, the delta against the best ride, the batteries, the signal strengths) stopped carrying a
+  `state_class` in 0.5.0, for the reason the same page gives — an entity that can be empty would answer its honest
+  `unknown` with *unavailable*. Home Assistant had already written long-term statistics for them and now reports
+  the change; [the page](docs/home-assistant.md#traps) names the message, says plainly that nothing is broken and
+  nothing has to be published again, and where to clear it (**Developer tools → Statistics**).
+
 ### Fixed
 
 - **A ground stall is no longer announced as a missed gate.** The glider view's corner wrote *MISSED* for both of

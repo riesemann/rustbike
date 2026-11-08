@@ -405,6 +405,19 @@ value restarts a dwell, so `for:` would never fire and the lamp would never foll
   *Unavailable* means either the app is not running — or, if it is, that an entity carries a
   `device_class`/`state_class` and is being fed an `unknown`. The second one is a
   configuration mistake, and this app no longer makes it.
+* **A message about a missing state class is Home Assistant's, not the app's.** The entities that
+  can be empty (heart rate, the delta against the best ride, the batteries, the signal strengths)
+  stopped carrying a `state_class` in 0.5.0 — for the reason in the bullet above — and Home
+  Assistant, which had already written long-term statistics for them, now says so: *"Entity
+  sensor.rustbike_against_the_best_ride no longer has a state class, therefore we cannot track
+  long term statistics for it anymore"*. Nothing is broken, nothing needs publishing again, and the
+  entity keeps working; it simply accumulates no statistics any more (for a delta or a signal
+  strength there is nothing worth accumulating). It clears where Home Assistant offers it —
+  **Developer tools → Statistics**, the *state class removed* entry with its delete button — and
+  leaving it is harmless too: it is a repair card, not an error. Turning the class back on would
+  silence it the other way, at the price of the whole point: an entity that can be empty would
+  answer its honest *unknown* with *unavailable*, so a ride without a reference route would look
+  like a broken integration for as long as it lasted.
 * **A fan that is off can ignore `set_percentage`.** Use `fan.turn_on` with a `percentage`,
   and set the preset mode *before* the speed.
 * **`--no-ble` drives the ride synthetically**, so the "power" is a fixed 180 W — *unless* `--speed`
