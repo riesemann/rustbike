@@ -45,8 +45,18 @@ fn a_simulated_ride_writes_a_valid_tcx_and_sidecar() {
         1_700_000_000.0,
         &frames,
         &dir,
+        true,
     )
     .expect("the replay must write a ride");
+
+    // And the sidecar says the ride was the **app's own**: `--simulate` invented these frames, so nothing on
+    // it was ridden and the list offers no way to Strava for it.
+    let sidecar = std::fs::read_to_string(&finished.sidecar).expect("read the sidecar");
+    let meta: record::RideMeta = serde_json::from_str(&sidecar).expect("parse it");
+    assert!(
+        meta.simulated,
+        "a `--simulate` ride is marked as one: {sidecar}"
+    );
 
     // The TCX exists, is well-formed and carries the ride.
     let tcx = std::fs::read_to_string(&finished.tcx).expect("read the tcx");
@@ -111,6 +121,7 @@ fn exporting_a_ride_copies_it_and_leaves_the_history_alone() {
         1_700_000_000.0,
         &frames,
         &dir,
+        true,
     )
     .expect("replay");
 
@@ -163,6 +174,7 @@ fn replaying_the_same_frames_twice_is_deterministic() {
             1_700_000_000.0,
             &frames,
             &dir,
+            true,
         )
         .expect("replay")
     };
@@ -217,6 +229,7 @@ fn a_replayed_ride_with_power_rides_the_physics_and_keeps_the_trainers_speed_bes
         1_700_000_000.0,
         &frames,
         &dir,
+        true,
     )
     .expect("the replay must write a ride");
 

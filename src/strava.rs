@@ -99,10 +99,25 @@ const AUTHORIZE_WAIT: Duration = Duration::from_secs(300);
 /// What Strava is told about **how** the ride was ridden: on a trainer, always.
 ///
 /// A constant and not a setting, because it is not a decision a rider makes about one ride — the app is for
-/// rides on a trainer, and an activity that was ridden on one says so. (The **activity type** cannot be set
-/// at all: the upload endpoint has no field for it, and Strava reads the type out of the file, where a TCX
-/// says `Sport="Biking"` and becomes a ride.)
+/// rides on a trainer, and an activity that was ridden on one says so. (This is the *trainer flag*; the
+/// activity's **type** is [`SPORT_TYPE`], a field of its own.)
 pub const TRAINER: &str = "true";
+
+/// The activity type the app asks Strava for: `VirtualRide`, because every ride it records is ridden on a
+/// trainer — and Strava's type for one is exactly that.
+///
+/// Sent as the upload's `sport_type`, which overrides what Strava would otherwise read out of the file. The
+/// file's own `Sport="Biking"` would become a plain outdoor `Ride`, which would be a lie about a trainer
+/// session. The field is one value, so a ride cannot be both `VirtualRide` and `GravelRide`: the surface
+/// (gravel, MTB) stays in the name, which is where Strava shows it beside the type.
+///
+/// **The field is documented on one of Strava's two pages and not the other** — `How to Upload an Activity`
+/// lists `sport_type` (case sensitive, "Overrides type detected from file"), while the *reference* for the
+/// same endpoint lists only `file`, `name`, `description`, `trainer`, `commute`, `tags`, `data_type` and
+/// `external_id`. So the live endpoint is not known here to honour it; an upload is where that shows. Sending
+/// it is the harmless side of the bet: if Strava ignores it, the activity is the plain `Ride` it would have
+/// been anyway, and its type can be set on the activity's own page.
+pub const SPORT_TYPE: &str = "VirtualRide";
 
 pub fn redirect_uri(port: u16) -> String {
     format!("http://127.0.0.1:{port}/callback")
@@ -899,6 +914,7 @@ pub fn upload_at(
             ("name", name),
             ("external_id", external_id),
             ("trainer", TRAINER),
+            ("sport_type", SPORT_TYPE),
         ],
         ("file", "ride.tcx", bytes),
     );
@@ -1211,12 +1227,17 @@ mod tests {
     fn the_multipart_body_is_exactly_these_bytes() {
         let body = multipart(
             "BOUND",
-            &[("data_type", "tcx"), ("trainer", TRAINER)],
+            &[
+                ("data_type", "tcx"),
+                ("trainer", TRAINER),
+                ("sport_type", SPORT_TYPE),
+            ],
             ("file", "ride.tcx", b"<TCX/>"),
         );
         let expected: Vec<u8> = [
             "--BOUND\r\nContent-Disposition: form-data; name=\"data_type\"\r\n\r\ntcx\r\n",
             "--BOUND\r\nContent-Disposition: form-data; name=\"trainer\"\r\n\r\ntrue\r\n",
+            "--BOUND\r\nContent-Disposition: form-data; name=\"sport_type\"\r\n\r\nVirtualRide\r\n",
             "--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"ride.tcx\"\r\nContent-Type: application/octet-stream\r\n\r\n",
             "<TCX/>",
             "\r\n--BOUND--\r\n",
@@ -1226,8 +1247,8 @@ mod tests {
         assert_eq!(body, expected);
         assert_eq!(
             String::from_utf8_lossy(&body).matches("--BOUND").count(),
-            4,
-            "two fields and the file, and the closing boundary after them"
+            5,
+            "three fields and the file, and the closing boundary after them"
         );
         assert!(
             body.ends_with(b"\r\n--BOUND--\r\n"),
@@ -1519,6 +1540,11 @@ mod tests {
         assert!(
             requests[0].contains("name=\"trainer\"\r\n\r\ntrue"),
             "{}",
+            requests[0]
+        );
+        assert!(
+            requests[0].contains("name=\"sport_type\"\r\n\r\nVirtualRide"),
+            "the activity type is asked for, because a trainer session is a VirtualRide: {}",
             requests[0]
         );
         assert!(

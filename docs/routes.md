@@ -61,7 +61,8 @@ Six routes that need no file, generated from stretches of gradient. They are lis
 
 A profile has no place on a map, so the ride view shows the route as a **line** instead: where
 you are, where the kilometres fall, where the finish is, and where a reference ride was at the
-same moment. Everything else — recording, best time, history — behaves exactly as with a file.
+same moment — a ring in the route's colour over the line, the same mark the elevation profile stands on
+its own strip. Everything else — recording, best time, history — behaves exactly as with a file.
 
 ## Where routes come from, honestly
 

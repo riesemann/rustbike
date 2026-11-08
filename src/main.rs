@@ -83,11 +83,15 @@ fn run() -> Result<()> {
 
     // The window's flags, resolved once: `--no-ble` drives the ride synthetically, so
     // the window can be exercised without a trainer and without getting on the bike.
+    // `--no-ble` alone still needs *a* speed to be driven by, so the default stands in for it; whether the
+    // rider named one is a separate flag, and that is the one the ride is driven *at* (`--speed`).
     let sim_speed_kmh = args.no_ble.then(|| args.speed.unwrap_or(25.0));
+    let pinned_speed = args.no_ble && args.speed.is_some();
     let gui_options = |route: Option<PathBuf>| rustbike::app::Options {
         difficulty: args.difficulty,
         surface: args.surface,
         sim_speed_kmh,
+        pinned_speed,
         scan_seconds: args.scan,
         route,
         config_path: config_path.clone(),
@@ -242,6 +246,10 @@ fn run_recording(
         now_unix(),
         &frames,
         &out_dir,
+        // `--simulate` invented these frames (`--speed` is a flag, the heart rate the demo's own); a
+        // `--replay` re-runs the rider's **recorded** inputs, which is not the same thing at all — so only
+        // the first is marked, and only that one locks its ride out of Strava (`RideMeta::simulated`).
+        args.simulate,
     )?;
 
     println!("recorded ride ({} input frames)", frames.len());

@@ -132,11 +132,15 @@ falls asleep after about a minute without one, and a sleeping shell is a ride
 without gears; the probe always had this, the ride path did not, which the first
 long ride test showed as a link that kept dropping and coming back.
 
-`--no-ble` never touches the radio and drives the ride synthetically at `--speed`
-km/h (default 25), so the window can be exercised without a trainer and without
-getting on the bike: the marker walks the route, the profile playhead follows,
-and the shifting hint runs through the whole profile. Handy for checking the
-layout — or for watching the whole route at 60 km/h in a few minutes.
+`--no-ble` never touches the radio and drives the ride synthetically, so the window can be exercised
+without a trainer and without getting on the bike: the marker walks the route, the profile playhead
+follows, and the shifting hint runs through the whole profile. **With `--speed` the ride is driven at
+exactly that speed** and no power is simulated for it — the flag is the point, and it is what makes the
+comparison recipe below real. **Without `--speed`** the demo is power-driven instead (a representative
+180 W), so it behaves like a ride: slower up a climb, faster down it. Handy for checking the layout — or
+for watching the whole route at 60 km/h in a few minutes. Such a ride is **marked** as the app's own in its
+sidecar (`RideMeta::simulated`) and the ride list therefore offers no way to Strava for it: the square wears a
+lock. A ride ridden on a trainer is not marked, and is unaffected.
 
 ### Keys and mouse
 
@@ -399,7 +403,10 @@ not disagree about how big a line is.
 
 While a ride on such a route is running, the map also shows **where the best ride
 was at that moment**: a ring in the route's own colour (`[map] route_color`, red by
-default), drawn under your own blue arrow. It answers
+default), drawn under your own blue arrow. The **elevation profile** carries the same ring at the
+same moment — on the strip's own line over distance — so the comparison is legible with the map out of
+view, in the compact HUD as well as in the panel. Both come from one figure (`ghost_distance`), so the
+two views cannot disagree about where the ride being compared was. It answers
 "am I faster than last time?" by position instead of by reading a number — the ring
 ahead of you is a ride that is ahead of you. The comparison is over moving time on
 both sides (`space` freezes the ring with you), the ring is interpolated inside the
@@ -412,7 +419,7 @@ To see it without riding a whole route first, plant a reference ride headless �
 against it:
 
 ```sh
-cargo run -- --simulate --speed 60 route.gpx    # plant a 60 km/h "best"
+cargo run -- --simulate --speed 60 route.gpx    # plant a 60 km/h "best" (the planted ride is locked out of Strava)
 cargo run -- --no-ble --speed 50 route.gpx      # ride it: the ring walks away ahead
 cargo run -- --no-ble --speed 70 route.gpx      # or catch it: the ring sits behind
 ```
@@ -503,8 +510,10 @@ number the trainer would have reported instead is not the app's speed and travel
 `trainer_speed_kmh` — on that Falkenstein ride it claimed 27.7 km/h on the flat.
 
 A descent is capped (`[rider] max_descent_kmh`, 55 km/h) because a rider brakes, and the model would
-otherwise run to its terminal speed. Without power — the `--no-ble` demo, a ride with only a strap — the
-reported speed is the only one there is, and it is used. The trainer's own number is not thrown away: it
+otherwise run to its terminal speed. Without power — `--no-ble --speed 60`, where that flag *is* the
+speed, or a ride with only a strap — the reported speed is the only one there is, and it is used; a
+`--speed` ride therefore keeps its speed up a climb too, and its power readouts stay empty (nothing
+simulates watts). The trainer's own number is not thrown away: it
 travels with every recorded sample as `trainer_speed_kmh`, beside the ridden one.
 
 ### Shifting at the handlebar
@@ -715,7 +724,12 @@ not the ride's to change.
 
 **A ride can be uploaded to Strava from it too** — the **upload** square at the end of its row. It asks
 before it acts, like the delete beside it, and the box names the ride and says what the activity will be
-called. A ride Strava already has wears the **tick**, greyed out, where its upload button was — the whole
+called. It goes up as a **VirtualRide** — the type a trainer session has on Strava — with the surface
+(gravel, MTB) in the name, since Strava's type is one value and not a set. A ride the **app drove** rather
+than a rider riding it (`--simulate`, or a window without hardware) wears a **lock** where the cloud would
+be instead: it never goes up, because nothing on it was ridden — the speed is a flag, the power a constant.
+The lock stands on both ways to Strava, the cloud and the file, and its tooltip says why.
+A ride Strava already has wears the **tick**, greyed out, where its upload button was — the whole
 point of the feature is that a ride is not handed over twice — and a ride on its way is greyed as well.
 The **picture** square between them draws the ride's card and shows it in the file manager, selected — ready
 to be dragged onto the activity on Strava, which is the only way a picture gets there (the API takes no

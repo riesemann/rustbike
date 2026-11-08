@@ -11,11 +11,28 @@ the app can and cannot do, see *What goes up, and what does not*).
 ## What goes up, and what does not
 
 **Up:** the ride file the app wrote anyway (the TCX in `rides/`), under the activity name the box shows, with
-the activity marked as **ridden on a trainer**. The activity's *type* comes out of the file — a TCX saying
-`Sport="Biking"` becomes a ride — because the upload endpoint has no field for it.
+the activity marked as **ridden on a trainer** and its *type* asked for as **`VirtualRide`** (`sport_type`).
+The file's own `Sport="Biking"` would otherwise become a plain outdoor ride — which would be a lie about a
+session that was ridden on a trainer. The type is one value, so it cannot be `VirtualRide` *and* `GravelRide`
+at once: the surface (gravel, MTB) is what the activity's **name** carries.
+
+**One honest caveat about that field.** Strava documents `sport_type` on the page *How to Upload an Activity* —
+"Overrides type detected from file" — while the **reference** page for the same endpoint lists the parameters
+without it. The two pages of Strava's own documentation disagree, so whether the live endpoint honours it is
+**not verified here**: it shows on your next upload. If a ride still arrives as a plain outdoor *Ride*, nothing
+is lost — set the type on the activity's own page (activity → pencil → *Sport*), and the row's **picture**
+square is what opens that page for you.
 
 **Not up, and not configurable:** the unit, a description, and the **visibility** (your account's own default
 applies; the API cannot set it).
+
+**And a ride the app drove never goes up at all.** A headless `--simulate`, or a window ride with no hardware
+at all (`--no-ble`, with `--speed` or the demo), has nothing ridden on it — the speed is a flag and the power a
+constant — so uploading it would put a lie of a training session on Strava under your name. Those rides are
+marked as such in their sidecar (`RideMeta::simulated`), and their row offers **no** way up: where the upload
+square would be there is a **lock**, on the manual square too if that is the one switched on, and its tooltip
+says why. Everything else about such a ride works (it can be picked, exported, given a picture and deleted);
+only Strava is shut. A ride ridden on a trainer is never marked this way.
 
 **Nothing comes back.** The app holds no read permission, so it cannot show your name, list your activities or
 ask "is this ride already up there?". That question is answered two other ways: by the **marker in the ride's
@@ -93,8 +110,8 @@ disconnect.**
 You do not need any of the above to have your rides on Strava. The app draws the file, Strava takes it, and
 the two meet in your browser:
 
-1. **`h`** opens the ride list, and the row ends in four squares. The second one is **manual** (a file with an
-   arrow in it); the first one is the API upload.
+1. **`h`** opens the ride list, and the row ends in three squares — with `[strava] enabled = false` the first
+   one is the **manual** square (a file with an arrow in it) instead of the API upload.
 2. **Press it.** The ride's own file appears in your file manager **selected**, and Strava's file uploader opens
    — `strava.com/upload/select`, the address Strava's own help names.
 3. **Press *Choose files*** there — Strava's wording — and pick the file that is already highlighted in the file
@@ -147,6 +164,10 @@ through the API.
   manager, selected. **A ride that is already on Strava gets its page opened with it**: the square also opens
   the activity's edit page in your browser, which is the page the **Media** box sits on, so the file and the
   box are on screen together. Strava's own steps for the website are on that page.
+* **If the activity shows as a plain *Ride*.** The app asks for **`VirtualRide`** (and marks the activity as
+  ridden on a trainer) as it uploads, but the field it asks with is only documented on Strava's *How to Upload*
+  page and not in their reference — see the caveat above. It can always be changed afterwards on the activity's
+  own page, which the row's **picture** square opens.
 * **The unit is not part of the upload.** The file carries plain metric values, and Strava displays them in the
   unit *your Strava account* is set to — while [the card](card.md) uses `[ui] units`. The two can disagree; a
   file cannot carry a unit.

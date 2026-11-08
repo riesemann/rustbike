@@ -10,6 +10,7 @@
 
 use egui::{Align2, Color32, FontId, Rect, Stroke};
 
+use crate::ui::ghost::CASING;
 use crate::units::Units;
 
 /// The road the ride runs along, and the ticks on it.
@@ -18,9 +19,8 @@ const TICK: Color32 = Color32::from_gray(150);
 /// The arrow that means "you": the map's own marker blue, so "where I am" is one signal in both
 /// views.
 const YOU: Color32 = Color32::from_rgb(25, 70, 210);
-/// What the ghost's ring is cased in, so it reads on the road the same way it reads on the map.
-const CASING: Color32 = Color32::from_rgba_premultiplied(215, 215, 215, 215);
-
+// What the ring and the rider's arrow are cased in — the pale tone borrowed from the one owner of the
+// ghost ([`crate::ui::ghost`], see the import above), so all three views case their marks alike.
 const BAR_H: f32 = 22.0;
 const SIDE_M: f32 = 46.0;
 /// The rider's arrow and the ghost's ring hang **above** the line, with the arrow's tip on it: the
@@ -195,9 +195,12 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
     let line = track.min.y;
     if let Some(ghost_m) = bar.ghost_m {
         let x = left + (right - left) * fraction(ghost_m, bar.total_m);
-        let ring = egui::pos2(x, line - RING_R - 1.0);
-        painter.circle_stroke(ring, RING_R, Stroke::new(4.0, CASING));
-        painter.circle_stroke(ring, RING_R, Stroke::new(2.0, bar.route_color));
+        crate::ui::ghost::ring(
+            &painter,
+            egui::pos2(x, line - RING_R - 1.0),
+            RING_R,
+            bar.route_color,
+        );
     }
 
     // The rider: an arrow with its tip on the line, pointing down at where the ride is.

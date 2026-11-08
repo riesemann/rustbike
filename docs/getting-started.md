@@ -10,7 +10,11 @@
   pass yet (M6).
 
 Without any of that: `cargo run -- --no-ble` opens the window and drives the ride
-synthetically, so you can look at everything except the trainer.
+synthetically, so you can look at everything except the trainer. Add `--speed 60` to
+drive it at exactly 60 km/h (no power is simulated then); without `--speed` the demo
+is power-driven, so it slows on a climb like a real ride. Such a ride is marked as the
+app's own and **cannot be uploaded to Strava** — the ride list wears a lock where the upload
+square would be (nothing on it was ridden).
 
 ## Build and start
 

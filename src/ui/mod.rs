@@ -8,6 +8,7 @@ pub mod arcade;
 pub mod connect;
 pub mod dialog;
 pub mod distance;
+pub mod ghost;
 pub mod glider;
 pub mod history;
 pub mod icons;

@@ -115,6 +115,13 @@ pub const UPLOAD_FILE: MaterialIcon = icons::ICON_UPLOAD_FILE;
 
 /// A successful answer, where [[`crate::ui::style`]]'s tick used to be painted by hand.
 pub const OK: MaterialIcon = icons::ICON_CHECK;
+/// A ride that can never go to Strava: the row's upload square wears this instead of the cloud.
+///
+/// Its own symbol rather than the greyed cloud, because "not now" and "never" are different things: the
+/// greyed cloud beside a tick means *done*, and a greyed cloud on its own would read as an upload that is
+/// currently unavailable. A lock says the door is shut, which is what the sidecar's `simulated` means —
+/// the numbers were never ridden, so nothing of it belongs on Strava.
+pub const LOCKED: MaterialIcon = icons::ICON_LOCK;
 
 /// A refused answer, where the painted cross used to be.
 pub const FAILED: MaterialIcon = icons::ICON_CLOSE;

@@ -126,7 +126,9 @@ pub struct Cell {
 pub struct ProfileStrip<'a> {
     pub profile: &'a crate::route::profile::ElevationProfile,
     pub steep_max_pct: f64,
-    pub playhead_m: f64,
+    /// Where the rider is and where the reference ride is, on the strip's own line: the playhead and the
+    /// ring, so the HUD answers "how far ahead am I" in the same picture as the full view.
+    pub marks: crate::ui::profile::Marks,
     /// The same choice the ride view's panel makes: a route from a file is a place, so the strip draws its
     /// elevation; a built-in session is defined by its stretches, so it draws the gradient on the fixed axis.
     pub view: crate::ui::profile::View,
@@ -435,7 +437,7 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud, strip: Option<&ProfileStrip>) -> bool 
                             ui,
                             strip.profile,
                             strip.steep_max_pct,
-                            Some(strip.playhead_m),
+                            strip.marks,
                             strip.view,
                             room.min(STRIP_MOST_H),
                         );
@@ -776,7 +778,11 @@ mod tests {
         let strip = ProfileStrip {
             profile: &profile,
             steep_max_pct: 8.0,
-            playhead_m: 5_000.0,
+            marks: crate::ui::profile::Marks {
+                playhead_m: Some(5_000.0),
+                ghost_m: Some(4_000.0),
+                route_color: Color32::from_rgb(230, 60, 60),
+            },
             view: crate::ui::profile::View::Gradient,
         };
         let frame = |with_strip: bool| {
@@ -984,7 +990,10 @@ mod tests {
         let strip = ProfileStrip {
             profile: &profile,
             steep_max_pct: 8.0,
-            playhead_m: 1_000.0,
+            marks: crate::ui::profile::Marks {
+                playhead_m: Some(1_000.0),
+                ..Default::default()
+            },
             view: crate::ui::profile::View::Gradient,
         };
         let full = Hud {

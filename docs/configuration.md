@@ -149,10 +149,12 @@ redirect_port = 8731   # the local port Strava's redirect comes back to
 [handed over by hand](strava.md) — the file appears in the file manager and Strava's upload page opens — which
 is exactly the way for somebody who has no API application. The two are alternatives, not two buttons at once.
 
-The upload always marks the activity as **ridden on a trainer** (it is a constant, not a setting — the app is
-for rides on a trainer, and the activity says so), and the **activity type** cannot be chosen at all: the
-upload endpoint has no field for it, and Strava takes the type out of the file, where a TCX saying
-`Sport="Biking"` becomes a ride.
+The upload always marks the activity as **ridden on a trainer** (`strava::TRAINER`) and asks Strava for the
+activity type **`VirtualRide`** (`strava::SPORT_TYPE`) — both are constants, not settings: the app is for rides
+on a trainer, and a trainer session is what Strava calls a VirtualRide. The file's own `Sport="Biking"` would
+become a plain outdoor ride, so the type is sent as the upload's `sport_type` to override it. The type is a
+single value, so a ride cannot carry `GravelRide` or `MountainBikeRide` as well; the surface belongs in the
+activity's name.
 
 The **settings page** (`c`) has a *Strava* group: it offers the `Upload` switch, names the client id the app
 is registered as, and reports the state of the connection — but it neither takes the

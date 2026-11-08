@@ -127,7 +127,6 @@ pub const MARKER_COLOR: Color32 = crate::ui::style::BLUE;
 /// time's line and this is where it was. The white casing is what keeps it legible
 /// where it sits on the line itself.
 const GHOST_RADIUS: f32 = 7.5;
-const GHOST_CASING: f32 = 2.0;
 
 /// What the far edge of a tilted view shows: the ground data stops there, and
 /// above it is "sky" rather than a missing tile.
@@ -769,12 +768,7 @@ fn draw_ghost(painter: &egui::Painter, view: &View, at: LatLon, color: Color32) 
     if !view.rect.expand(32.0).contains(anchor) {
         return; // panned away — nothing to paint
     }
-    painter.circle_stroke(
-        anchor,
-        GHOST_RADIUS,
-        Stroke::new(GHOST_CASING * 2.0, Color32::from_white_alpha(215)),
-    );
-    painter.circle_stroke(anchor, GHOST_RADIUS, Stroke::new(GHOST_CASING, color));
+    crate::ui::ghost::ring(painter, anchor, GHOST_RADIUS, color);
 }
 
 fn draw_attribution(painter: &egui::Painter, rect: Rect, text: &str) {

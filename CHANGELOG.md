@@ -9,6 +9,111 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The glider view's opening stretch has speed lines.** Until the first gate is anywhere near (it stands
+  1 250 m out), the picture showed a rider nothing but scenery and three numbers — so a few pale **streaks** now
+  scroll past at the ride's own speed. They are laid out like the gates (one every 130 m of road, placed by a hash
+  of their own number), which is what makes them move at exactly the pace of the ride: a metre is a pixel, so a
+  streak that passed passed because the rider rode it. They are longer and brighter the faster he goes — the one
+  speed cue a picture of a moving world cannot give on its own. They **belong to the road before the first gate**
+  and end with it: the last streak stands short of the gate, so the layer runs out of the picture streak by streak
+  rather than being switched off on the frame the gate appears. They are also a **corridor into that gate**: a
+  band centred on its opening — wide where the stretch begins, narrowing to exactly the opening's height by the
+  time the gate is reached, with the individual lines scattered inside it — so there is something to aim *between*
+  and the stretch teaches the aim it ends on, with the scatter kept where there is still room to correct it. The
+  lines are paler than the gates they lead to, and palest at a crawl, because a hint must not win over the thing
+  it points at.
+
+### Fixed
+
+- **A ground stall is no longer announced as a missed gate.** The glider view's corner wrote *MISSED* for both of
+  the two things that cost the streak: a gate flown past outside its opening, and the glider flown into the ground
+  (or the sky). So a rider who had not pedalled yet — the glider sinks when nobody pedals — was told he had missed
+  a gate that was a kilometre away and not in the picture at all. The notice now carries its reason
+  (`glider::Notice`: *MISSED* / *STALLED*), and *MISSED* can only appear once a gate has actually been missed.
+
+- **The glider view no longer drops a gate the instant it is flown through.** A gate was drawn only while it was
+  still *ahead* of the rider, so it vanished right at the glider's column — exactly where its answer was earned,
+  and that answer is the only feedback the view has. Passed gates are now drawn too, behind the glider for as long
+  as any part of them is on the picture, and they **fade out towards the picture's own left rim**: full at the
+  glider, gone once the gate's last pixel has left by the edge, so a gate leaves instead of blinking out. A gate
+  **arriving** was dropped until more than half of it was already inside the picture, so it appeared as a hard edge
+  about half its own width in; it is now drawn from the moment its leading edge crosses the right rim and comes up
+  to full strength over 40 px of road — a much shorter fade than the way out, because arriving is news. The rule at
+  both ends is one: a gate is drawn exactly while some of it is inside the picture, and its **strength** is what
+  fades. Which gates a frame draws follows from **the picture's rims** — the road it covers, one gate either side —
+  and not from a count of gates: a count is a distance, and with four gates ahead drawn by number a gate joined the
+  drawing only once the rider was within that distance of it, which on a window wider than 1 000 m was well inside
+  the picture — so it arrived at full strength, half-way up the screen, instead of at the rim.
+  The verdicts the drawn gates need are kept for a dozen of them (`VERDICTS_KEPT`, a handful of numbers), since how
+  many stand in view depends on the window's width.
+- **A glider ride starts on an empty picture.** The first gate stood one spacing out (250 m) in a picture about a
+  kilometre of road wide, so three or four gates were already hanging in the middle of it the moment a ride began
+  — a game that was already running. The first gate is now **1 250 m** out (`GATE_FIRST_M`), so every gate arrives
+  the way the others do: from the right rim, fading in. The layout is a constant rather than a share of the
+  window's width, because the flight judges a gate by the *distance* passing it — gates that moved when the window
+  did would be judged twice or not at all. The inverse of the layout (`gate_index`) moved next to it for the same
+  reason `travelled / 250` was right only by accident.
+
+### Added
+
+- **A gate in the glider view says whether it was met.** Its edge — and, tinted, its body — is the cabinet's cyan
+  while the gate is still coming, **green** for one flown through and **red** for one missed, so the last gate is
+  read without reading a number. The verdict is kept for the gates that are still on the picture
+  (`Flight::verdict`, kept for the dozen gates a wide window can show), which is what lets a passed gate keep
+  saying it while it fades.
+
+- **A ride the app drove cannot go to Strava, and says so with a lock.** `--simulate` (headless) and a window
+  ride with no hardware at all (`--no-ble`, `--speed` as much as the 180 W demo) have nothing *ridden* on them —
+  the speed is a flag, the power a constant — so an activity made of one would be a training session that never
+  happened, told under the rider's own name. Such a ride is marked as the app's own in its own sidecar
+  (`RideMeta::simulated`: set from `live()` where the recording is opened, and from `--simulate` on the headless
+  path — a `--replay` of recorded inputs is **not** marked, those numbers were ridden), and the ride list offers
+  no way up for it: where the upload square would be there is a **padlock** (`ui::icons::LOCKED`) — on the manual
+  square as well where that is the one switched on — greyed, not pressable, with the reason in its tooltip.
+  A padlock rather than a greyed cloud, because the row already uses grey for *done* (the tick beside an uploaded
+  ride), and "not now" and "never" are different answers. Everything else about the ride still works: it can be
+  picked, exported, given a picture and deleted. A ride ridden on a trainer carries no mark and is unaffected —
+  and neither is a sidecar written before the field existed, where `serde(default)` means "ridden", the honest
+  default for the rides that do predate it.
+
+### Fixed
+
+- **`--speed` is now the speed the ride is actually driven at.** `--no-ble --speed 60` announced "driving the
+  route at 60 km/h" and then ran at the demo's fixed 180 W: the synthetic inputs carried a speed *and* a
+  power, and the engine computes its speed from the power whenever there is any, so the flag meant nothing.
+  The inputs now name a power only in the plain `--no-ble` demo (where no speed was asked for); with
+  `--speed` the ride is driven at that speed exactly and no power is invented for it — the choice
+  `record::simulate_frames` already makes for `--simulate`, and what makes the documented comparison real
+  (plant a 60 km/h reference with `--simulate`, then ride at `--no-ble --speed 50` or `70` and watch the
+  ring). Worth knowing: with `--speed` the power readouts are empty, because nothing simulates watts.
+  The fallback inputs also existed **twice** — one copy for the frame that drives the ride, one for the
+  HUD/MQTT — so a ride could be driven by one number and drawn from another; there is one owner now.
+
+### Added
+
+- **The reference ride is on the elevation profile now, not only on the map and the distance bar.** The
+  profile strip stands a **ring** in the route's own colour on its own line where the best ride on this
+  route was at this moment — so "how do I stand against that ride" is readable with the map out of view, in
+  the ride view's panel and in the compact HUD alike. It is the same mark, from the same figure, the map's
+  ghost and the distance bar's marker are drawn from, and the ring is drawn *under* the playhead so a rider
+  who has caught the reference is never hidden by it. The shape now lives in one place (`ui::ghost::ring`),
+  which the map and the distance bar draw through as well. (The view-by-view pages claimed such a marker on
+  the profile all along — the code did not draw one; it does now.)
+
+### Fixed
+
+- **An uploaded ride is now a *VirtualRide* on Strava, not an outdoor ride.** The upload asks for the activity
+  type explicitly (`strava::SPORT_TYPE`, sent as the `sport_type` field) instead of leaving it to the TCX,
+  whose `Sport="Biking"` became a plain outdoor *Ride* — a wrong label on a session that was ridden on a
+  trainer. The type is one value, so it is `VirtualRide` and not `GravelRide`/`MountainBikeRide`: the surface
+  (gravel, MTB) is what the activity's name carries. The code comment and the documentation that claimed the
+  upload endpoint had no field for the activity type are corrected — with the caveat that Strava's own two
+  pages disagree about the field: *How to Upload an Activity* documents `sport_type`, the endpoint's reference
+  lists it nowhere. Whether the live endpoint honours it is therefore not verified here and shows on the next
+  upload; if it does not, the activity's type is set on its own page, which the row's picture square opens.
+
+### Added
+
 - **A ride can go up to Strava without the API application.** With `[strava] enabled = false` — the API
   upload's switch — the ride list's rows offer a **manual** square in its place, which shows the ride's own
   TCX in the file manager, selected, and opens Strava's own file

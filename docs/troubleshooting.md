@@ -93,9 +93,9 @@ in the foot and no tick for it below.)
    Where the ride is already on Strava, that square opens the activity's edit page for you as well, so the
    Media box is already on screen. See [A ride's card](card.md).
 
-Neither the unit nor the type is configurable: a TCX saying `Sport="Biking"` becomes a ride, and the upload
-always marks the activity as **ridden on a trainer** (there is no switch for it, and no field for the activity
-type). Everything that lands in Strava can only be deleted
+Neither the unit nor the type is configurable: the upload always marks the activity as **ridden on a
+trainer** and asks for the type **`VirtualRide`** (both constants, no switch), because a TCX saying
+`Sport="Biking"` would become a plain outdoor ride. Everything that lands in Strava can only be deleted
 there — the app has no permission to touch your activities, by design.
 
 ## The fan does not move (or will not stop)

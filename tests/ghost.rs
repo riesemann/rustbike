@@ -50,6 +50,8 @@ fn write_ride(dir: &Path, route: &Route, kmh: f64) -> (ElevationProfile, record:
         1_700_000_000.0,
         &frames,
         dir,
+        // From `simulate_frames`: the app's own numbers, so the ride is locked out of Strava.
+        true,
     )
     .expect("the replay must write a ride");
     (profile, finished)

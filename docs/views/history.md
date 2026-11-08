@@ -31,7 +31,7 @@ from the built-in profile when the ride was one, otherwise from the ride's own r
 | click | pick a row |
 | double click, `enter` | take that route |
 | the *Choose* button | the same, for the row the cursor is on |
-| the row's own **upload** square | upload that ride to Strava — it asks first |
+| the row's own **upload** square | upload that ride to Strava — it asks first (a ride the app drove wears a **lock** instead, and does nothing) |
 | the row's own **manual** square | show that ride's file in the file manager and open Strava's upload page |
 | the row's own **picture** square | draw that ride's card, show it in the file manager — and open the activity on Strava where the ride already has one |
 | the row's own **delete** square | delete that ride — it asks first |
@@ -55,6 +55,13 @@ square. It is asked before it is done, and the box names the ride in the row's o
 activity will be called. Once Strava has it, that square wears a **tick** and is greyed out — that is the end
 of the offer, because a second upload of the same ride is exactly what the button is not for — and while a
 ride is on its way the square is greyed too.
+
+**A ride the app drove never goes up at all.** One from a headless `--simulate`, or from a window ride with no
+hardware (`--no-ble`, `--speed`), has nothing ridden on it, so it is marked as such in its own sidecar
+(`RideMeta::simulated`) and its square wears a **lock** — the cloud, or the manual file, greyed out and not
+pressable, with the reason in its tooltip. The lock is not the upload's grey: a greyed cloud beside a tick
+means *done*, and this means *never*. Everything else about such a ride works here — it can be picked,
+exported, given a picture and deleted; only Strava is shut.
 
 Uploading is the only thing this app asks Strava for permission to do, and it asks for it **once**: the
 first upload with no token behind it puts up a box offering to connect, a browser opens on Strava's own

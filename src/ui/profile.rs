@@ -18,6 +18,38 @@ use egui::{Color32, FontId, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 use crate::route::profile::{ElevationProfile, ProfileReading, steepness};
 
+/// The radius of the reference ride's ring **on this strip** — smaller than the map's, because the HUD's
+/// strip can be fourteen pixels tall and a ring that filled it would be a blob rather than a mark. The
+/// shape, the casing and the colour are the ones every view draws ([`crate::ui::ghost`]).
+const GHOST_R: f32 = 5.0;
+
+/// What the strip marks on the line: where the rider is, and where the ride being compared was.
+///
+/// One value rather than two arguments, because the two marks are read *against each other* — a playhead
+/// without its ghost is a different picture, and a caller that forgot the colour would draw the ghost in
+/// nothing at all. [`Default`] is "nothing marked", which is what a picture with no ride behind it wants.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Marks {
+    /// The ride's own position, drawn as the white playhead.
+    pub playhead_m: Option<f64>,
+    /// The reference ride's position at this moment, drawn as the ring in the route's colour — `None`
+    /// while there is no comparable earlier ride on this route (or the ride has not started).
+    pub ghost_m: Option<f64>,
+    /// The route's own colour (`[map] route_color`), so the ring is the same colour here as on the map
+    /// and on the distance bar.
+    pub route_color: Color32,
+}
+
+impl Default for Marks {
+    fn default() -> Self {
+        Self {
+            playhead_m: None,
+            ghost_m: None,
+            route_color: Color32::WHITE,
+        }
+    }
+}
+
 /// Colour of the playhead — white, the one tone the strip's own green-to-red ramp
 /// never produces.
 ///
@@ -209,7 +241,7 @@ fn picture(
     geometry: &Geometry,
     profile: &ElevationProfile,
     steep_max_pct: f64,
-    playhead_m: Option<f64>,
+    marks: Marks,
 ) {
     let plot = geometry.plot;
     // --- the coloured profile, one column per pixel -------------------------
@@ -256,8 +288,30 @@ fn picture(
         ));
     }
 
+    // --- the reference ride, then the playhead ---------------------------------
+    // The ghost first, so a rider who has caught the reference is never hidden by it — the same order
+    // the map and the distance bar draw them in.
+    if let Some(distance) = marks
+        .ghost_m
+        .filter(|d| (0.0..=geometry.total_m).contains(d))
+        && let Some(reading) = profile.at_distance(distance)
+    {
+        crate::ui::ghost::ring(
+            painter,
+            pos2(
+                geometry.x_of(distance),
+                geometry.top_of(reading.elevation_m, reading.gradient_pct),
+            ),
+            GHOST_R,
+            marks.route_color,
+        );
+    }
+
     // --- playhead (where the ride is) --------------------------------------
-    if let Some(distance) = playhead_m.filter(|d| (0.0..=geometry.total_m).contains(d)) {
+    if let Some(distance) = marks
+        .playhead_m
+        .filter(|d| (0.0..=geometry.total_m).contains(d))
+    {
         let x = geometry.x_of(distance);
         painter.add(Shape::line_segment(
             [pos2(x, plot.min.y), pos2(x, plot.max.y)],
@@ -285,7 +339,7 @@ pub fn strip(
     ui: &mut Ui,
     profile: &ElevationProfile,
     steep_max_pct: f64,
-    playhead_m: Option<f64>,
+    marks: Marks,
     view: View,
     height: f32,
 ) {
@@ -301,14 +355,14 @@ pub fn strip(
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, PLATE);
     let geometry = Geometry::of(rect, profile, view);
-    picture(&painter, &geometry, profile, steep_max_pct, playhead_m);
+    picture(&painter, &geometry, profile, steep_max_pct, marks);
 }
 
 pub fn show(
     ui: &mut Ui,
     profile: &ElevationProfile,
     steep_max_pct: f64,
-    playhead_m: Option<f64>,
+    marks: Marks,
     view: View,
 ) -> ProfileResponse {
     // Hoverable as well as clickable: the pointer drives the readout below, and the
@@ -347,7 +401,7 @@ pub fn show(
 
     // The picture itself is drawn from one place (`picture`), which the compact HUD's strip uses too.
     let geometry = Geometry::of(plot, profile, view);
-    picture(&painter, &geometry, profile, steep_max_pct, playhead_m);
+    picture(&painter, &geometry, profile, steep_max_pct, marks);
 
     // --- labels -------------------------------------------------------------
     match view {
@@ -503,9 +557,31 @@ mod tests {
         columns: Vec<Rect>,
         flat_y: Option<f32>,
         plot: Rect,
+        /// Every **stroked** circle, as `(centre, radius, colour)`: the reference ride's ring, which is
+        /// drawn as two strokes. The rider's own marker is a *filled* circle and is not in here.
+        rings: Vec<(egui::Pos2, f32, Color32)>,
+        /// Where the white playhead's line ended up, and where it sits among the shapes — so a test can
+        /// ask both "where is the rider" and "is the ghost drawn before him".
+        playhead_x: Option<f32>,
+        playhead_at: Option<usize>,
     }
 
+    /// The colour a test paints the ring in — anything but the strip's own palette, so it cannot be
+    /// confused with what the picture draws anyway.
+    const ROUTE: Color32 = Color32::from_rgb(230, 60, 60);
+
     fn draw(profile: &ElevationProfile, view: View) -> Drawn {
+        draw_marks(
+            profile,
+            view,
+            Marks {
+                playhead_m: Some(1_000.0),
+                ..Default::default()
+            },
+        )
+    }
+
+    fn draw_marks(profile: &ElevationProfile, view: View, marks: Marks) -> Drawn {
         let ctx = crate::ui::style::headless_context();
         let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 400.0));
         let mut output = ctx.run_ui(
@@ -514,7 +590,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                let _ = show(ui, profile, 8.0, Some(1_000.0), view);
+                let _ = show(ui, profile, 8.0, marks, view);
             },
         );
         output.textures_delta.clear();
@@ -526,8 +602,18 @@ mod tests {
         );
         let mut columns = Vec::new();
         let mut flat_y = None;
-        for clipped in &output.shapes {
+        let mut rings = Vec::new();
+        let mut playhead_x = None;
+        let mut playhead_at = None;
+        for (index, clipped) in output.shapes.iter().enumerate() {
             match &clipped.shape {
+                egui::Shape::Circle(circle) if circle.stroke.width > 0.0 => {
+                    rings.push((circle.center, circle.radius, circle.stroke.color));
+                }
+                egui::Shape::LineSegment { points, stroke } if stroke.color == PLAYHEAD_COLOR => {
+                    playhead_x = Some(points[0].x);
+                    playhead_at = Some(index);
+                }
                 // One pixel wide, not the background and tall enough not to be a legend swatch: a
                 // column of the route. (The legend is drawn with the same primitive, one pixel per
                 // step, seven pixels tall — which is exactly what a "the columns are level" test
@@ -552,6 +638,9 @@ mod tests {
             columns,
             flat_y,
             plot,
+            rings,
+            playhead_x,
+            playhead_at,
         }
     }
 
@@ -583,7 +672,10 @@ mod tests {
                         ui,
                         profile,
                         8.0,
-                        Some(playhead_m),
+                        Marks {
+                            playhead_m: Some(playhead_m),
+                            ..Default::default()
+                        },
                         View::Gradient,
                         area.height(),
                     );
@@ -752,6 +844,121 @@ mod tests {
             drawn.plot.height()
         );
         assert!(drawn.flat_y.is_none(), "and there is no flat line in it");
+    }
+
+    /// The strip marks the ride being compared as well: a **ring** in the route's own colour, standing
+    /// on the line where the earlier ride was at this moment — the same mark the map and the distance bar
+    /// draw, so "how far ahead am I" is one signal in three views.
+    #[test]
+    fn the_reference_ride_is_a_ring_on_the_line() {
+        let profile = profile_of(
+            crate::training::PROFILES
+                .iter()
+                .find(|p| p.name == "Flat 20 km")
+                .expect("the flat profile is built in"),
+        );
+        let drawn = draw_marks(
+            &profile,
+            View::Gradient,
+            Marks {
+                playhead_m: Some(10_000.0),
+                ghost_m: Some(4_000.0),
+                route_color: ROUTE,
+            },
+        );
+
+        // Two strokes, one centre, one radius: a ring, not a filled dot.
+        assert_eq!(drawn.rings.len(), 2, "{:?}", drawn.rings);
+        let (centre, radius, _) = drawn.rings[0];
+        assert_eq!(
+            drawn.rings[0].1, drawn.rings[1].1,
+            "both strokes on one radius"
+        );
+        assert_eq!(drawn.rings[0].0, drawn.rings[1].0, "and on one centre");
+        assert_eq!(
+            drawn.rings[1].2, ROUTE,
+            "the route's colour is the stroke on top"
+        );
+        assert_eq!(drawn.rings[0].2, crate::ui::ghost::CASING, "cased");
+
+        // It stands where 4 km of 20 km is — a fifth of the way along the plot, and left of the rider.
+        let expected_x = drawn.plot.min.x + drawn.plot.width() * 0.2;
+        assert!(
+            (centre.x - expected_x).abs() < 2.0,
+            "the ring is at 4 km of a 20 km profile: {:.1} px vs {expected_x:.1} px",
+            centre.x
+        );
+        let playhead_x = drawn.playhead_x.expect("the rider's marker");
+        assert!(
+            centre.x < playhead_x,
+            "the ghost behind the rider is drawn to his left"
+        );
+        assert!(
+            drawn.playhead_at.unwrap_or(0) > 0,
+            "and the rider's marker is there to be drawn over it"
+        );
+
+        // On the line: the ring's centre is the profile's own height at that distance.
+        let geometry = Geometry::of(drawn.plot, &profile, View::Gradient);
+        let reading = profile.at_distance(4_000.0).expect("a reading at 4 km");
+        let line_y = geometry.top_of(reading.elevation_m, reading.gradient_pct);
+        assert!(
+            (centre.y - line_y).abs() < 1.0,
+            "the ring stands on the line: {:.1} px vs the line's {line_y:.1} px",
+            centre.y
+        );
+        assert!(radius > 0.0);
+    }
+
+    /// A ride with no reference: no ring at all. That is the state most rides are in, so the strip has to
+    /// be exactly the picture it was before the ghost existed.
+    #[test]
+    fn no_reference_ride_is_no_ring() {
+        let profile = profile_of(&crate::training::PROFILES[0]);
+        for ghost_m in [None, Some(-5.0), Some(25_000.0)] {
+            let drawn = draw_marks(
+                &profile,
+                View::Gradient,
+                Marks {
+                    playhead_m: Some(10_000.0),
+                    ghost_m,
+                    route_color: ROUTE,
+                },
+            );
+            assert!(
+                drawn.rings.is_empty(),
+                "no ring for {ghost_m:?} on a 20 km profile: {:?}",
+                drawn.rings
+            );
+        }
+    }
+
+    /// The ring answers the question it is there for: **which side of the reference ride the rider is
+    /// on**. Ahead of it the ring is behind the playhead, behind it the ring is ahead — the same picture
+    /// the distance bar draws on a line.
+    #[test]
+    fn the_ring_says_which_side_of_the_reference_ride_the_rider_is_on() {
+        let profile = profile_of(&crate::training::PROFILES[0]);
+        let at = |ghost_m: f64| {
+            draw_marks(
+                &profile,
+                View::Gradient,
+                Marks {
+                    playhead_m: Some(10_000.0),
+                    ghost_m: Some(ghost_m),
+                    route_color: ROUTE,
+                },
+            )
+        };
+        let playhead = at(0.0).playhead_x.expect("the rider's marker");
+        assert!(
+            at(4_000.0).rings[0].0.x < playhead,
+            "a reference 6 km back sits behind the rider"
+        );
+        assert!(
+            at(15_000.0).rings[0].0.x > playhead,
+            "and one 5 km up the road sits in front of him"
+        );
     }
 
     /// The playhead has to be findable at a glance on a strip whose every column is

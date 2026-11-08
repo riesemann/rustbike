@@ -12,8 +12,10 @@ gears keep running exactly as in the full view; `+`/`-`, `d`/`D`, `space` and `e
 **The strip** is the ride view's own profile, drawn without its axes, legend and labels — at a few dozen
 pixels tall a label would be the only thing left of the profile. Colours and the view are the retake of the
 panel's: a route from a file is a place, so it shows elevation; a built-in session is defined by its
-stretches, so it shows the gradient on the fixed −2…+10 % axis. The white marker is where you are, which is
-the thing a HUD of numbers cannot say. It takes whatever room the window has left (up to 90 px), so a HUD
+stretches, so it shows the gradient on the fixed −2…+10 % axis. The **white marker** is where you are, which is
+the thing a HUD of numbers cannot say — and once a best ride exists on this profile a **ring** in the route's
+colour stands on the same line where *that* ride was at this moment, so "how far ahead am I" is answered in
+the HUD too. The ring is drawn first, so a rider who has caught the reference is never hidden by it. It takes whatever room the window has left (up to 90 px), so a HUD
 dragged small shows a thin strip rather than none; a route with no elevation data in its file draws none at
 all.
 

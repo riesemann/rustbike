@@ -685,6 +685,7 @@ mod tests {
             },
             strava: None,
             handed_over: None,
+            simulated: false,
         };
         Card::of(
             &meta,
@@ -969,6 +970,7 @@ mod tests {
             },
             strava: None,
             handed_over: None,
+            simulated: false,
         };
         std::fs::write(
             rides.join(format!("{stem}.meta.json")),

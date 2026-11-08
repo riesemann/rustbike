@@ -59,6 +59,20 @@ pub struct RideMeta {
     /// every sidecar written before this existed has no such field, and "no field" means "never handed over".
     #[serde(default)]
     pub handed_over: Option<HandOver>,
+    /// Whether the **app drove** this ride rather than a rider riding it: a headless `--simulate`, or a
+    /// window ride without hardware (`--no-ble`, which is where `--speed` and the 180 W demo live).
+    ///
+    /// It exists for exactly one decision: such a ride **never goes to Strava**. Nothing on it was ridden —
+    /// the speed is a flag, the power a constant (or absent), and the heart rate the demo's own number — so
+    /// an activity made from it would be a lie told in the rider's name, and the archive's other rides are
+    /// the only thing on Strava that should claim to be a training session. The row therefore offers no way
+    /// up for it and says why ([`crate::ui::history::RowStrava`]).
+    ///
+    /// `default`, like its two neighbours, and here the default is the honest one: a sidecar written before
+    /// this existed came from a window with hardware, or from a replay of recorded frames — neither of which
+    /// is an invented ride. `false` also means "field absent", so a genuine old ride is never locked out.
+    #[serde(default)]
+    pub simulated: bool,
 }
 
 /// That a ride's file was shown to Strava **by hand** once — when, and by nobody's confirmation.
@@ -122,7 +136,19 @@ impl RideMeta {
             summary: RideSummary::default(),
             strava: None,
             handed_over: None,
+            simulated: false,
         }
+    }
+
+    /// The same metadata, marked as a ride the app **drove** rather than one a rider rode.
+    ///
+    /// A method rather than an eighth argument to [`Self::new`], because the flag is not part of what a ride
+    /// *is* at its start — it is decided by where the numbers come from, and the two callers that know that
+    /// are the headless `--simulate` and the window without a session. Read as
+    /// `RideMeta::new(...).simulated()`.
+    pub fn simulated(mut self) -> Self {
+        self.simulated = true;
+        self
     }
 }
 
@@ -353,9 +379,12 @@ pub fn replay(
     started_at_unix: f64,
     frames: &[InputFrame],
     out_dir: &Path,
+    // Whether these frames are the app's own invention (`--simulate`) rather than the rider's recorded
+    // inputs replayed (`--replay`) — the flag travels into the sidecar and locks the ride out of Strava.
+    simulated: bool,
 ) -> Result<Finalized> {
     let total_distance_m = profile.total_distance_m;
-    let meta = RideMeta::new(
+    let mut meta = RideMeta::new(
         route_id(&profile),
         route_name,
         started_at_unix,
@@ -364,6 +393,9 @@ pub fn replay(
         total_distance_m,
         bin_size_m,
     );
+    if simulated {
+        meta = meta.simulated();
+    }
     let mut recorder = Recorder::create(out_dir, meta, bin_size_m)?;
     let mut engine = RideEngine::new(profile, ride_cfg, resistance, physics, record_gps);
     engine.start();
@@ -437,6 +469,38 @@ mod tests {
         assert_eq!(meta.bins.size_m, 100.0);
         assert_eq!(meta.bins.count, 1, "one open bin until the samples arrive");
         assert_eq!(meta.summary.samples, 0, "nothing ridden yet");
+    }
+
+    /// The mark travels in the sidecar — that file is what the next start reads — and a sidecar written
+    /// before the field existed parses as a **ridden** ride, so a genuine old ride is never locked out of
+    /// Strava by a default that went the wrong way.
+    #[test]
+    fn the_simulated_mark_survives_the_sidecar() {
+        let ridden = RideMeta::new("id".into(), None, 0.0, 1.0, true, 100.0, 100.0);
+        assert!(!ridden.simulated, "a ride a rider rode is not marked");
+
+        let driven = ridden.clone().simulated();
+        assert!(driven.simulated);
+        assert_eq!(
+            driven.route_id, ridden.route_id,
+            "marking it changes nothing else about the ride"
+        );
+
+        let text = serde_json::to_string(&driven).expect("serialise the sidecar");
+        let back: RideMeta = serde_json::from_str(&text).expect("parse it back");
+        assert!(back.simulated, "the mark is in the file: {text}");
+
+        let mut value: serde_json::Value = serde_json::from_str(&text).expect("as json");
+        value
+            .as_object_mut()
+            .expect("a sidecar is an object")
+            .remove("simulated");
+        let older: RideMeta =
+            serde_json::from_value(value).expect("a sidecar without the field still parses");
+        assert!(
+            !older.simulated,
+            "a sidecar from before this existed is a ride somebody rode"
+        );
     }
 
     fn sample(

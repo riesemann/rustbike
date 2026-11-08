@@ -31,8 +31,17 @@ use crate::units::Units;
 const FALLBACK_CENTER: crate::geo::LatLon = crate::geo::LatLon::new(48.1374, 11.5755);
 const FALLBACK_ZOOM: u8 = 12;
 
-/// Speed of the fallback drive when no trainer is connected.
+/// Speed of the fallback drive when no trainer is connected — the figure the *power-driven* demo runs at,
+/// i.e. `--no-ble` **without** `--speed`. With `--speed` that flag is the speed (see
+/// [`RustbikeApp::synthetic_inputs`]).
 const SYNTHETIC_SPEED_KMH: f64 = 25.0;
+
+/// What the power-driven demo reports, and the only reason a synthetic ride has a wattage at all: the
+/// numbers, the fan's curve and the glider's wing all live on watts. Not used with `--speed`, where the
+/// ride is a speed and no power is invented for it.
+const SYNTHETIC_POWER_W: i16 = 180;
+/// The demo's cadence — representative, like the power beside it.
+const SYNTHETIC_CADENCE_RPM: f64 = 85.0;
 
 /// How much one keypress changes the map magnification.
 const MAP_SCALE_STEP: f32 = 1.15;
@@ -260,7 +269,10 @@ fn average_around(
     Some((elevation / counted, gradient / counted, segment))
 }
 
-/// Speed of the fallback drive: whatever `--no-ble` asked for, else the default.
+/// Speed of the fallback drive: whatever `--speed` asked for, else the default.
+///
+/// Only the *power-driven* demo reads this one: with `--speed` the ride runs at that figure because the flag
+/// is the speed, and without it the speed is what the power buys.
 fn fallback_speed(sim_speed_kmh: Option<f64>) -> f64 {
     sim_speed_kmh.unwrap_or(SYNTHETIC_SPEED_KMH)
 }
@@ -683,6 +695,9 @@ pub struct RustbikeApp {
     remote: Option<crate::input::Remote>,
     /// can be tested without hardware.
     sim_speed_kmh: Option<f64>,
+    /// `--speed`: the rider named the speed, so the ride is driven at it and no power is invented for it
+    /// ([`Options::pinned_speed`] — the one flag `sim_speed_kmh` cannot carry).
+    pinned_speed: bool,
     /// The shifting hint's committed verdict and the running average behind it.
     shift: ShiftMemory,
     /// The gear the ride started in — the **neutral** point of the gear's resistance.
@@ -842,6 +857,9 @@ pub struct Launch {
     /// `--no-ble`: drive the ride synthetically at this speed instead of touching the
     /// radio.
     pub sim_speed_kmh: Option<f64>,
+    /// `--speed`: that speed was **named** by the rider, so the ride is driven at it and no power is
+    /// invented for it — see [`Options::pinned_speed`].
+    pub pinned_speed: bool,
     /// The session the start screen has been holding open — the connection happened there, so a ride
     /// never begins by scanning.
     pub(crate) session: Option<Session>,
@@ -864,6 +882,14 @@ pub struct Launch {
 /// start screen offers, the headless flags, and whether a route was given at all.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
+    /// `--speed`: the rider **named** the speed, so the ride is driven at it exactly, and no power is
+    /// invented for it.
+    ///
+    /// A field of its own, because [`Self::sim_speed_kmh`] cannot say it: `--no-ble` fills that one in with
+    /// a default even when `--speed` was not given (the demo needs *some* speed to be driven by), so
+    /// `sim_speed_kmh.is_some()` means "a synthetic ride", never "the speed was chosen". It is
+    /// [`RustbikeApp::synthetic_inputs`] that needs the difference.
+    pub pinned_speed: bool,
     /// `--difficulty`: pins the difficulty for this run.
     pub difficulty: Option<f64>,
     /// `--surface`: pins the surface for this run.
@@ -898,6 +924,7 @@ impl RustbikeApp {
             surface_kind,
             config_path,
             sim_speed_kmh,
+            pinned_speed,
             session,
             remote,
             devices,
@@ -1034,6 +1061,7 @@ impl RustbikeApp {
             fit_pending: true,
             last_frame: None,
             sim_speed_kmh,
+            pinned_speed,
             shift: ShiftMemory::new(0.0),
             awake: crate::awake::WakeHold::new(keep_awake),
             started: Instant::now(),
@@ -1089,6 +1117,24 @@ impl RustbikeApp {
 
     fn reading_at_position(&self) -> Option<ProfileReading> {
         self.profile.at_distance(self.engine.position_m())
+    }
+
+    /// What the profile strip marks: where the rider is, and where the ride being compared was at this
+    /// moment.
+    ///
+    /// Both views that draw a strip ask for this one value — the ride view's own panel and the compact
+    /// HUD — so "how do I stand against that ride" is answered from the same numbers in both, and the
+    /// ghost is the one the map and the distance bar draw ([`ghost_distance`]).
+    fn profile_marks(&self) -> profile_view::Marks {
+        profile_view::Marks {
+            playhead_m: Some(self.engine.position_m()),
+            ghost_m: ghost_distance(
+                self.reference.as_ref(),
+                self.engine.state(),
+                self.engine.elapsed_s(),
+            ),
+            route_color: map::route_color(&self.config.map),
+        }
     }
 
     fn note(&mut self, text: String) {
@@ -1263,16 +1309,9 @@ impl RustbikeApp {
 
         if self.engine.state() == RideState::Running {
             // Live: whatever the trainer reports — 0 while nobody pedals, so the
-            // marker stops when the rider stops. Fallback: a constant speed.
-            let inputs = match self.session.as_ref() {
-                Some(session) => session.inputs(),
-                None => Inputs {
-                    speed_kmh: self.fallback_speed_kmh(),
-                    power_w: Some(180),
-                    cadence_rpm: Some(85.0),
-                    heart_rate_bpm: None,
-                },
-            };
+            // marker stops when the rider stops. Without hardware: the one set of
+            // inputs both the driver and every readout are built from.
+            let inputs = self.ride_inputs();
             let tick = self.engine.tick(dt, inputs);
             // The glider view's flight: its wing is the rider's watts, and it only beats while the ride runs.
             let gradient = self
@@ -1390,18 +1429,41 @@ impl RustbikeApp {
         }
     }
 
-    /// What the ride is reporting this moment: the session's inputs, or — with `--no-ble` —
-    /// representative numbers so the window can be exercised end to end without hardware.
+    /// What the ride is reporting this moment: the session's inputs, or — with `--no-ble` — the
+    /// synthetic ones the window is driven by.
+    ///
+    /// One owner for both: the frame that advances the ride ([`Self::advance`]) and everything that reads
+    /// a number off it (the HUD, MQTT, the fan) ask here, so what is shown is what is ridden. It used to be
+    /// two copies of the same literal, which is how the ride could be driven by one number and drawn from
+    /// another.
     fn ride_inputs(&self) -> Inputs {
         self.session
             .as_ref()
             .map(|session| session.inputs())
-            .unwrap_or(Inputs {
-                speed_kmh: self.fallback_speed_kmh(),
-                power_w: Some(180),
-                cadence_rpm: Some(85.0),
-                heart_rate_bpm: None,
-            })
+            .unwrap_or_else(|| self.synthetic_inputs())
+    }
+
+    /// The inputs of a ride without hardware.
+    ///
+    /// **With `--speed` the ride is driven by that speed and no power is invented for it.** The flag names
+    /// a speed, the app's own line says so ("driving the route at N km/h"), and the demo it exists for is a
+    /// *comparison* — a planted 60 km/h reference against a ride at 50 or 70. Left to the physics the flag
+    /// would mean nothing, which is the choice `record::simulate_frames` already makes for `--simulate`.
+    ///
+    /// **Without `--speed`** there is no named speed to honour, so the demo is power-driven: a
+    /// representative [SYNTHETIC_POWER_W], so the numbers (and the glider's wing) have something to live
+    /// on, and the ride behaves like a real one — slower up a climb, faster down it.
+    ///
+    /// The question is [`Options::pinned_speed`], not whether a speed is *set*: `--no-ble` alone sets
+    /// [`Self::sim_speed_kmh`] to the default, so "there is a synthetic speed" is true of every run without
+    /// hardware.
+    fn synthetic_inputs(&self) -> Inputs {
+        Inputs {
+            speed_kmh: self.fallback_speed_kmh(),
+            power_w: (!self.pinned_speed).then_some(SYNTHETIC_POWER_W),
+            cadence_rpm: Some(SYNTHETIC_CADENCE_RPM),
+            heart_rate_bpm: None,
+        }
     }
 
     /// What MQTT publishes.
@@ -2187,6 +2249,11 @@ impl RustbikeApp {
             self.profile.total_distance_m,
             self.config.profile.bin_size_m,
         );
+        // A ride the window **drove** is marked as one, and it is the same question as "is there a session
+        // at all": with no trainer the numbers are the app's own (`--no-ble`, `--speed`, or a radio that
+        // would not start), and such a ride never goes to Strava. Decided here, at the start, because that
+        // is when the recording is opened and the session is what is known.
+        let meta = if self.live() { meta } else { meta.simulated() };
         match Recorder::create(&dir, meta, self.config.profile.bin_size_m) {
             Ok(recorder) => {
                 self.note(format!(
@@ -3000,7 +3067,7 @@ impl RustbikeApp {
         let strip = crate::ui::overlay::ProfileStrip {
             profile: &self.profile,
             steep_max_pct: self.config.profile.steep_max_pct,
-            playhead_m: self.engine.position_m(),
+            marks: self.profile_marks(),
             view: if self.profile_ride {
                 profile_view::View::Gradient
             } else {
@@ -3137,10 +3204,10 @@ impl RustbikeApp {
             .default_size(panel_height)
             .min_size(panel_height)
             .show(ui, |ui| {
-                let playhead = Some(self.engine.position_m());
                 // A generated profile is defined by its stretches, so the strip answers "what is being
                 // asked of me" and draws the gradient on a fixed axis; a route from a file is a place,
-                // so it keeps the elevation shape.
+                // so it keeps the elevation shape. What it marks on the line — the rider, and the
+                // reference ride beside him — comes from the one place both strips read it from.
                 let view = if self.profile_ride {
                     profile_view::View::Gradient
                 } else {
@@ -3150,7 +3217,7 @@ impl RustbikeApp {
                     ui,
                     &self.profile,
                     self.config.profile.steep_max_pct,
-                    playhead,
+                    self.profile_marks(),
                     view,
                 );
             });
@@ -3661,6 +3728,7 @@ impl Root {
             surface_kind: self.start.kind(),
             config_path: self.options.config_path.clone(),
             sim_speed_kmh: self.options.sim_speed_kmh,
+            pinned_speed: self.options.pinned_speed,
             // Filled in by the start screen, which holds the connection (see `StartScreen::take_hardware`).
             session: None,
             remote: None,
@@ -3890,6 +3958,25 @@ mod tests {
     use crate::geo::LatLon;
     use crate::record::splits::BinSplits;
 
+    /// An evenly paced reference ride over `total_m`: one split per 100 m, so the ghost's distance at a
+    /// given moment is plain arithmetic and a test can name it.
+    fn a_reference(total_m: f64, duration_s: f64) -> crate::compare::RouteReference {
+        let count = (total_m / 100.0) as usize + 1;
+        crate::compare::RouteReference {
+            route_id: "the-profile".into(),
+            bins: BinSplits {
+                size_m: 100.0,
+                count,
+                split_s: (0..count)
+                    .map(|i| Some(duration_s * i as f64 / (count - 1) as f64))
+                    .collect(),
+            },
+            duration_s,
+            distance_m: total_m,
+            started_at_unix: 1_700_000_000.0,
+        }
+    }
+
     fn hint(now_pct: f64, ahead_pct: f64) -> ShiftHint {
         ShiftHint { now_pct, ahead_pct }
     }
@@ -3948,13 +4035,108 @@ mod tests {
         );
     }
 
+    /// `--no-ble --speed 60` has to actually **drive at 60** — the app's own line says so ("driving the
+    /// route at 60 km/h"), and the demo the flag exists for is a comparison against a planted reference
+    /// ride. Without the flag the default stands.
+    ///
+    /// This test used to call only `fallback_speed`, which is a *helper*: it returned 60, and the ride was
+    /// then driven by the demo's own 180 W, because the power sat in the same inputs and the physics branch
+    /// of `RideEngine::tick` wins whenever there is power. The number was right and the ride was wrong — so
+    /// the ride is what this one runs now.
     #[test]
     fn the_fallback_drive_runs_at_the_requested_simulation_speed() {
-        // `--no-ble --speed 60` has to actually drive at 60; without the flag the
-        // default stands. (That a constant speed moves the ride is pinned in
-        // `ride`; this is the wiring the window does on top of it.)
         assert_eq!(fallback_speed(Some(60.0)), 60.0);
         assert_eq!(fallback_speed(None), SYNTHETIC_SPEED_KMH);
+
+        let mut root = Root::new(
+            test_config("speed-flag"),
+            Options {
+                sim_speed_kmh: Some(60.0),
+                pinned_speed: true,
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+        app.engine.start();
+
+        let inputs = app.ride_inputs();
+        assert_eq!(inputs.speed_kmh, 60.0);
+        assert_eq!(
+            inputs.power_w, None,
+            "a ride asked for at a speed invents no power for itself"
+        );
+
+        // One second at 60 km/h is 16.7 m — and it is the same 16.7 m up the profile's own gradient, which
+        // is what "driven at a speed" means: the watts are not there to be spent.
+        let before = app.engine.position_m();
+        app.engine.tick(1.0, inputs);
+        let moved = app.engine.position_m() - before;
+        assert!(
+            (moved - 60.0 / 3.6).abs() < 0.05,
+            "one second at 60 km/h moves the ride 16.67 m: {moved:.2} m"
+        );
+        assert!((app.engine.speed_kmh() - 60.0).abs() < 0.05);
+        assert!(app.engine.elapsed_s() > 0.0, "and the clock ran with it");
+    }
+
+    /// The frame that **drives** the ride asks for those same inputs. The fix that made `--speed` real came
+    /// out of two copies of the same fallback — one in the frame that advances the ride, one behind the HUD
+    /// and MQTT — so a ride could be advanced by one number and drawn from another. Drawing a frame *is*
+    /// driving it (`screens` calls `advance`), which is what this runs.
+    #[test]
+    fn a_drawn_frame_drives_the_ride_at_the_named_speed() {
+        let ctx = crate::ui::style::headless_context();
+        let window = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1_280.0, 800.0));
+        let mut root = Root::new(
+            test_config("speed-frames"),
+            Options {
+                sim_speed_kmh: Some(60.0),
+                pinned_speed: true,
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+        app.engine.start();
+
+        for _ in 0..3 {
+            let _ = ride_frame(&ctx, window, &mut app);
+        }
+        assert!(
+            (app.engine.speed_kmh() - 60.0).abs() < 0.5,
+            "the frames drive the ride at the speed the flag named: {:.1} km/h",
+            app.engine.speed_kmh()
+        );
+        assert!(
+            app.engine.position_m() > 0.0,
+            "and the ride moved with it: {:.3} m",
+            app.engine.position_m()
+        );
+    }
+
+    /// Without `--speed` the demo is what it always was: power-driven, so the numbers, the fan's curve and
+    /// the glider's wing have something to live on.
+    ///
+    /// Set up the way the command line sets it up, which is the whole point: `--no-ble` **alone** already
+    /// fills `sim_speed_kmh` in with the default, so "a synthetic speed is set" is not the question — that is
+    /// exactly the conflation that made `--speed 20` a ride at 180 W.
+    #[test]
+    fn the_demo_without_a_speed_is_power_driven() {
+        let mut root = Root::new(
+            test_config("demo-no-speed"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let app = root.ride.take().expect("the ride is up");
+
+        let inputs = app.ride_inputs();
+        assert_eq!(inputs.power_w, Some(SYNTHETIC_POWER_W));
+        assert_eq!(inputs.speed_kmh, SYNTHETIC_SPEED_KMH);
+        assert_eq!(inputs.cadence_rpm, Some(SYNTHETIC_CADENCE_RPM));
     }
 
     /// The status line as a whole, in the text form the marks stand for: `OK` is
@@ -4130,6 +4312,49 @@ mod tests {
             app.engine.state(),
             RideState::Finished,
             "the ride is over, so the end screen is what comes up"
+        );
+    }
+
+    /// A ride the window had to **drive** — no hardware at all (`--no-ble` with `--speed` or the demo, or a
+    /// radio that would not start) is written down as such: the sidecar carries the mark, and the row for
+    /// that ride therefore offers no way to Strava. The decision is one line in `start_recording`, made from
+    /// `live()`, so this is where it is pinned.
+    #[test]
+    fn a_ride_without_hardware_is_recorded_as_the_apps_own() {
+        let mut root = Root::new(
+            test_config("simulated-sidecar"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+        assert!(
+            !app.live(),
+            "a test has no session, so this is the demo path"
+        );
+
+        // One frame, because that is what opens the recording (`advance` → `start_recording`); the ride is
+        // then written out of its journal, exactly as it is at the end of a real one.
+        let ctx = crate::ui::style::headless_context();
+        let window = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1_280.0, 800.0));
+        let _ = ride_frame(&ctx, window, &mut app);
+        app.finish_recording();
+
+        let archive = app.config.rides_dir();
+        let sidecars: Vec<PathBuf> = std::fs::read_dir(&archive)
+            .expect("the archive the ride was written to")
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.to_string_lossy().ends_with(".meta.json"))
+            .collect();
+        assert_eq!(sidecars.len(), 1, "one ride: {sidecars:?}");
+        let written = std::fs::read_to_string(&sidecars[0]).expect("read the sidecar");
+        let meta: crate::record::RideMeta =
+            serde_json::from_str(&written).expect("parse the sidecar");
+        assert!(
+            meta.simulated,
+            "a ride nobody rode is marked as one, so it cannot go to Strava: {written}"
         );
     }
 
@@ -4784,6 +5009,10 @@ mod tests {
         rects: Vec<egui::epaint::RectShape>,
         /// Every line the frame drew — a playhead, a road's edge, a table's rule.
         segments: Vec<(egui::Pos2, egui::Pos2, egui::Stroke)>,
+        /// Every **stroked** circle, as `(centre, radius, colour)` — the reference ride's ring, which is
+        /// the one mark on these views that is drawn as a ring rather than as a line or a filled dot. The
+        /// rider's own positions are filled circles and are not in here.
+        rings: Vec<(egui::Pos2, f32, egui::Color32)>,
         /// Every piece of writing, as the box it takes up: what a test can hang "this stands under
         /// that" on without guessing at a constant.
         texts: Vec<egui::Rect>,
@@ -4861,6 +5090,16 @@ mod tests {
                 .filter_map(|clipped| match &clipped.shape {
                     egui::Shape::LineSegment { points, stroke } => {
                         Some((points[0], points[1], *stroke))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            rings: output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Circle(circle) if circle.stroke.width > 0.0 => {
+                        Some((circle.center, circle.radius, circle.stroke.color))
                     }
                     _ => None,
                 })
@@ -5838,6 +6077,99 @@ mod tests {
                 .iter()
                 .any(|(_, _, stroke)| stroke.color == profile_view::PLAYHEAD_COLOR),
             "with the rider's marker on it"
+        );
+    }
+
+    /// The reference ride is on the **profile** too — in both places the strip is drawn, the ride view's
+    /// panel and the compact HUD — and it is the same mark the map's ring and the distance bar's marker
+    /// come from: one figure (`ghost_distance`), one shape (`ui::ghost::ring`), one colour (`[map]
+    /// route_color`). A rider can therefore read "how do I stand against that ride" off the profile
+    /// without the distance bar being on screen at all.
+    #[test]
+    fn the_profile_strip_rings_the_reference_ride() {
+        let ctx = crate::ui::style::headless_context();
+        let window = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1_280.0, 800.0));
+        let route_color = |app: &RustbikeApp| map::route_color(&app.config.map);
+
+        // The full view: no reference on this profile yet, so the strip shows the rider and nothing
+        // beside him.
+        let mut root = Root::new(
+            test_config("profile-ghost"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::training::PROFILES[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+        let total_m = app.profile.total_distance_m;
+        let color = route_color(&app);
+
+        let alone = ride_frame(&ctx, window, &mut app);
+        assert!(
+            !alone.rings.iter().any(|(_, _, ring)| *ring == color),
+            "no reference ride, no ring: {:?}",
+            alone.rings
+        );
+
+        // With one, the strip draws it — and at the place the one figure the three views share says.
+        app.reference = Some(a_reference(total_m, 1_000.0));
+        let with = ride_frame(&ctx, window, &mut app);
+        let ring = with
+            .rings
+            .iter()
+            .find(|(_, _, ring)| *ring == color)
+            .copied()
+            .expect("the reference ride is ringed on the profile");
+        let expected_m = ghost_distance(
+            app.reference.as_ref(),
+            app.engine.state(),
+            app.engine.elapsed_s(),
+        )
+        .expect("the same figure the distance bar draws");
+
+        // The ring stands on the profile's own line, inside the strip: its centre is on the plate, and its
+        // x is where the reference ride was — the strip's left edge at the very start of the ride.
+        let plate = with
+            .rects
+            .iter()
+            .find(|rect| rect.fill == profile_view::PLATE)
+            .map(|rect| rect.rect)
+            .expect("the profile panel");
+        assert!(
+            plate.contains(ring.0) || (ring.0.y - plate.center().y).abs() < plate.height(),
+            "the ring is drawn on the profile panel: {ring:?} in {plate:?}"
+        );
+        let fraction = (expected_m / total_m) as f32;
+        let expected_x = plate.min.x + 8.0 + (plate.width() - 16.0) * fraction;
+        assert!(
+            (ring.0.x - expected_x).abs() < 30.0,
+            "the ring is where {expected_m:.0} m of {total_m:.0} m is: {:.1} px vs {expected_x:.1} px",
+            ring.0.x
+        );
+
+        // And in the HUD, over the same figures: the small strip carries the same two marks.
+        let hud = egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(
+                app.config.ui.overlay_width.max(crate::ui::overlay::MIN_W),
+                app.config.ui.overlay_height.max(crate::ui::overlay::MIN_H),
+            ),
+        );
+        let _ = ride_frame(&ctx, hud, &mut app);
+        app.set_overlay(&ctx, true);
+        let shown = ride_frame(&ctx, hud, &mut app);
+        assert!(
+            shown.rings.iter().any(|(_, _, ring)| *ring == color),
+            "the compact HUD rings it too: {:?}",
+            shown.rings
+        );
+        assert!(
+            shown
+                .segments
+                .iter()
+                .any(|(_, _, stroke)| stroke.color == profile_view::PLAYHEAD_COLOR),
+            "and the rider is still marked beside it"
         );
     }
 

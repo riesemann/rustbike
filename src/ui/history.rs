@@ -112,6 +112,16 @@ pub enum RowStrava {
     /// quiet (nothing left to hand over) and the API square stays pressable, because a rider who never
     /// finished in the browser may still upload it properly. The upload's question names the hand-over first.
     HandedOver,
+    /// The ride was **driven by the app, not ridden** ([`crate::record::RideMeta::simulated`]): a headless
+    /// `--simulate`, or a window ride with no hardware at all (`--no-ble`, `--speed`).
+    ///
+    /// It stays in the list — it is a real ride in every other sense, with a file, a distance and a place in
+    /// the standing — but the way to Strava is **shut, not merely closed**: nothing on it was ridden (the
+    /// speed is a flag, the power a constant), and an activity made from it would be a lie told under the
+    /// rider's own name. So the square wears a lock instead of the cloud (or the file), it is not pressable,
+    /// and the list offers no upload for it at all — the same square's own tooltip says why, rather than
+    /// leaving a rider to wonder what a grey cloud means today.
+    Simulated,
 }
 
 /// A route a ride was on, as something that can be picked up again.
@@ -159,6 +169,9 @@ struct Row {
     /// Whether this ride's file was taken to Strava's upload page **by hand** — as the sidecar says, and
     /// nothing more: no request was made, so this is not a claim that Strava has the ride.
     handed_over: Option<crate::record::HandOver>,
+    /// Whether the **app drove** this ride rather than a rider riding it — as the sidecar says. Nothing here
+    /// decides what happens with it: the one place is [`RowStrava`], which every square reads its state from.
+    simulated: bool,
     /// Whether an upload of this ride is running **right now** — the one state that is not in the file,
     /// because it is not a fact about the ride yet.
     uploading: bool,
@@ -393,6 +406,7 @@ impl HistoryScreen {
                 name,
                 strava: ride.meta.strava.clone(),
                 handed_over: ride.meta.handed_over.clone(),
+                simulated: ride.meta.simulated,
                 uploading: self.inflight.contains(&ride.sidecar),
             });
         }
@@ -494,6 +508,11 @@ impl HistoryScreen {
             // Nothing from Strava — but the app remembers taking the file to the upload page by hand. That is
             // not "on Strava" and is not "open" either: the hand-over square has done its work.
             None if row.handed_over.is_some() => RowStrava::HandedOver,
+            // A ride nobody rode is not "open" to Strava: it never will be, whatever the rider presses. The
+            // two facts above come first on purpose — a sidecar that somehow *does* carry an upload (an older
+            // build, a hand-edited file) is still the truth about Strava, and a lock in place of a tick would
+            // hide a ride the rider can find on Strava.
+            None if row.simulated => RowStrava::Simulated,
             None => RowStrava::Open,
         }
     }
@@ -890,6 +909,9 @@ impl RowButtons<'_> {
                 Some(RowStrava::Open | RowStrava::HandedOver)
             ),
             Some(RowAction::HandOver) => self.states.get(row) == Some(&RowStrava::Open),
+            // The simulated ride's square is drawn, but it is a **plate with a lock**, never a button:
+            // `RowStrava::Simulated` is not in either list above, so neither the cloud nor the file is ever
+            // offered for it.
             // The picture is drawn from the ride's own files whatever Strava knows about it — before an
             // upload as much as after — and the delete asks before it acts, so both are always offered.
             Some(RowAction::Picture) | Some(RowAction::Delete) => true,
@@ -905,6 +927,14 @@ impl RowButtons<'_> {
     /// over".
     fn mark(&self, row: usize, control: usize) -> egui_material_icons::MaterialIcon {
         match self.action(control) {
+            // A simulated ride wears the **lock** on both ways up — the same symbol on either square, because
+            // the reason is the same one and the rider's answer is the same: there is no way to Strava from
+            // here. Without it the two would be a grey cloud and a grey file, which read as "not now".
+            Some(RowAction::Upload | RowAction::HandOver)
+                if self.states.get(row) == Some(&RowStrava::Simulated) =>
+            {
+                crate::ui::icons::LOCKED
+            }
             Some(RowAction::Upload) => match self.states.get(row) {
                 Some(RowStrava::Uploaded(_)) => crate::ui::icons::OK,
                 _ => crate::ui::icons::UPLOAD,
@@ -943,6 +973,20 @@ impl crate::ui::table::RowControls for RowButtons<'_> {
     /// What the pointer is told — and it says **what happens**, not which key does it: this page's keys are
     /// its two buttons and nothing else, so a tooltip naming one would name something that is not there.
     fn tip(&self, row: usize, control: usize) -> Option<String> {
+        // What the lock says: the one sentence a rider needs, and it names the ride's own origin, so "why
+        // can this one not go up?" is answered where the question is asked. Both ways up say it, because both
+        // wear the lock.
+        if self.states.get(row) == Some(&RowStrava::Simulated)
+            && matches!(
+                self.action(control),
+                Some(RowAction::Upload | RowAction::HandOver)
+            )
+        {
+            return Some(
+                "This ride was driven by the app, not ridden (--simulate, or a window without hardware) - its numbers were never ridden, so it cannot be uploaded to Strava"
+                    .to_string(),
+            );
+        }
         match self.action(control)? {
             RowAction::Upload => Some(match self.states.get(row) {
                 Some(RowStrava::Uploaded(_)) => "This ride is already on Strava".to_string(),
@@ -2114,6 +2158,114 @@ mod tests {
         }
     }
 
+    /// Mark a ride the app's own: the sidecar's own flag, set the way the recorder sets it. Read back through
+    /// the real type, so a field that moved would break this rather than quietly pass.
+    fn mark_simulated(sidecar: &Path) {
+        let text = std::fs::read_to_string(sidecar).expect("read the sidecar");
+        let mut meta: crate::record::RideMeta =
+            serde_json::from_str(&text).expect("parse the sidecar");
+        meta.simulated = true;
+        std::fs::write(sidecar, serde_json::to_string(&meta).expect("serialise it"))
+            .expect("write it back");
+    }
+
+    /// A ride the **app drove** — a headless `--simulate`, or a window ride with no hardware — never goes to
+    /// Strava: its square wears the **lock** instead of the cloud, it cannot be pressed, and pressing it
+    /// anyway asks nothing. Everything else about the row is untouched: the picture is still drawn from the
+    /// ride's own files, and the delete is still the delete.
+    ///
+    /// The lock rather than a greyed cloud, because "not now" and "never" are different answers and the
+    /// row already uses grey for one of them (the tick beside an uploaded ride).
+    #[test]
+    fn a_simulated_ride_cannot_go_to_strava() {
+        // The words first, from the thing that owns them — a drawn frame cannot answer for a tooltip.
+        let states = [RowStrava::Simulated];
+        let buttons = RowButtons {
+            states: &states,
+            actions: &[RowAction::Upload, RowAction::Picture, RowAction::Delete],
+            fault: crate::ui::style::FAULT,
+            dim: Color32::GRAY,
+        };
+        assert!(
+            !buttons.enabled(0, 0),
+            "the upload is not a button on a ride nobody rode"
+        );
+        assert_eq!(
+            buttons.mark(0, 0).codepoint,
+            crate::ui::icons::LOCKED.codepoint,
+            "it wears the lock, not the cloud"
+        );
+        assert_eq!(
+            buttons.tip(0, 0).as_deref(),
+            Some(
+                "This ride was driven by the app, not ridden (--simulate, or a window without hardware) - its numbers were never ridden, so it cannot be uploaded to Strava"
+            )
+        );
+        assert!(buttons.enabled(0, 1), "the picture is drawn either way");
+        assert!(buttons.enabled(0, 2), "and a ride can always be deleted");
+
+        // The same, with the manual square — the way up for somebody without an API application. It is the
+        // second way to Strava, so it is shut for the same reason, with the same words.
+        let manual = RowButtons {
+            states: &states,
+            actions: &[RowAction::HandOver, RowAction::Picture, RowAction::Delete],
+            fault: crate::ui::style::FAULT,
+            dim: Color32::GRAY,
+        };
+        assert!(!manual.enabled(0, 0), "the hand-over is shut as well");
+        assert_eq!(
+            manual.mark(0, 0).codepoint,
+            crate::ui::icons::LOCKED.codepoint
+        );
+        assert_eq!(
+            manual.tip(0, 0),
+            buttons.tip(0, 0),
+            "and says the same thing"
+        );
+
+        // And in a real list: one lock where the cloud would have been, and the other ride untouched.
+        let (config, _) = two_rides("simulated-locked");
+        let dir = config.data_dir().join("rides");
+        mark_simulated(&dir.join("ride-flat.meta.json"));
+        let mut screen = HistoryScreen::new();
+        screen.load(&config, &dir);
+
+        let ctx = crate::ui::style::headless_context();
+        let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
+        let locks = glyphs(&shapes, crate::ui::icons::LOCKED);
+        assert_eq!(locks.len(), 1, "exactly one ride wears the lock: {locks:?}");
+        assert_eq!(
+            glyphs(&shapes, crate::ui::icons::UPLOAD).len(),
+            1,
+            "and the other row still offers the upload"
+        );
+        assert_eq!(
+            glyphs(&shapes, crate::ui::icons::PICTURE).len(),
+            2,
+            "the picture is drawn for both rides"
+        );
+        assert_ne!(
+            locks[0].1,
+            crate::ui::style::FAULT,
+            "the lock is not a fault: nothing went wrong, this ride just is not a ride"
+        );
+
+        // The measures behind the square agree: the newest ride (row 0, which wears the lock) asks for
+        // neither way up, and the picture it does ask for is still its own.
+        screen.selected = 0;
+        assert!(
+            screen.upload_action().is_none(),
+            "a locked row must not produce an upload, whatever is pressed"
+        );
+        assert!(screen.hand_over_action().is_none());
+        assert!(screen.picture_action().is_some());
+        screen.selected = 1;
+        assert!(
+            screen.upload_action().is_some(),
+            "and the next row is offered it as before"
+        );
+    }
+
     /// What each button says it does — as **words**, from the thing that owns them.
     ///
     /// Not from the drawn frame: a tooltip is an interaction's answer and egui opens it only for a pointer
@@ -2126,6 +2278,7 @@ mod tests {
             RowStrava::Uploading,
             RowStrava::Uploaded(Some(1)),
             RowStrava::HandedOver,
+            RowStrava::Simulated,
         ];
         let buttons = RowButtons {
             states: &states,
@@ -2170,6 +2323,11 @@ mod tests {
                 RowStrava::Uploaded(_) => "This ride is already on Strava",
                 RowStrava::HandedOver => {
                     "This ride's file was already taken to Strava's upload page by hand - this app cannot tell whether it arrived"
+                }
+                // The lock, on this square as on the cloud: the same sentence, because the reason is the
+                // ride's own origin and not the square that was pressed.
+                RowStrava::Simulated => {
+                    "This ride was driven by the app, not ridden (--simulate, or a window without hardware) - its numbers were never ridden, so it cannot be uploaded to Strava"
                 }
             };
             assert_eq!(

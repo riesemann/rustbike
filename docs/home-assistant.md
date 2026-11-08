@@ -407,5 +407,6 @@ value restarts a dwell, so `for:` would never fire and the lamp would never foll
   configuration mistake, and this app no longer makes it.
 * **A fan that is off can ignore `set_percentage`.** Use `fan.turn_on` with a `percentage`,
   and set the preset mode *before* the speed.
-* **`--no-ble` drives the ride synthetically**, so the "power" is a fixed 180 W. Anything
-  that reacts to that sensor — a fan in the room — believes it.
+* **`--no-ble` drives the ride synthetically**, so the "power" is a fixed 180 W — *unless* `--speed`
+  names a speed: then the ride is driven at that speed and **no** power is simulated, so the power
+  sensor has no value at all and anything that reacts to it (a fan in the room) sees nothing.
