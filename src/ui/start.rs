@@ -791,7 +791,7 @@ impl StartScreen {
         };
         let mut picked = None;
         let mut delete = None;
-        let mut picture: Option<(std::path::PathBuf, String)> = None;
+        let mut picture: Option<(std::path::PathBuf, String, Option<u64>)> = None;
         let mut upload: Option<(String, String, crate::strava::Job)> = None;
         match crate::ui::style::padded(ui, |ui| history.show(ui, &self.config, true)) {
             HistoryAction::None => {}
@@ -813,8 +813,12 @@ impl StartScreen {
             // Drawing a ride's picture is **not** a question — nothing is changed and nothing leaves the
             // machine — so the row's ask is carried out, below, as soon as the frame that asked for it is
             // over (a box takes its keys out of the frame, but writing a file needs no box at all).
-            HistoryAction::Picture { sidecar, what } => {
-                picture = Some((sidecar, what));
+            HistoryAction::Picture {
+                sidecar,
+                what,
+                activity,
+            } => {
+                picture = Some((sidecar, what, activity));
             }
             // An upload is asked about too, and the question names the ride the same way the delete does.
             // The **job** is built here, from the row the rider pressed and the config as it stands, so the
@@ -860,8 +864,8 @@ impl StartScreen {
                 ),
                 Ask::Upload { job },
             ));
-        } else if let Some((sidecar, what)) = picture {
-            self.draw_picture(&sidecar, &what);
+        } else if let Some((sidecar, what, activity)) = picture {
+            self.draw_picture(&sidecar, &what, activity);
         } else if let Some(choice) = picked {
             self.take_route(choice);
         } else if leave {
@@ -890,12 +894,27 @@ impl StartScreen {
     /// show it, **selected** — so the next gesture is a drag onto the activity's Media box on Strava, which is
     /// the only way a picture gets there: the API takes no media. A file manager that will not open (no
     /// desktop, a session without one) is not a failure of the picture: the line names the file anyway.
-    fn draw_picture(&mut self, sidecar: &std::path::Path, what: &str) {
+    ///
+    /// **Where the ride is already on Strava, the page follows**: the activity's edit page is opened in the
+    /// browser, which is the page the Media box sits on — the rider then drags the selected file into the
+    /// window that is already in front of him, instead of looking the activity up himself. Nothing is sent
+    /// and nothing is asked (a browser is a window, not a request), and it happens **only** where there is an
+    /// activity id: a ride Strava has not seen has no page of its own, and the square stays what it was.
+    fn draw_picture(&mut self, sidecar: &std::path::Path, what: &str, activity: Option<u64>) {
         match crate::card::write_for(&self.config, sidecar) {
             Ok(path) => {
                 let mut text = format!("{what} - picture: {}", path.display());
                 if let Err(err) = crate::desktop::reveal(&path) {
                     text.push_str(&format!(" (could not be shown: {err:#})"));
+                }
+                if let Some(id) = activity {
+                    let url = crate::strava::activity_url(id);
+                    match crate::desktop::open_url(&url) {
+                        Ok(()) => text.push_str(&format!(" - opened {url}")),
+                        // The picture is written and shown either way, so this is said and not reported as
+                        // a fault: the browser is one way to the same place the rider can walk himself.
+                        Err(err) => text.push_str(&format!(" (could not open {url}: {err:#})")),
+                    }
                 }
                 self.report(text, false);
             }
@@ -4241,6 +4260,10 @@ mod tests {
     /// question: nothing is changed and nothing leaves the machine, so no box stands between the press and
     /// the file. What the press does *not* do here is the launch under it (`crate::desktop` starts nothing
     /// under a test), which is why this can be driven at all.
+    ///
+    /// And where the ride has an activity, the **page** goes along: the address of that activity's edit page
+    /// is in the line, which is the whole of what the rider asked for — the file selected in the file manager
+    /// and the Media box already open in front of him.
     #[test]
     fn the_picture_square_draws_the_card_of_that_ride() {
         let (config, config_path, _library, _shelf) = scratch("history-picture");
@@ -4355,6 +4378,52 @@ mod tests {
                 .is_some_and(|line| line.contains("Somewhere") && line.contains("picture")),
             "status: {:?}",
             screen.status
+        );
+        assert!(
+            !screen
+                .status
+                .as_deref()
+                .is_some_and(|line| line.contains("strava.com")),
+            "a ride Strava has not seen has no page of its own: nothing is opened for it — status: {:?}",
+            screen.status
+        );
+
+        // Once Strava has it, the same press opens the activity's own page as well: the id the upload
+        // answered with is the address of the page the **Media** box sits on.
+        crate::history::mark_uploaded(
+            &rides.join(format!("{stem}.meta.json")),
+            Some(20_899_851_076),
+            1_700_000_500.0,
+        )
+        .expect("mark it");
+        screen.reload_history();
+        let output = frame(&mut screen, vec![]);
+        let squares = row_buttons(&output);
+        assert_eq!(squares.len(), 3, "still one ride, three buttons");
+        let at = squares[1].center();
+        let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            let _ = frame(
+                &mut screen,
+                vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                }],
+            );
+        }
+        let _ = frame(&mut screen, vec![]);
+        assert!(
+            screen.status.as_deref().is_some_and(
+                |line| line.contains("https://www.strava.com/activities/20899851076/edit")
+            ),
+            "the activity's page goes along with the picture — status: {:?}",
+            screen.status
+        );
+        assert!(
+            screen.dialog.is_none(),
+            "and it is still drawn rather than asked about"
         );
     }
 

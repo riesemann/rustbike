@@ -328,6 +328,17 @@ pub fn authorize_url(client_id: &str, port: u16) -> String {
     )
 }
 
+/// The browser's address for an activity that is already on Strava — the page whose **pencil** holds the
+/// Media box a ride's card is dragged into.
+///
+/// A web address and not an API call, because a picture cannot be uploaded: the upload endpoint takes the
+/// ride's file and nothing else (see [`crate::card`]), so the last gesture is the rider's — and all the app
+/// can do about it is put him on the page where it happens. The address asks for no token and no scope: the
+/// browser is already signed in as him, which is the one session this app never touches.
+pub fn activity_url(activity_id: u64) -> String {
+    format!("https://www.strava.com/activities/{activity_id}/edit")
+}
+
 /// Percent-encode a query value. The characters that matter here are `:` in the scope and the `/` of the
 /// redirect URI; everything else is left alone so that the URL stays readable.
 fn encode(text: &str) -> String {
@@ -1167,6 +1178,21 @@ mod tests {
             authorize_url("123456", 8731),
             authorize_url("123456", 8732),
             "the port is part of the redirect uri"
+        );
+    }
+
+    /// The page a ride's picture is hung on is the activity's own edit page, addressed by the id Strava
+    /// answered the upload with — the address the rider would otherwise have to find by hand.
+    #[test]
+    fn an_activity_is_addressed_by_the_id_strava_gave_it() {
+        assert_eq!(
+            activity_url(20899851076),
+            "https://www.strava.com/activities/20899851076/edit"
+        );
+        assert_eq!(
+            activity_url(1),
+            "https://www.strava.com/activities/1/edit",
+            "and a one-digit id is addressed the same way"
         );
     }
 

@@ -54,9 +54,15 @@ pub enum HistoryAction {
     /// into the rider's own export folder. The list still does not write it itself: the file belongs to the
     /// ride's own files and the config's folders, which is the page's, so the ask travels on with the sidecar
     /// it is drawn from and the words the row shows.
+    ///
+    /// **The activity goes along where the ride has one.** A ride Strava already knows carries the id it
+    /// answered the upload with, and that id is the address of the page the picture belongs on — so the page
+    /// that owns the picture can open it as well as the file manager. Empty for a ride Strava has not seen:
+    /// there is no page to open yet, and inventing one would send the rider to somebody else's activity.
     Picture {
         sidecar: PathBuf,
         what: String,
+        activity: Option<u64>,
     },
     /// Hand one ride to Strava.
     ///
@@ -395,11 +401,16 @@ impl HistoryScreen {
     /// Only a ride that is **not** on Strava and **not** already on its way gets one: the control of such a
     /// row is not a button, and a key that acted anyway would upload what the list says is uploaded.
     /// The picture of the ride the marker is on: what to draw it from, and the words the row shows.
+    ///
+    /// The activity it is already on travels with it where the row knows one, because that is what turns the
+    /// gesture into the whole way: the file appears selected in the file manager **and** the page it is
+    /// dragged onto is open in the browser.
     fn picture_action(&self) -> Option<HistoryAction> {
         let row = self.rows.get(self.selected)?;
         Some(HistoryAction::Picture {
             sidecar: row.sidecar.clone(),
             what: row.describe(),
+            activity: row.strava.as_ref().and_then(|upload| upload.activity_id),
         })
     }
 
@@ -855,10 +866,19 @@ impl crate::ui::table::RowControls for RowButtons<'_> {
                 Some(RowStrava::Uploading) => "Uploading this ride to Strava…".to_string(),
                 _ => "Uploads this ride to Strava".to_string(),
             }),
-            RowAction::Picture => Some(
-                "Draws this ride's picture and shows it in the file manager - drag it onto the activity on Strava"
-                    .to_string(),
-            ),
+            RowAction::Picture => Some(match self.states.get(row) {
+                // The page is opened **only** where the ride has one: an id Strava answered the upload with.
+                // Without it there is nothing to open, and the square stays what it always was — a way to
+                // the file itself.
+                Some(RowStrava::Uploaded(Some(_))) => {
+                    "Draws this ride's picture, shows it in the file manager and opens the activity on Strava - drag it onto the Media box"
+                        .to_string()
+                }
+                _ => {
+                    "Draws this ride's picture and shows it in the file manager - drag it onto the activity on Strava"
+                        .to_string()
+                }
+            }),
             RowAction::Delete => {
                 Some("Deletes this ride: its ride file, its record and its journal".to_string())
             }
@@ -1802,9 +1822,19 @@ mod tests {
             true,
             square_of(&squares, pictures[0].0).center(),
         );
-        let HistoryAction::Picture { sidecar, what } = action else {
+        let HistoryAction::Picture {
+            sidecar,
+            what,
+            activity,
+        } = action
+        else {
             panic!("the picture square asks for the ride's picture: {action:?}");
         };
+        assert_eq!(
+            activity,
+            Some(91_827_364),
+            "the activity Strava made of it travels with the picture: that is the page it is dragged onto"
+        );
         assert_eq!(
             sidecar,
             dir.join("ride-flat.meta.json"),
@@ -1919,12 +1949,19 @@ mod tests {
             buttons.tip(2, 0).as_deref(),
             Some("This ride is already on Strava")
         );
-        for row in 0..3 {
+        for (row, state) in states.iter().enumerate() {
+            let expected = match state {
+                // A ride Strava knows is opened on Strava as well — the page its picture is dragged onto.
+                RowStrava::Uploaded(Some(_)) => {
+                    "Draws this ride's picture, shows it in the file manager and opens the activity on Strava - drag it onto the Media box"
+                }
+                _ => {
+                    "Draws this ride's picture and shows it in the file manager - drag it onto the activity on Strava"
+                }
+            };
             assert_eq!(
                 buttons.tip(row, 1).as_deref(),
-                Some(
-                    "Draws this ride's picture and shows it in the file manager - drag it onto the activity on Strava"
-                ),
+                Some(expected),
                 "the picture says what it draws and where it goes, in every row"
             );
             assert!(
