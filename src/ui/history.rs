@@ -64,6 +64,20 @@ pub enum HistoryAction {
         what: String,
         activity: Option<u64>,
     },
+    /// Hand one ride to Strava — **without the API**, for the rider to finish himself.
+    ///
+    /// The row's own control asks for it, and like the picture it is **not a question**: the app changes
+    /// nothing and sends nothing, it shows the ride's file in the file manager and opens Strava's upload page
+    /// (see [`crate::strava::UPLOAD_PAGE`]) so the rider picks the file there. That is the way for somebody
+    /// without an API application. No request is made, so nothing says the ride arrived — what the ask carries
+    /// is the ride's own file to show and its sidecar to note *that the hand-over happened*: the row then stops
+    /// offering it and the API upload can say beforehand that the file was already taken to that page. The note
+    /// is about the app's own act, never about Strava.
+    HandOver {
+        sidecar: PathBuf,
+        tcx: PathBuf,
+        what: String,
+    },
     /// Hand one ride to Strava.
     ///
     /// Asked for by the row's own control, and a question before it is an action like the delete: the box
@@ -76,6 +90,9 @@ pub enum HistoryAction {
         tcx: PathBuf,
         name: String,
         what: String,
+        /// When the file was handed to Strava's upload page by hand, where it was — so the question can name
+        /// it and the rider does not upload a second copy without knowing.
+        handed_over: Option<f64>,
     },
 }
 
@@ -88,6 +105,13 @@ pub enum RowStrava {
     Uploading,
     /// On Strava; the activity Strava named, where it named one.
     Uploaded(Option<u64>),
+    /// The ride's file was taken to Strava's upload page **by hand**, and nothing came back.
+    ///
+    /// The app knows what it did — showed the file and opened the page — and nothing about Strava: no request
+    /// was made, so no answer says the ride arrived. It is therefore **not** a tick: the hand-over square goes
+    /// quiet (nothing left to hand over) and the API square stays pressable, because a rider who never
+    /// finished in the browser may still upload it properly. The upload's question names the hand-over first.
+    HandedOver,
 }
 
 /// A route a ride was on, as something that can be picked up again.
@@ -132,6 +156,9 @@ struct Row {
     name: String,
     /// Whether this ride is on Strava, as the sidecar says.
     strava: Option<crate::record::StravaUpload>,
+    /// Whether this ride's file was taken to Strava's upload page **by hand** — as the sidecar says, and
+    /// nothing more: no request was made, so this is not a claim that Strava has the ride.
+    handed_over: Option<crate::record::HandOver>,
     /// Whether an upload of this ride is running **right now** — the one state that is not in the file,
     /// because it is not a fact about the ride yet.
     uploading: bool,
@@ -161,10 +188,16 @@ const COLUMNS: [Column; 9] = [
     table::number("gap"),
 ];
 
-/// The two **actions every row carries**, each in a column of its own at the right end of the table: the
-/// heading says what the square below it does, and the square is one pictogram with its meaning in a
-/// tooltip — a word beside it made the row's own button heavier than the row.
+/// The **actions a row carries**, each in a column of its own at the right end of the table: the heading says
+/// what the square below it does, and the square is one pictogram with its meaning in a tooltip — a word
+/// beside it made the row's own button heavier than the row.
+///
+/// The order is the order they are offered in: the two ways to Strava first (the API's cloud, then the file
+/// the rider takes himself), then the picture, then the bin.
 const UPLOAD_COLUMN: Column = table::action("upload");
+/// The square that hands the ride over **without the API** — its heading is the word a rider needs to tell the
+/// two Strava squares apart.
+const HAND_COLUMN: Column = table::action("manual");
 const PICTURE_COLUMN: Column = table::action("picture");
 const DELETE_COLUMN: Column = table::action("delete");
 
@@ -359,6 +392,7 @@ impl HistoryScreen {
                 tcx: ride.tcx.clone(),
                 name,
                 strava: ride.meta.strava.clone(),
+                handed_over: ride.meta.handed_over.clone(),
                 uploading: self.inflight.contains(&ride.sidecar),
             });
         }
@@ -399,7 +433,9 @@ impl HistoryScreen {
     /// The upload question about the selected row, as an action for the page that owns the list.
     ///
     /// Only a ride that is **not** on Strava and **not** already on its way gets one: the control of such a
-    /// row is not a button, and a key that acted anyway would upload what the list says is uploaded.
+    /// row is not a button, and a key that acted anyway would upload what the list says is uploaded. A ride
+    /// that was **handed over by hand** still gets one — the app cannot know whether the rider finished in the
+    /// browser, so the upload stays possible and its question names the hand-over first.
     /// The picture of the ride the marker is on: what to draw it from, and the words the row shows.
     ///
     /// The activity it is already on travels with it where the row knows one, because that is what turns the
@@ -414,10 +450,28 @@ impl HistoryScreen {
         })
     }
 
+    /// The **manual** hand-over of the ride the marker is on: the file to show the rider, and the words the row
+    /// shows.
+    ///
+    /// Offered on the same terms as the API upload — a ride Strava already has is not handed over a second time
+    /// — because the two squares ask the same question ("has this ride still to go up?") in two ways, and a
+    /// square that acted anyway would contradict the tick beside it.
+    fn hand_over_action(&self) -> Option<HistoryAction> {
+        let row = self.rows.get(self.selected)?;
+        if self.state_of(row) != RowStrava::Open {
+            return None;
+        }
+        Some(HistoryAction::HandOver {
+            sidecar: row.sidecar.clone(),
+            tcx: row.tcx.clone(),
+            what: row.describe(),
+        })
+    }
+
     fn upload_action(&self) -> Option<HistoryAction> {
         let row = self.rows.get(self.selected)?;
         let state = self.state_of(row);
-        if state != RowStrava::Open {
+        if !matches!(state, RowStrava::Open | RowStrava::HandedOver) {
             return None;
         }
         Some(HistoryAction::Upload {
@@ -425,6 +479,7 @@ impl HistoryScreen {
             tcx: row.tcx.clone(),
             name: row.name.clone(),
             what: row.describe(),
+            handed_over: row.handed_over.as_ref().map(|hand| hand.at_unix),
         })
     }
 
@@ -434,7 +489,11 @@ impl HistoryScreen {
             return RowStrava::Uploading;
         }
         match &row.strava {
+            // Strava's own answer comes first: a ride it named is on Strava, whatever was handed over before.
             Some(upload) => RowStrava::Uploaded(upload.activity_id),
+            // Nothing from Strava — but the app remembers taking the file to the upload page by hand. That is
+            // not "on Strava" and is not "open" either: the hand-over square has done its work.
+            None if row.handed_over.is_some() => RowStrava::HandedOver,
             None => RowStrava::Open,
         }
     }
@@ -685,6 +744,13 @@ impl HistoryScreen {
             actions.push(RowAction::Upload);
         }
         if pickable {
+            // The **manual** hand-off is the way for somebody **without an API application**, so it is the
+            // fallback and not a second option beside the API square: it is shown only where the API upload
+            // is switched off. Two squares that both mean "goes to Strava" would ask the rider to choose
+            // between two things he cannot tell apart; the switch in `[strava]` is the choice.
+            if !config.strava.enabled {
+                actions.push(RowAction::HandOver);
+            }
             // The picture needs no Strava and no account: it is drawn from the ride's own files. It is here
             // — and only here — because the archive is the page's to work on, exactly like its two
             // neighbours.
@@ -721,6 +787,7 @@ impl HistoryScreen {
             self.selected = row;
             if let Some(asked) = actions.get(control).and_then(|action| match action {
                 RowAction::Upload => self.upload_action(),
+                RowAction::HandOver => self.hand_over_action(),
                 RowAction::Picture => self.picture_action(),
                 RowAction::Delete => Some(self.delete_action()),
             }) {
@@ -751,15 +818,18 @@ impl HistoryScreen {
     }
 }
 
-/// Which of a row's two actions a control is.
+/// Which of a row's actions a control is.
 ///
-/// A list rather than two fixed places, because a table does not always offer both: the archive is the
-/// start screen's to change, and the upload droppt out when `[strava] enabled` is off — so "the first
-/// control" is the delete when the upload is not there, and an index alone would be a second answer to
-/// which button was pressed.
+/// A list rather than fixed places, because a table does not always offer all of them: the archive is the
+/// start screen's to change, and the API upload droppt out when `[strava] enabled` is off — so "the first
+/// control" is the manual hand-off when the upload is not there, and an index alone would be a second answer
+/// to which button was pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowAction {
+    /// Through the API: the app hands the ride over and reads the answer.
     Upload,
+    /// By hand: the app shows the ride's own file and opens Strava's upload page.
+    HandOver,
     Picture,
     Delete,
 }
@@ -769,13 +839,15 @@ impl RowAction {
     fn column(self) -> Column {
         match self {
             RowAction::Upload => UPLOAD_COLUMN,
+            RowAction::HandOver => HAND_COLUMN,
             RowAction::Picture => PICTURE_COLUMN,
             RowAction::Delete => DELETE_COLUMN,
         }
     }
 }
 
-/// The controls at the right end of every row: the ride's **own** upload, and its **own** delete.
+/// The controls at the right end of every row: the ride's **own** ways out of the archive — to Strava through
+/// the API, to Strava by hand, its picture, and its bin.
 ///
 /// They are not widgets but painted squares, because the row they stand in is one allocated rect with a
 /// click sense ([`crate::ui::table::RowControls`]); each is a column of the table, so the two are told
@@ -799,7 +871,7 @@ struct RowButtons<'a> {
 }
 
 /// The side of a row's control, as a share of the row's own text size: one square, one symbol, the same size
-/// for both actions.
+/// for every action.
 const BUTTON_SIDE_OF_TEXT: f32 = 1.75;
 
 impl RowButtons<'_> {
@@ -808,10 +880,16 @@ impl RowButtons<'_> {
     }
 
     /// Whether this control is a button **in this row**: the delete always is (it asks first anyway), the
-    /// upload only while nothing is on Strava and nothing is on its way.
+    /// hand-over only while nothing is on Strava and nothing is on its way, and the API upload also while the
+    /// file was handed over by hand — the app cannot know whether the rider finished in the browser, so the
+    /// upload stays possible and its question warns.
     fn pressable(&self, row: usize, control: usize) -> bool {
         match self.action(control) {
-            Some(RowAction::Upload) => self.states.get(row) == Some(&RowStrava::Open),
+            Some(RowAction::Upload) => matches!(
+                self.states.get(row),
+                Some(RowStrava::Open | RowStrava::HandedOver)
+            ),
+            Some(RowAction::HandOver) => self.states.get(row) == Some(&RowStrava::Open),
             // The picture is drawn from the ride's own files whatever Strava knows about it — before an
             // upload as much as after — and the delete asks before it acts, so both are always offered.
             Some(RowAction::Picture) | Some(RowAction::Delete) => true,
@@ -819,14 +897,19 @@ impl RowButtons<'_> {
         }
     }
 
-    /// The mark: the upload's own pictogram until Strava has the ride — then the tick that says so — and the
-    /// bin for the delete.
+    /// The mark: the upload's own pictogram until Strava has the ride — then the tick that says so — the file's
+    /// own pictogram for the hand-over, and the bin for the delete.
+    ///
+    /// The tick is drawn **once**, on the API square: it says "this ride is on Strava", and a second tick beside
+    /// it would say the same thing twice — a greyed file square beside it already says "nothing left to hand
+    /// over".
     fn mark(&self, row: usize, control: usize) -> egui_material_icons::MaterialIcon {
         match self.action(control) {
             Some(RowAction::Upload) => match self.states.get(row) {
                 Some(RowStrava::Uploaded(_)) => crate::ui::icons::OK,
                 _ => crate::ui::icons::UPLOAD,
             },
+            Some(RowAction::HandOver) => crate::ui::icons::UPLOAD_FILE,
             Some(RowAction::Picture) => crate::ui::icons::PICTURE,
             _ => crate::ui::icons::DELETE,
         }
@@ -864,7 +947,25 @@ impl crate::ui::table::RowControls for RowButtons<'_> {
             RowAction::Upload => Some(match self.states.get(row) {
                 Some(RowStrava::Uploaded(_)) => "This ride is already on Strava".to_string(),
                 Some(RowStrava::Uploading) => "Uploading this ride to Strava…".to_string(),
+                // Still offered — the app cannot know whether the rider finished in the browser — but it says
+                // what it knows first, so a second copy is a decision and not an accident.
+                Some(RowStrava::HandedOver) => {
+                    "Uploads this ride to Strava - its file was already taken to the upload page by hand, so only do this if it did not arrive"
+                        .to_string()
+                }
                 _ => "Uploads this ride to Strava".to_string(),
+            }),
+            RowAction::HandOver => Some(match self.states.get(row) {
+                Some(RowStrava::Uploaded(_)) => "This ride is already on Strava".to_string(),
+                Some(RowStrava::Uploading) => "Uploading this ride to Strava…".to_string(),
+                Some(RowStrava::HandedOver) => {
+                    "This ride's file was already taken to Strava's upload page by hand - this app cannot tell whether it arrived"
+                        .to_string()
+                }
+                _ => {
+                    "Shows this ride's file in the file manager and opens Strava's upload page - pick it there with Choose files, nothing is sent from here"
+                        .to_string()
+                }
             }),
             RowAction::Picture => Some(match self.states.get(row) {
                 // The page is opened **only** where the ride has one: an id Strava answered the upload with.
@@ -1646,13 +1747,14 @@ mod tests {
             assert_eq!(action, HistoryAction::None, "{pressed:?} asks nothing");
         }
 
-        // The **second** square of a row is the delete: the row's own button, pressed with the mouse.
+        // The row's own delete, pressed with the mouse: the last of the row's three squares (the manual
+        // square waits for the API switch to go off).
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let squares = buttons(&shapes);
         assert_eq!(
             squares.len(),
             6,
-            "two rides, three buttons each: {squares:?}"
+            "two rides, three squares each: {squares:?}"
         );
         assert!(
             !texts(&shapes)
@@ -1660,8 +1762,8 @@ mod tests {
                 .any(|text| text.galley.text() == "Delete"),
             "and the foot no longer offers it"
         );
-        // The delete is found by its **mark** and not by a position: with three controls in a row the index
-        // of "the one that deletes" is a second answer to which square it is ([[rustbike-pitfalls]] Nr. 68).
+        // The delete is found by its **mark** and not by a position: with several controls in a row the
+        // index of "the one that deletes" is a second answer to which square it is ([[rustbike-pitfalls]] Nr. 68).
         let bins = glyphs(&shapes, crate::ui::icons::DELETE);
         assert_eq!(bins.len(), 2, "one bin per row");
         let action = click(
@@ -1696,7 +1798,7 @@ mod tests {
         assert_eq!(action, HistoryAction::None);
     }
 
-    /// The **first** square of a row is the upload, and it asks about *that* ride — while a press on the row
+    /// The **first** square of a row is the API upload, and it asks about *that* ride — while a press on the row
     /// itself still picks it, because a button in a row is not the row.
     #[test]
     fn the_upload_button_of_a_row_asks_about_that_ride() {
@@ -1707,7 +1809,7 @@ mod tests {
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let squares = buttons(&shapes);
-        assert_eq!(squares.len(), 6, "two rides, three buttons each");
+        assert_eq!(squares.len(), 6, "two rides, three squares each");
 
         // The newest ride is the first row, and its first square is the upload.
         let action = click(&ctx, &mut screen, &config, true, squares[0].center());
@@ -1716,10 +1818,12 @@ mod tests {
             tcx,
             name,
             what,
+            handed_over,
         } = action
         else {
             panic!("the row's own button asks for the upload: {action:?}");
         };
+        assert_eq!(handed_over, None, "this ride was never handed over by hand");
         assert_eq!(
             sidecar,
             dir.join("ride-flat.meta.json"),
@@ -1749,6 +1853,92 @@ mod tests {
         assert_eq!(screen.selected, 1, "and it moved the marker to that row");
     }
 
+    /// The **manual** square hands over the ride's own file — exactly the TCX the API would have sent — and it
+    /// is the only way to Strava where the API upload is switched off: a ride Strava already has is not handed
+    /// over a second time.
+    #[test]
+    fn the_manual_square_hands_over_the_rides_own_file() {
+        // The manual square is the fallback for a rider without an API application, so the switch that
+        // offers the API upload is off — that is where this square is shown.
+        let (mut config, _) = two_rides("manual");
+        config.strava.enabled = false;
+        let dir = config.data_dir().join("rides");
+        let mut screen = HistoryScreen::new();
+        screen.load(&config, &dir);
+        let ctx = crate::ui::style::headless_context();
+        let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
+        let squares = buttons(&shapes);
+        let files = glyphs(&shapes, crate::ui::icons::UPLOAD_FILE);
+        assert_eq!(files.len(), 2, "one file square per row: {files:?}");
+
+        let action = click(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            square_of(&squares, files[0].0).center(),
+        );
+        let HistoryAction::HandOver { sidecar, tcx, what } = action else {
+            panic!("the file square hands the ride over: {action:?}");
+        };
+        assert_eq!(
+            sidecar,
+            dir.join("ride-flat.meta.json"),
+            "the hand-over also carries the sidecar, so it can be written down"
+        );
+        assert_eq!(
+            tcx,
+            dir.join("ride-flat.tcx"),
+            "the ride's own file — the one the API would have sent"
+        );
+        assert!(what.contains("Flat"), "in the row's own words: {what}");
+        assert_eq!(
+            screen.rows.len(),
+            2,
+            "and handing it over changes nothing in the archive"
+        );
+
+        // Once Strava has the ride, the square stays where it is and asks nothing — greyed, like the upload.
+        crate::history::mark_uploaded(
+            &dir.join("ride-flat.meta.json"),
+            Some(91_827_364),
+            1_700_000_500.0,
+        )
+        .expect("mark it");
+        screen.reload(&config, &dir);
+        let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
+        let squares = buttons(&shapes);
+        let files = glyphs(&shapes, crate::ui::icons::UPLOAD_FILE);
+        assert_eq!(files.len(), 2, "the square stays in every row");
+        assert_ne!(
+            files[0].1,
+            crate::ui::style::GREY,
+            "and it is written in the quiet tone where there is nothing left to hand over"
+        );
+        assert_eq!(
+            files[1].1,
+            crate::ui::style::GREY,
+            "while the row that still has to go up wears the control's own ink"
+        );
+        let action = click(
+            &ctx,
+            &mut screen,
+            &config,
+            true,
+            square_of(&squares, files[0].0).center(),
+        );
+        // A press on a square with nothing left to do asks nothing of Strava: what is left is the row's own
+        // ordinary behaviour (a click in a row picks it), so the claim is about the hand-over, not about the
+        // frame being silent.
+        assert!(
+            !matches!(
+                action,
+                HistoryAction::HandOver { .. } | HistoryAction::Upload { .. }
+            ),
+            "a ride Strava has is neither handed over nor uploaded a second time: {action:?}"
+        );
+    }
+
     /// A ride Strava already has wears the **tick**, greyed, where its upload button was — and pressing it
     /// does nothing, because a second upload of the same ride is exactly what this is all about. Its delete
     /// is unaffected.
@@ -1770,7 +1960,10 @@ mod tests {
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let squares = buttons(&shapes);
-        assert_eq!(squares.len(), 6, "all three buttons stand in every row");
+        // With the API upload switched on, the row carries three squares — upload, picture, delete. The
+        // manual square is the fallback for a rider without an API application and appears only when that
+        // switch is off.
+        assert_eq!(squares.len(), 6, "three squares stand in every row");
 
         // The mark says which is which: the tick over the ride Strava has, the upload glyph over the other.
         let ticks = glyphs(&shapes, crate::ui::icons::OK);
@@ -1862,6 +2055,8 @@ mod tests {
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let squares = buttons(&shapes);
+        // The API upload is on in this config, so the row carries upload, picture and delete — the manual
+        // square stands only where that switch is off.
         assert_eq!(squares.len(), 6);
 
         let side = squares[0].width();
@@ -1875,16 +2070,17 @@ mod tests {
         // Per row: side by side, an upload column, the picture and then the delete, all inside the row's
         // height — the same order the rider reads them in.
         let rows = plates(&shapes);
-        for (row, trio) in squares.chunks(3).enumerate() {
+        for (row, three) in squares.chunks(3).enumerate() {
             assert!(
-                trio[0].max.x < trio[1].min.x && trio[1].max.x < trio[2].min.x,
-                "upload, picture, delete — left to right: {trio:?}"
+                three[0].max.x < three[1].min.x && three[1].max.x < three[2].min.x,
+                "upload, picture, delete — left to right: {three:?}"
             );
             let row_rect = rows[row];
             assert!(
-                trio.iter()
+                three
+                    .iter()
                     .all(|square| row_rect.y_range().contains(square.center().y)),
-                "all three stand in row {row}: {trio:?} against {row_rect:?}"
+                "all three stand in row {row}: {three:?} against {row_rect:?}"
             );
         }
         // The delete is red, the upload is not: the mark carries the action's colour.
@@ -1929,14 +2125,20 @@ mod tests {
             RowStrava::Open,
             RowStrava::Uploading,
             RowStrava::Uploaded(Some(1)),
+            RowStrava::HandedOver,
         ];
         let buttons = RowButtons {
             states: &states,
-            actions: &[RowAction::Upload, RowAction::Picture, RowAction::Delete],
+            actions: &[
+                RowAction::Upload,
+                RowAction::HandOver,
+                RowAction::Picture,
+                RowAction::Delete,
+            ],
             fault: crate::ui::style::FAULT,
             dim: Color32::GRAY,
         };
-        assert_eq!(buttons.count(), 3);
+        assert_eq!(buttons.count(), 4);
         assert_eq!(
             buttons.tip(0, 0).as_deref(),
             Some("Uploads this ride to Strava")
@@ -1949,8 +2151,38 @@ mod tests {
             buttons.tip(2, 0).as_deref(),
             Some("This ride is already on Strava")
         );
+        // Handed over by hand: still offered, because the app cannot know whether it arrived — and it says
+        // what it knows first.
+        assert_eq!(
+            buttons.tip(3, 0).as_deref(),
+            Some(
+                "Uploads this ride to Strava - its file was already taken to the upload page by hand, so only do this if it did not arrive"
+            )
+        );
+        // The **manual** hand-off beside it: the same terms, and it says what it does instead of what it
+        // sends — because it sends nothing.
         for (row, state) in states.iter().enumerate() {
-            let expected = match state {
+            let hand = match state {
+                RowStrava::Open => {
+                    "Shows this ride's file in the file manager and opens Strava's upload page - pick it there with Choose files, nothing is sent from here"
+                }
+                RowStrava::Uploading => "Uploading this ride to Strava…",
+                RowStrava::Uploaded(_) => "This ride is already on Strava",
+                RowStrava::HandedOver => {
+                    "This ride's file was already taken to Strava's upload page by hand - this app cannot tell whether it arrived"
+                }
+            };
+            assert_eq!(
+                buttons.tip(row, 1).as_deref(),
+                Some(hand),
+                "the manual hand-off says what it does, in every row"
+            );
+            assert_eq!(
+                buttons.enabled(row, 1),
+                *state == RowStrava::Open,
+                "and it is offered exactly while the ride still has to go up"
+            );
+            let picture = match state {
                 // A ride Strava knows is opened on Strava as well — the page its picture is dragged onto.
                 RowStrava::Uploaded(Some(_)) => {
                     "Draws this ride's picture, shows it in the file manager and opens the activity on Strava - drag it onto the Media box"
@@ -1960,20 +2192,20 @@ mod tests {
                 }
             };
             assert_eq!(
-                buttons.tip(row, 1).as_deref(),
-                Some(expected),
+                buttons.tip(row, 2).as_deref(),
+                Some(picture),
                 "the picture says what it draws and where it goes, in every row"
             );
             assert!(
-                buttons.enabled(row, 1),
+                buttons.enabled(row, 2),
                 "and it can be pressed whatever Strava knows about the ride"
             );
             assert_eq!(
-                buttons.tip(row, 2).as_deref(),
+                buttons.tip(row, 3).as_deref(),
                 Some("Deletes this ride: its ride file, its record and its journal"),
                 "the delete says what goes, in every row"
             );
-            assert!(buttons.enabled(row, 2), "and it can always be pressed");
+            assert!(buttons.enabled(row, 3), "and it can always be pressed");
         }
         assert!(
             buttons.enabled(0, 0),
@@ -1984,29 +2216,40 @@ mod tests {
             !buttons.enabled(2, 0),
             "and one Strava has certainly cannot"
         );
+        assert!(
+            buttons.enabled(3, 0),
+            "but a ride handed over by hand can still be uploaded properly - the app cannot know whether it arrived"
+        );
 
-        // A table without the upload — `[strava] enabled = false` — has one control, and it is the delete.
-        let only_delete = RowButtons {
+        // A table without the API upload — `[strava] enabled = false` — keeps the three squares that need no
+        // application, and the manual hand-off is the first of them.
+        let without_api = RowButtons {
             states: &states,
-            actions: &[RowAction::Picture, RowAction::Delete],
+            actions: &[RowAction::HandOver, RowAction::Picture, RowAction::Delete],
             fault: crate::ui::style::FAULT,
             dim: Color32::GRAY,
         };
-        assert_eq!(only_delete.count(), 2);
+        assert_eq!(without_api.count(), 3);
         assert_eq!(
-            only_delete.mark(0, 0).codepoint,
-            crate::ui::icons::PICTURE.codepoint,
-            "with the upload switched off, the picture comes first"
+            without_api.mark(0, 0).codepoint,
+            crate::ui::icons::UPLOAD_FILE.codepoint,
+            "with the upload switched off, the manual hand-off comes first"
         );
         assert_eq!(
-            only_delete.mark(0, 1).codepoint,
+            without_api.mark(0, 1).codepoint,
+            crate::ui::icons::PICTURE.codepoint,
+            "then the picture"
+        );
+        assert_eq!(
+            without_api.mark(0, 2).codepoint,
             crate::ui::icons::DELETE.codepoint,
             "and the bin is still the last thing in the row"
         );
     }
 
-    /// The buttons' room is **reserved** in the row and not taken from it: with the upload switched off the
-    /// rows stand exactly where they stood, the upload column is gone and the delete is still there.
+    /// The buttons' room is **reserved** in the row and not taken from it: with the API upload switched off
+    /// the rows stand exactly where they stood, that one column is gone, and the three squares that need no
+    /// application — the manual hand-off, the picture and the bin — are still there.
     #[test]
     fn the_buttons_do_not_move_the_rows() {
         let (mut config, _) = two_rides("room");
@@ -2016,6 +2259,8 @@ mod tests {
         let mut offered = HistoryScreen::new();
         offered.load(&config, &dir);
         let (shapes, _) = frame(&ctx, &mut offered, &config, true, vec![]);
+        // With the API upload on, the row carries upload, picture and delete — the manual square is the
+        // fallback and stands only where that switch is off.
         for heading in ["upload", "picture", "delete"] {
             assert!(
                 texts(&shapes)
@@ -2024,6 +2269,12 @@ mod tests {
                 "the {heading} column is there"
             );
         }
+        assert!(
+            !texts(&shapes)
+                .iter()
+                .any(|text| text.galley.text() == "manual"),
+            "the manual column waits for the API switch to go off"
+        );
         assert_eq!(buttons(&shapes).len(), 6);
         let with = plates(&shapes);
 
@@ -2037,18 +2288,18 @@ mod tests {
                 .any(|text| text.galley.text() == "upload"),
             "switched off, the upload column is gone"
         );
-        for heading in ["picture", "delete"] {
+        for heading in ["manual", "picture", "delete"] {
             assert!(
                 texts(&shapes)
                     .iter()
                     .any(|text| text.galley.text() == heading),
-                "but the {heading} column stays — the picture needs no Strava"
+                "but the {heading} column stays — it needs no API: a file, a picture, a bin"
             );
         }
         assert_eq!(
             buttons(&shapes).len(),
-            4,
-            "and the picture and the delete are still there — the picture needs no Strava either"
+            6,
+            "and the three squares that need no application are still there"
         );
         let without = plates(&shapes);
 

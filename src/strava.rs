@@ -46,6 +46,15 @@ pub const AUTHORIZE_URL: &str = "https://www.strava.com/oauth/authorize";
 pub const TOKEN_URL: &str = "https://www.strava.com/oauth/token";
 /// Where a finished file is handed over.
 pub const UPLOAD_URL: &str = "https://www.strava.com/api/v3/uploads";
+/// Strava's own file uploader, for the rider to use **by hand** — the way that needs no API application, no
+/// subscription and no permission from anybody.
+///
+/// It is the address Strava's own help names ("You can upload files directly to Strava via our file
+/// uploader, found here: http://www.strava.com/upload/select"), and their instructions for it are to press
+/// **Choose files** and browse to the folder the file is in — which is why the app shows that file in the
+/// file manager rather than trying to fill the form itself: a browser's file box cannot be filled from
+/// outside, and a path pasted into it is not a file.
+pub const UPLOAD_PAGE: &str = "https://www.strava.com/upload/select";
 /// The one scope this app asks for.
 ///
 /// `activity:write` is what the API reference gives as "access to create manual activities and uploads".

@@ -108,6 +108,11 @@ pub const LINK_OFF: MaterialIcon = icons::ICON_LINK_OFF;
 /// Handing a finished ride to Strava — the mark of the button at the end of a history row.
 pub const UPLOAD: MaterialIcon = icons::ICON_CLOUD_UPLOAD;
 
+/// Handing a finished ride to Strava **without the API**: the ride's own file, shown in the file manager for
+/// the rider to put on Strava's page himself. A second, distinct glyph on purpose — two squares that both
+/// say "Strava" and differ only in a tooltip would be a coin toss for whoever is standing at the bike.
+pub const UPLOAD_FILE: MaterialIcon = icons::ICON_UPLOAD_FILE;
+
 /// A successful answer, where [[`crate::ui::style`]]'s tick used to be painted by hand.
 pub const OK: MaterialIcon = icons::ICON_CHECK;
 
@@ -135,6 +140,7 @@ mod tests {
             ("full view", FULL_VIEW),
             ("link off", LINK_OFF),
             ("upload", UPLOAD),
+            ("upload by hand", UPLOAD_FILE),
             ("ok", OK),
             ("failed", FAILED),
         ];

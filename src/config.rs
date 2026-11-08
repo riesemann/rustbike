@@ -224,7 +224,7 @@ impl Config {
              export_dir = \"{}\"   # empty = <data_dir>/exports (the end screen copies there)\n\
              \n\
              [strava]\n\
-             enabled = {}   # offer the upload in the ride list\n\
+             enabled = {}   # offer the API upload in the ride list\n\
              client_id = \"{}\"\n\
              client_secret = \"\"   # a credential: this file only, never a commit\n\
              redirect_port = {}   # the local port Strava redirects to (callback domain 127.0.0.1)\n\

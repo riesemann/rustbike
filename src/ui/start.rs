@@ -727,7 +727,8 @@ impl StartScreen {
         ));
     }
 
-    /// Read the archive again, because a ride in it changed — the row now says *Uploaded*.
+    /// Read the archive again, because a ride in it changed — the row now says *Uploaded*, or that its
+    /// file was handed to Strava's upload page by hand.
     pub fn reload_history(&mut self) {
         if let Some(history) = self.history.as_mut() {
             let config = self.config.clone();
@@ -792,7 +793,8 @@ impl StartScreen {
         let mut picked = None;
         let mut delete = None;
         let mut picture: Option<(std::path::PathBuf, String, Option<u64>)> = None;
-        let mut upload: Option<(String, String, crate::strava::Job)> = None;
+        let mut hand_over: Option<(std::path::PathBuf, std::path::PathBuf, String)> = None;
+        let mut upload: Option<(String, String, crate::strava::Job, Option<f64>)> = None;
         match crate::ui::style::padded(ui, |ui| history.show(ui, &self.config, true)) {
             HistoryAction::None => {}
             HistoryAction::Close => leave = true,
@@ -820,14 +822,22 @@ impl StartScreen {
             } => {
                 picture = Some((sidecar, what, activity));
             }
+            // Handing the ride over **by hand** is not a question either, for the same reason: the app opens a
+            // window and shows a file, and nothing leaves the machine on its own account. What it does leave
+            // behind is a note in the ride's own sidecar — the app's own act, nothing about Strava.
+            HistoryAction::HandOver { sidecar, tcx, what } => {
+                hand_over = Some((sidecar, tcx, what));
+            }
             // An upload is asked about too, and the question names the ride the same way the delete does.
             // The **job** is built here, from the row the rider pressed and the config as it stands, so the
-            // box has nothing left to work out when it is answered.
+            // box has nothing left to work out when it is answered. A ride that was handed over by hand
+            // travels with the time it was, so the question can say that a second copy may be coming.
             HistoryAction::Upload {
                 sidecar,
                 tcx,
                 name,
                 what,
+                handed_over,
             } => {
                 upload = Some((
                     what,
@@ -839,6 +849,7 @@ impl StartScreen {
                         tcx,
                         name,
                     },
+                    handed_over,
                 ));
             }
         }
@@ -852,20 +863,27 @@ impl StartScreen {
                 ),
                 Ask::Delete { sidecar, what },
             ));
-        } else if let Some((what, name, job)) = upload {
+        } else if let Some((what, name, job, handed_over)) = upload {
+            let mut message = format!(
+                "{what}\nit goes to your Strava account as \"{name}\"\n\nthe ride stays here — uploading only copies it"
+            );
+            // A file already taken to Strava's upload page by hand: the app cannot know whether it arrived,
+            // so the question says so before a second copy goes up. Only Strava's own answer can settle it —
+            // and this app cannot read that answer without the API.
+            if let Some(at) = handed_over {
+                message.push_str(&format!(
+                    "\n\nits file was already taken to Strava's upload page by hand on {} — only upload it here if it did not arrive",
+                    crate::history::format_started(at, crate::history::local_offset())
+                ));
+            }
             self.dialog = Some((
-                Dialog::question(
-                    "Upload this ride to Strava?",
-                    format!(
-                        "{what}\nit goes to your Strava account as \"{name}\"\n\nthe ride stays here — uploading only copies it"
-                    ),
-                    "Upload",
-                    "Cancel",
-                ),
+                Dialog::question("Upload this ride to Strava?", message, "Upload", "Cancel"),
                 Ask::Upload { job },
             ));
         } else if let Some((sidecar, what, activity)) = picture {
             self.draw_picture(&sidecar, &what, activity);
+        } else if let Some((sidecar, tcx, what)) = hand_over {
+            self.hand_over(&sidecar, &tcx, &what);
         } else if let Some(choice) = picked {
             self.take_route(choice);
         } else if leave {
@@ -920,6 +938,59 @@ impl StartScreen {
             }
             Err(err) => self.report(format!("the picture could not be drawn: {err:#}"), true),
         }
+    }
+
+    /// Hand one ride's file to Strava **by hand** — the way that needs no API application at all.
+    ///
+    /// The ride's own TCX (the file the recorder wrote, the same one the API would upload) is shown in the file
+    /// manager **selected**, and Strava's own upload page opens in the browser. That is the whole of it: the
+    /// rider presses *Choose files* there — Strava's own words for it — and the dialog is already standing in
+    /// the archive folder. **Not** the clipboard, and not a filled-in form: a browser's file box cannot be
+    /// filled from outside, and a path pasted into it is not a file (which is why it is the file that is shown,
+    /// not its name copied).
+    ///
+    /// **It cannot say whether the ride arrived.** No request is made, so there is no answer to read — no upload
+    /// id, no `duplicate` — and no tick is written: a tick the app invented would be the one lie this archive
+    /// must not tell. What **is** written is a note that the hand-over happened ([`crate::history::mark_handed_over`]),
+    /// so the row stops offering it and the API upload's question can say beforehand that the file was already
+    /// taken to that page.
+    ///
+    /// **And the API upload afterwards does not settle it either** (measured 2026-11-08): a ride handed over
+    /// here and then sent through the API was answered with an activity id and **no** `duplicate` notice, so
+    /// the app cannot tell a fresh upload from one Strava already had — pressing *Upload* on a ride that went
+    /// up by hand may be the same activity and may be a second copy. So the upload stays possible, and its
+    /// question carries the hand-over's time and warns.
+    fn hand_over(&mut self, sidecar: &std::path::Path, tcx: &std::path::Path, what: &str) {
+        // The list is built from the sidecars, so a ride whose file was deleted is still a row — and showing a
+        // file that is not there would open a file manager on nothing.
+        if !tcx.exists() {
+            self.report(format!("this ride's file is gone: {}", tcx.display()), true);
+            return;
+        }
+        let mut text = format!("{what} - {} is shown in the file manager", tcx.display());
+        if let Err(err) = crate::desktop::reveal(tcx) {
+            text.push_str(&format!(" (could not be shown: {err:#})"));
+        }
+        let page = crate::strava::UPLOAD_PAGE;
+        match crate::desktop::open_url(page) {
+            Ok(()) => text.push_str(&format!(
+                " - opened {page}; pick the file there. This app cannot tell whether it arrived"
+            )),
+            Err(err) => text.push_str(&format!(" (could not open Strava's upload page: {err:#})")),
+        }
+        // Written down so the row stops offering the same hand-over and the API upload can say beforehand
+        // that this file was already taken to that page. It is a note about the app's own act, nothing more —
+        // and it is **best effort**: the rider was shown the file either way, and a note that failed must not
+        // hide that.
+        match crate::history::mark_handed_over(sidecar, crate::strava::now_unix() as f64) {
+            Ok(()) => {
+                // The list is read again rather than one row patched: the sidecar is the index, and a list
+                // that showed something else than the file would be this screen disagreeing with the disk.
+                self.reload_history();
+            }
+            Err(err) => text.push_str(&format!(" (the hand-over could not be noted: {err:#})")),
+        }
+        self.report(text, false);
     }
 
     /// Delete one ride out of the archive, and read the list again.
@@ -3722,9 +3793,9 @@ mod tests {
         );
         let (_, output) = frame(&mut screen, vec![]);
         // The row's own buttons: the square plates, left to right — the upload first, then the picture,
-        // then the delete.
+        // then the delete. The manual square waits for the API switch to go off.
         let squares = row_buttons(&output);
-        assert_eq!(squares.len(), 3, "one ride, three buttons: {squares:?}");
+        assert_eq!(squares.len(), 3, "one ride, three squares: {squares:?}");
         let at = squares[0].center();
 
         let (_, _) = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
@@ -4183,7 +4254,8 @@ mod tests {
             "d is not a shortcut for the delete any more"
         );
         let output = frame(&mut screen, vec![]);
-        // The third square of the row is the delete (upload, picture, delete).
+        // The delete: the last of the row's three squares (upload, picture, delete); the manual square waits
+        // for the API switch to go off.
         let at = row_buttons(&output)[2].center();
         let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
         let press = |pressed| {
@@ -4218,7 +4290,7 @@ mod tests {
 
         // Asked again — the row's own button, since no key asks for it — and answered: the whole ride goes.
         let output = frame(&mut screen, vec![]);
-        // The delete again: the third square of the row (upload, picture, delete).
+        // The delete again: the last square of the row (upload, picture, delete).
         let at2 = row_buttons(&output)[2].center();
         let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at2)]);
         let _ = frame(
@@ -4340,9 +4412,9 @@ mod tests {
         let _ = frame(&mut screen, key(egui::Key::H));
         let output = frame(&mut screen, vec![]);
         let squares = row_buttons(&output);
-        assert_eq!(squares.len(), 3, "one ride, three buttons: {squares:?}");
+        assert_eq!(squares.len(), 3, "one ride, three squares: {squares:?}");
 
-        // The middle square is the picture (upload, picture, delete).
+        // The picture: the second of the row's three squares (upload, picture, delete).
         let at = squares[1].center();
         let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
         for pressed in [true, false] {
@@ -4399,7 +4471,7 @@ mod tests {
         screen.reload_history();
         let output = frame(&mut screen, vec![]);
         let squares = row_buttons(&output);
-        assert_eq!(squares.len(), 3, "still one ride, three buttons");
+        assert_eq!(squares.len(), 3, "still one ride, three squares");
         let at = squares[1].center();
         let _ = frame(&mut screen, vec![egui::Event::PointerMoved(at)]);
         for pressed in [true, false] {
@@ -4425,6 +4497,151 @@ mod tests {
             screen.dialog.is_none(),
             "and it is still drawn rather than asked about"
         );
+    }
+
+    /// The **manual** square hands the ride's own file over **without the API**: the file appears in the file
+    /// manager and Strava's own upload page opens. No request is made, so the line has to say out loud that the
+    /// app will not know whether the ride arrived — and what it does write is only the local note that the
+    /// hand-over happened, so the row stops offering it and the API upload can warn first.
+    ///
+    /// What the press does *not* do here is the two launches under it (`crate::desktop` starts nothing under a
+    /// test — the one edge no test touches); what a test can hold is the line the rider reads, that the ask
+    /// carried the ride's own file, and the note in the sidecar.
+    #[test]
+    fn the_manual_square_hands_the_file_over_without_the_api() {
+        // The manual square is the fallback for a rider without an API application: the switch that
+        // offers the API upload is off, and that is where the square is shown.
+        let (mut config, config_path, _library, _shelf) = scratch("history-manual");
+        config.strava.enabled = false;
+        let rides = config.data_dir().join("rides");
+        std::fs::create_dir_all(&rides).unwrap();
+        let stem = "ride-9";
+        let mut meta = crate::record::RideMeta::new(
+            "not-a-profile".into(),
+            Some("Somewhere".into()),
+            1_700_000_000.0,
+            1.0,
+            true,
+            1_200.0,
+            100.0,
+        );
+        meta.distance_m = 1_200.0;
+        meta.duration_s = 600.0;
+        std::fs::write(
+            rides.join(format!("{stem}.meta.json")),
+            serde_json::to_string(&meta).unwrap(),
+        )
+        .unwrap();
+        // The ride's own file, the one the API upload would have sent: a document is enough, nothing reads it.
+        let tcx = rides.join(format!("{stem}.tcx"));
+        std::fs::write(&tcx, "<TrainingCenterDatabase />").unwrap();
+
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let press_at = |screen: &mut StartScreen, at: egui::Pos2| {
+            let _ = frame(screen, vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                let _ = frame(
+                    screen,
+                    vec![egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::default(),
+                    }],
+                );
+            }
+        };
+
+        let _ = frame(&mut screen, key(egui::Key::H));
+        let output = frame(&mut screen, vec![]);
+        let squares = row_buttons(&output);
+        assert_eq!(squares.len(), 3, "one ride, three squares: {squares:?}");
+        // With the API upload switched off, the manual hand-off is the first square (manual, picture,
+        // delete).
+        let at = squares[0].center();
+        press_at(&mut screen, at);
+        let _ = frame(&mut screen, vec![]);
+
+        assert!(
+            screen.dialog.is_none(),
+            "handing a file over is not a question: nothing is changed and nothing is sent"
+        );
+        let line = screen.status.clone().unwrap_or_default();
+        assert!(
+            line.contains("https://www.strava.com/upload/select"),
+            "the upload page is the one it opens: {line}"
+        );
+        assert!(
+            line.contains(&tcx.display().to_string()),
+            "and the line names the file that was shown: {line}"
+        );
+        assert!(
+            line.contains("cannot tell"),
+            "with the honest half: this app cannot tell whether it arrived — {line}"
+        );
+        assert!(!screen.status_is_error, "and it is no fault of the app");
+
+        // What the press leaves behind is a note in the ride's own sidecar — about the app's act, and nothing
+        // about Strava: no request was made, so no answer could say the ride arrived.
+        let meta: crate::record::RideMeta = serde_json::from_str(
+            &std::fs::read_to_string(rides.join(format!("{stem}.meta.json"))).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            meta.handed_over.is_some(),
+            "the hand-over is written down, so the row stops offering it"
+        );
+        assert!(
+            meta.strava.is_none(),
+            "but nothing is claimed about Strava — no upload id, no tick"
+        );
+
+        // And the row now knows it: the square is quiet and asks nothing a second time.
+        let output = frame(&mut screen, vec![]);
+        let squares = row_buttons(&output);
+        assert_eq!(squares.len(), 3, "the square stays in the row: {squares:?}");
+        press_at(&mut screen, squares[0].center());
+        let _ = frame(&mut screen, vec![]);
+        assert!(
+            screen.dialog.is_none(),
+            "a ride already handed over is not asked about twice"
+        );
+
+        // A ride whose file is gone says so instead of opening a file manager on nothing — reached directly,
+        // because the row no longer offers the square once the hand-over is noted.
+        std::fs::remove_file(&tcx).unwrap();
+        screen.hand_over(&rides.join(format!("{stem}.meta.json")), &tcx, "Somewhere");
+        let line = screen.status.clone().unwrap_or_default();
+        assert!(
+            line.contains("gone"),
+            "the missing file is reported: {line}"
+        );
+        assert!(screen.status_is_error, "as the fault it is");
     }
 
     /// Saving on the settings page answers in a **box** — the file's path, and what was written into it —

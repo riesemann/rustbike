@@ -143,7 +143,28 @@ pub fn mark_uploaded(sidecar: &Path, activity_id: Option<u64>, at_unix: f64) -> 
         activity_id,
         uploaded_at_unix: at_unix,
     });
-    let text = serde_json::to_string_pretty(&meta).context("cannot write the ride's sidecar")?;
+    write_sidecar(sidecar, &meta)
+}
+
+/// Write down that this ride's file was **handed to Strava by hand** — what the app did, nothing more.
+///
+/// No claim about Strava is written: the hand-over makes no request, so there is no answer that could say the
+/// ride arrived. What the note buys is that the row stops offering the same hand-over and that the API upload
+/// can say beforehand that this ride has already been taken to Strava's page once.
+///
+/// Written through the same file-and-rename as the upload's mark, for the same reason: the sidecar **is** the
+/// index this list is built from.
+pub fn mark_handed_over(sidecar: &Path, at_unix: f64) -> Result<()> {
+    let mut meta = read_sidecar(sidecar)?;
+    meta.handed_over = Some(crate::record::HandOver { at_unix });
+    write_sidecar(sidecar, &meta)
+}
+
+/// Replace a ride's sidecar in place — written beside it and renamed, because the sidecar is the archive's
+/// index: a half-written one would take the ride out of the list entirely, while a rename either happened or
+/// did not.
+fn write_sidecar(sidecar: &Path, meta: &crate::record::RideMeta) -> Result<()> {
+    let text = serde_json::to_string_pretty(meta).context("cannot write the ride's sidecar")?;
     let scratch = sidecar.with_extension("json.tmp");
     std::fs::write(&scratch, text)
         .with_context(|| format!("cannot write {}", scratch.display()))?;
@@ -341,6 +362,42 @@ mod tests {
 
         // And a file that is not a sidecar is refused rather than guessed at.
         assert!(mark_uploaded(&dir.join("notes.txt"), None, 1.0).is_err());
+    }
+
+    /// A hand-over is written down as what it is — the app's own act — and **not** as an upload: the ride
+    /// stays without an upload id and without a tick, because no request was made and nothing answered.
+    #[test]
+    fn marking_a_hand_over_claims_nothing_about_strava() {
+        let dir = scratch("hand-over");
+        sidecar(&dir, "ride-300", 1_700_000_300.0, 3000.0);
+        let path = dir.join("ride-300.meta.json");
+        let before = read_sidecar(&path).expect("read it");
+        assert!(
+            before.handed_over.is_none(),
+            "a fresh ride was never handed over"
+        );
+
+        mark_handed_over(&path, 1_700_000_700.0).expect("mark it");
+
+        let after = read_sidecar(&path).expect("read it back");
+        let hand = after.handed_over.expect("the note is there");
+        assert_eq!(hand.at_unix, 1_700_000_700.0);
+        assert!(
+            after.strava.is_none(),
+            "a hand-over is not an upload: Strava answered nothing"
+        );
+        assert_eq!(after.distance_m, before.distance_m, "the rest is untouched");
+
+        // The list sees it, because the list is this file — and a real upload still wins afterwards.
+        let listed = list_rides(&dir).expect("list");
+        assert!(listed.rides[0].meta.handed_over.is_some());
+        mark_uploaded(&path, Some(91_827_365), 1_700_000_800.0).expect("upload it after all");
+        let both = read_sidecar(&path).expect("read");
+        assert!(both.handed_over.is_some(), "the note stays as a record");
+        assert_eq!(both.strava.expect("uploaded").activity_id, Some(91_827_365));
+
+        // And a file that is not a sidecar is refused rather than guessed at.
+        assert!(mark_handed_over(&dir.join("notes.txt"), 1.0).is_err());
     }
 
     /// A fresh installation has no `rides/` at all, and that is not a fault.

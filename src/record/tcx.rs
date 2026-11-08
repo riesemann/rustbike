@@ -166,6 +166,7 @@ mod tests {
             },
             summary: crate::record::RideSummary::default(),
             strava: None,
+            handed_over: None,
         }
     }
 

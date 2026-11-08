@@ -49,6 +49,23 @@ pub struct RideMeta {
     /// the upload existed has no such field, and "no field" means "not uploaded".
     #[serde(default)]
     pub strava: Option<StravaUpload>,
+    /// Whether this ride's file was taken to Strava **by hand** — a note about what the app did, and nothing
+    /// about Strava.
+    ///
+    /// It says that the rider was shown the file and Strava's upload page, and when. It does **not** claim the
+    /// ride is on Strava: no request was made, so no answer says so — which is why it is a field of its own
+    /// rather than an upload without a number. What it is for: the row does not offer the same hand-over twice,
+    /// and the API upload can say beforehand that this ride was already taken to that page. `default`, because
+    /// every sidecar written before this existed has no such field, and "no field" means "never handed over".
+    #[serde(default)]
+    pub handed_over: Option<HandOver>,
+}
+
+/// That a ride's file was shown to Strava **by hand** once — when, and by nobody's confirmation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HandOver {
+    /// Seconds since the epoch, as the file was shown and the page opened.
+    pub at_unix: f64,
 }
 
 /// That a ride was handed to Strava — what keeps it from being uploaded twice.
@@ -104,6 +121,7 @@ impl RideMeta {
             },
             summary: RideSummary::default(),
             strava: None,
+            handed_over: None,
         }
     }
 }

@@ -1187,7 +1187,7 @@ impl SettingsScreen {
                             true,
                             "on",
                         );
-                        help(ui, "offer the upload square in the ride list", scale);
+                        help(ui, "offer the API upload square in the ride list", scale);
                     });
                     row(ui, "Application", |ui| {
                         help(ui, &app_line, scale);
