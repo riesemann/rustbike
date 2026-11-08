@@ -105,7 +105,9 @@ disconnect.**
   activity is ready — so this app stays far below the limit.
 * **The picture needs no Strava at all.** The API takes no media, so the app draws [a ride's card](card.md) as
   a PNG and you drag it onto the activity — the row's **picture** square writes it and shows it in your file
-  manager, selected. Strava's own steps for the website are on that page.
+  manager, selected. **A ride that is already on Strava gets its page opened with it**: the square also opens
+  the activity's edit page in your browser, which is the page the **Media** box sits on, so the file and the
+  box are on screen together. Strava's own steps for the website are on that page.
 * **The unit is not part of the upload.** The file carries plain metric values, and Strava displays them in the
   unit *your Strava account* is set to — while [the card](card.md) uses `[ui] units`. The two can disagree; a
   file cannot carry a unit.

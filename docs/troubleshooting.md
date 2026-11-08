@@ -87,7 +87,8 @@ up and a ride still does not arrive; each point is what the app tells you if it 
    app draws the card as a file — the **picture square** in the ride's row does it and shows the file in your
    file manager, `--card <ride>` does it without a window, and after an upload the foot names the file it
    wrote — and you drag it onto the activity yourself (activity → pencil → the **Media** box → drag → Save).
-   See [A ride's card](card.md).
+   Where the ride is already on Strava, that square opens the activity's edit page for you as well, so the
+   Media box is already on screen. See [A ride's card](card.md).
 
 Neither the unit nor the type is configurable: a TCX saying `Sport="Biking"` becomes a ride, and the upload
 always marks the activity as **ridden on a trainer** (there is no switch for it, and no field for the activity

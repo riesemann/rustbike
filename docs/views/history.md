@@ -32,7 +32,7 @@ from the built-in profile when the ride was one, otherwise from the ride's own r
 | double click, `enter` | take that route |
 | the *Choose* button | the same, for the row the cursor is on |
 | the row's own **upload** square | upload that ride to Strava — it asks first |
-| the row's own **picture** square | draw that ride's card and show it in the file manager |
+| the row's own **picture** square | draw that ride's card, show it in the file manager — and open the activity on Strava where the ride already has one |
 | the row's own **delete** square | delete that ride — it asks first |
 | `esc` | back where you came from |
 
@@ -65,9 +65,13 @@ activity, so an upload that fails leaves the ride exactly as it was and can simp
 **The picture of a ride is drawn from the row too**, with the square between the two: it writes the card
 (see [A ride's card](../card.md)) into the export folder and shows it in the file manager, **selected**, so the
 next gesture is a drag onto the activity on Strava — which is the only way a picture gets there, because the
-API takes no media. Unlike its two neighbours it **asks nothing**: nothing is changed and nothing leaves the
-machine. And unlike the upload it needs no Strava and no account at all — it is drawn from the ride's own
-files, so it is offered before an upload as much as after one.
+API takes no media. **Where the ride is already on Strava, the page comes with it**: the activity's own edit
+page opens in the browser, so the selected file and the **Media** box it belongs in are on screen at the same
+moment. That happens only for a ride Strava answered an upload with — a ride it has not seen has no page of its
+own, and the square stays what it was. Unlike its two neighbours it **asks nothing**: nothing is changed,
+nothing is uploaded (a browser is a window, not a request), and the card is written from the ride's own files.
+And unlike the upload it needs no Strava and no account at all — it is offered before an upload as much as
+after one.
 
 **A ride can be deleted here**, on the row the cursor is on, with the row's own delete square.
 It is asked before it is done: the box names the ride in the row's own words
