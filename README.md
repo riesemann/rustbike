@@ -1037,10 +1037,25 @@ moves 20 W per percent of gradient, so a climb asks for more, exactly as the tra
 meter the cadence flies the glider (~2.2 W per turn) and the corner says so.
 
 Every **250 m** a gate leaves an opening that wanders up and down the picture, decided by a hash of the gate's
-own number: the same ride meets the same gates. A gate met cleanly counts ("7 gates - best 9" in the top
-middle), a missed one costs the streak and says *MISSED* for two seconds — and that is all it costs. Touching
-the ground is a stall, not a death: **a view may not end a ride**, and a rider mid-interval must not be thrown
-out of it by a game.
+own number: the same ride meets the same gates — the first one 1 250 m out, so a ride opens on an **empty**
+picture and the gates arrive from the right rim instead of hanging in the middle of it on the first frame. Which
+gates a frame draws follows from the picture's own rims — the road it covers — rather than from a count of gates,
+which is a distance and was too small once the window was wide. The road before the first gate shows a few pale
+**speed lines** that scroll past at the ride's own speed (longer and brighter the faster the ride), so a rider
+who has just started can see that the world is moving. They end with that stretch — the last one stands short of
+the first gate — so they run out of the picture one after another rather than vanishing when the gate appears, and
+they are a **corridor into that gate**: a band centred on its opening, wide where the stretch begins and narrowing
+to exactly the opening's height by the time the gate is reached, with the lines scattered inside it — something to
+aim *between*, and paler than the gates they lead to. A gate met cleanly
+counts ("7 gates - best 9" in the top middle), a missed one costs the streak and says *MISSED* for two seconds —
+and touching the ground says *STALLED* instead, because a ground stall is not a missed gate: it used to say
+MISSED for both. That is all either of them costs. Each gate
+then **says which it was**: cyan while it is still coming, **green** when it was flown through, **red** when it
+was missed — and a passed gate is not dropped but **drawn behind the glider and faded out towards the left rim**,
+so the answer stays readable until the picture's own edge. A gate arriving slides in the same way: drawn from the
+moment its leading edge crosses the right rim and brought up to full strength over a short stretch (the fade-out
+takes several times as long), rather than appearing as a hard edge half-way in. Touching the ground is a stall, not a death: **a view
+may not end a ride**, and a rider mid-interval must not be thrown out of it by a game.
 
 ## Headless check (no hardware, no window)
 
