@@ -80,11 +80,6 @@ const SHIFT_ESCAPE_PCT: f64 = 2.5;
 /// frame from moving the verdict.
 const SHIFT_DELTA_TAU_S: f64 = 4.0;
 
-/// What one gear step is worth in gradient, so the hint can say how far to move.
-/// The Cog's steps change the ratio by about a tenth, which on the road is worth
-/// a bit over a percent — a rough guide, not a promise.
-const SHIFT_PCT_PER_GEAR: f64 = 1.5;
-
 /// The hint bar's scale: from a fast descent to a wall.
 const SHIFT_BAR_MIN_PCT: f64 = -8.0;
 const SHIFT_BAR_MAX_PCT: f64 = 16.0;
@@ -158,9 +153,48 @@ fn trend_of(delta_pct: f64) -> ShiftTrend {
     }
 }
 
-/// How many gear steps a change is worth.
-fn gears_of(delta_pct: f64) -> i32 {
-    (delta_pct.abs() / SHIFT_PCT_PER_GEAR).round() as i32
+/// How many gear steps a change is worth — in the gears **this ride actually sends**.
+///
+/// `pct_per_gear` is `[shifting] gear_resistance_pct`, the number the trainer feels. The hint used to
+/// count with a constant of its own (1.5 % of gradient per gear), which is nearly four times what a gear
+/// is on this trainer (0.4 %): it told a rider "about 2 gears" where the road asked for eight, so he
+/// turned two taps and could not tell that anything had happened. A count that disagrees with the trainer
+/// is worse than none.
+///
+/// A ride whose gears are switched off (`0`) has nothing to count: the answer is none, and the hint says
+/// what the road does instead.
+fn gears_of(delta_pct: f64, pct_per_gear: f64) -> i32 {
+    if pct_per_gear <= 0.0 {
+        return 0;
+    }
+    (delta_pct.abs() / pct_per_gear).round() as i32
+}
+
+/// The line under the arrow: how far to move the gear, or — with the gears switched off — what the road
+/// itself does. Beside [`gears_of`] so that both are read together, and testable without a frame.
+fn shift_advice(trend: ShiftTrend, delta_pct: f64, pct_per_gear: f64) -> String {
+    if trend == ShiftTrend::Steady {
+        return "no change needed".to_string();
+    }
+    let direction = if trend == ShiftTrend::Steepens {
+        "easier"
+    } else {
+        "harder"
+    };
+    let gears = gears_of(delta_pct, pct_per_gear);
+    if gears == 0 {
+        // The gears change nothing on this ride; the size of the change is what is left to say.
+        let way = if trend == ShiftTrend::Steepens {
+            "steeper"
+        } else {
+            "flatter"
+        };
+        return format!("about {:.1} % {way}", delta_pct.abs());
+    }
+    format!(
+        "about {gears} {} {direction}",
+        if gears == 1 { "gear" } else { "gears" }
+    )
 }
 
 /// The verdict to show: what the road asks for, unless the one already up is
@@ -1839,21 +1873,11 @@ impl RustbikeApp {
             );
         });
 
-        let advice = match trend {
-            ShiftTrend::Steady => "no change needed".to_string(),
-            ShiftTrend::Steepens | ShiftTrend::Eases => {
-                let gears = gears_of(self.shift.delta_ema).max(1);
-                format!(
-                    "about {gears} {} {}",
-                    if gears == 1 { "gear" } else { "gears" },
-                    if trend == ShiftTrend::Steepens {
-                        "easier"
-                    } else {
-                        "harder"
-                    }
-                )
-            }
-        };
+        let advice = shift_advice(
+            trend,
+            self.shift.delta_ema,
+            self.config.shifting.gear_resistance_pct,
+        );
         ui.label(egui::RichText::new(advice).size(17.0 * scale));
         ui.add_space(8.0);
         self.profile_excerpt_ui(ui, scale);
@@ -4694,10 +4718,47 @@ mod tests {
     #[test]
     fn a_steepening_road_asks_for_an_easier_gear() {
         assert_eq!(trend_of(delta(3.0, 5.5)), ShiftTrend::Steepens);
-        // 2.5 % of change, at 1.5 % per gear step.
-        assert_eq!(gears_of(delta(3.0, 5.5)), 2);
+        // 2.5 % of change, in gears worth the 0.4 % this trainer is sent: six of them, not two. The
+        // count used to come from a constant of its own (1.5 %), which is the defect this test holds
+        // shut: a hint that promises two taps for a road that needs six.
+        assert_eq!(gears_of(delta(3.0, 5.5), 0.4), 6);
         assert_eq!(trend_of(delta(3.0, 1.0)), ShiftTrend::Eases);
-        assert_eq!(gears_of(delta(3.0, 1.0)), 1);
+        assert_eq!(gears_of(delta(3.0, 1.0), 0.4), 5);
+        // A gear worth a whole percent — the config a rider can set — asks for a third of the taps.
+        assert_eq!(gears_of(delta(3.0, 5.5), 1.0), 3);
+        // Switched off: nothing to count.
+        assert_eq!(gears_of(delta(3.0, 5.5), 0.0), 0);
+    }
+
+    /// The line the rider reads: it counts in the gears he has in his hands, and when the gears change
+    /// nothing it says what the road does instead of inventing a number.
+    #[test]
+    fn the_advice_counts_the_gears_this_ride_sends() {
+        assert_eq!(
+            shift_advice(ShiftTrend::Steepens, 2.5, 0.4),
+            "about 6 gears easier"
+        );
+        assert_eq!(
+            shift_advice(ShiftTrend::Steepens, 2.5, 1.0),
+            "about 3 gears easier"
+        );
+        assert_eq!(
+            shift_advice(ShiftTrend::Eases, 0.4, 0.4),
+            "about 1 gear harder"
+        );
+        assert_eq!(
+            shift_advice(ShiftTrend::Steady, 3.0, 0.4),
+            "no change needed"
+        );
+        assert_eq!(
+            shift_advice(ShiftTrend::Steepens, 2.5, 0.0),
+            "about 2.5 % steeper",
+            "gears that change nothing are not counted"
+        );
+        assert_eq!(
+            shift_advice(ShiftTrend::Eases, 2.0, 0.0),
+            "about 2.0 % flatter"
+        );
     }
 
     #[test]

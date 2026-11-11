@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The shifting hint counted gears this ride does not send.** It said "about 2 gears easier" for a road that
+  steepens by 1.5 % per step — a constant of its own (`SHIFT_PCT_PER_GEAR`) — while one gear is *sent* as 0.4 %
+  of gradient (`[shifting] gear_resistance_pct`). So it asked for two taps where the trainer needed six, and a
+  rider who turned two could not tell that anything had happened; the honest reading of that is "the gears do
+  nothing", which is not what the app does. The count now comes from the config, in the gears the ride actually
+  sends (2.5 % of change at 0.4 % per gear is six of them, at a gear worth 1 % three), and a ride with the
+  gears switched off shows the size of the change instead of inventing a number.
 - **A ground stall is no longer announced as a missed gate.** The glider view's corner wrote *MISSED* for both of
   the two things that cost the streak: a gate flown past outside its opening, and the glider flown into the ground
   (or the sky). So a rider who had not pedalled yet — the glider sinks when nobody pedals — was told he had missed
