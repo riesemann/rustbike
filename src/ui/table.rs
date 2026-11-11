@@ -333,6 +333,12 @@ pub fn show(
         .auto_shrink([false, true])
         .show_rows(ui, row_height, rows.len(), |ui, range| {
             ui.spacing_mut().item_spacing.y = ROW_SPACE;
+            // The picked row is the app's **amber with dark writing on it**, and the table says so itself: a
+            // page that applies no style (a picker) would otherwise show egui's own blue selection, and the
+            // same row would be amber on one screen and blue on the next.
+            let selection = &mut ui.visuals_mut().selection;
+            selection.bg_fill = crate::ui::style::AMBER;
+            selection.stroke = egui::Stroke::new(1.0, crate::ui::style::INK);
             for index in range {
                 let (rect, response) =
                     ui.allocate_exact_size(egui::vec2(table, row_height), egui::Sense::click());
@@ -340,11 +346,13 @@ pub fn show(
                 let visuals = ui.style().interact_selectable(&response, picked);
                 let painter = ui.painter();
                 if response.hovered() || picked {
+                    // One surface, like every filled control in the app: the plate's edge is drawn in its own
+                    // fill colour, so a hovered or picked row is a plate and not a plate with a line around it.
                     painter.rect(
                         rect,
                         visuals.corner_radius,
                         visuals.weak_bg_fill,
-                        visuals.bg_stroke,
+                        egui::Stroke::new(visuals.bg_stroke.width, visuals.weak_bg_fill),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -357,7 +365,13 @@ pub fn show(
                     &column_widths,
                     draw_picture,
                     font,
-                    rows.row_colour(index).unwrap_or(text_colour),
+                    // A picked row's writing is the dark ink of the amber plate; a row that has a colour of
+                    // its own (a file that cannot be read) keeps it, because that colour is the message.
+                    rows.row_colour(index).unwrap_or(if picked {
+                        visuals.fg_stroke.color
+                    } else {
+                        text_colour
+                    }),
                     rows.coloured_cell(index),
                     text_colour,
                     steep_max_pct,
@@ -564,4 +578,112 @@ fn draw_line(
         x += width;
     }
     placed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two rows of one column each — enough for a table, and nothing to read.
+    struct TwoRows(Vec<Vec<String>>);
+
+    impl Rows for TwoRows {
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+
+        fn cells(&self, row: usize) -> &[String] {
+            &self.0[row]
+        }
+
+        fn picture(&self, _row: usize) -> &[f64] {
+            &[]
+        }
+    }
+
+    /// A picked (or hovered) row is **one surface**: the plate's edge is drawn in its own fill colour, so no
+    /// second tone is traced around the row — the same rule every filled control of the app follows.
+    #[test]
+    fn a_picked_row_is_one_surface() {
+        let rows = TwoRows(vec![
+            vec!["Flat 20 km".to_string()],
+            vec!["Rolling 40 km".to_string()],
+        ]);
+        let columns = [name("route")];
+        let mut widths = Widths::default();
+        let ctx = crate::ui::style::headless_context();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(600.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                crate::ui::style::scoped(ui, crate::ui::style::ROOT_PT, |ui| {
+                    show(
+                        ui,
+                        &columns,
+                        &rows,
+                        Some(0),
+                        &FontId::proportional(crate::ui::style::ROW_PT),
+                        Color32::WHITE,
+                        Color32::GRAY,
+                        10.0,
+                        f32::INFINITY,
+                        &mut widths,
+                        &NoControls,
+                    );
+                });
+            },
+        );
+        output.textures_delta.clear();
+
+        // The picked row's plate: wide, one row tall, and carrying the hairline the style gives a control.
+        let plates: Vec<&egui::epaint::RectShape> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(plate)
+                    if plate.rect.width() > 200.0
+                        && (15.0..60.0).contains(&plate.rect.height())
+                        && plate.stroke.width > 0.0 =>
+                {
+                    Some(plate)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!plates.is_empty(), "the picked row is plated");
+        for plate in plates {
+            assert_eq!(
+                plate.stroke.color, plate.fill,
+                "the row's edge is its own fill, not a second tone"
+            );
+            assert_eq!(
+                plate.fill,
+                crate::ui::style::AMBER,
+                "the picked row is the app's amber, on every page"
+            );
+        }
+
+        // And its writing is the dark ink of that plate, not the page's light text.
+        let writing: Vec<egui::Color32> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().contains("Flat 20 km") => {
+                    Some(text.override_text_color.unwrap_or(text.fallback_color))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(writing.len(), 1, "the picked row's name: {writing:?}");
+        assert_eq!(
+            writing[0],
+            crate::ui::style::INK,
+            "dark writing on the amber plate"
+        );
+    }
 }

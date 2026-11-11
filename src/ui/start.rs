@@ -2217,7 +2217,9 @@ impl StartScreen {
                     // line in white — and in front of it **its own shape**, the little picture the route's
                     // row in the picker already carries: a name says which route, the shape says what it is.
                     // The triangle that used to stand here is the fallback for a file with no shape at all.
-                    let marker_colour = ui.visuals().selection.bg_fill;
+                    // The app's amber, the colour a chosen chip is filled with: "this is the one" is one
+                    // colour on the whole screen.
+                    let marker_colour = crate::ui::style::AMBER;
                     let picture = self.chosen_picture();
                     ui.horizontal(|ui| {
                         match &picture {
@@ -3365,7 +3367,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    selection = ui.visuals().selection.bg_fill;
+                    selection = crate::ui::style::AMBER;
                     let _ = screen.ui(ui);
                 },
             );
@@ -7086,7 +7088,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                chosen = ui.visuals().selection.bg_fill;
+                chosen = crate::ui::style::AMBER;
                 let _ = screen.ui(ui);
             },
         );

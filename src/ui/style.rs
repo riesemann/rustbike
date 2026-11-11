@@ -123,11 +123,13 @@ pub fn apply(style: &mut Style, body_pt: f32) {
         corner_radius: radius,
         expansion: 0.0,
     };
-    // Hover: lighter, not darker — the darker dark of Bootstrap's own derivation disappears.
+    // Hover: a **whisper** lighter, not a highlight — the darker dark of Bootstrap's own derivation
+    // disappears, and a plate that jumps a fifth of the way to white reads as a second surface rather than as
+    // the same one under the pointer.
     let hovered = WidgetVisuals {
-        weak_bg_fill: lighten(INK, 0.10),
-        bg_fill: lighten(INK, 0.10),
-        bg_stroke: Stroke::new(HAIRLINE, lighten(INK, 0.38)),
+        weak_bg_fill: lighten(INK, 0.05),
+        bg_fill: lighten(INK, 0.05),
+        bg_stroke: Stroke::new(HAIRLINE, lighten(INK, 0.20)),
         fg_stroke: Stroke::new(1.0, lighten(GREY, 0.35)),
         corner_radius: radius,
         expansion: 0.0,
@@ -231,8 +233,12 @@ impl Variant {
     fn write(self, widgets: &mut Widgets) {
         let (base, hovered, active, text) = self.tones();
         let edge = match self {
+            // The way out is the one button that is an edge and nothing else, so it keeps the grey line.
             Variant::Outline => Stroke::new(HAIRLINE, GREY),
-            _ => Stroke::new(HAIRLINE, lighten(base, 0.22)),
+            // A filled button is **one surface**: its edge is its own fill, so there is no second tone drawn
+            // around it. The shape still reads as a button — the fill is what does that — and the hover and
+            // pressed states carry the change on their own.
+            _ => Stroke::new(HAIRLINE, base),
         };
         let resting = WidgetVisuals {
             weak_bg_fill: base,
@@ -447,6 +453,35 @@ pub fn button_enabled(
 /// stands a little further off ("ein leichtes Padding zwischen Icon und Text").
 const ICON_GAP_OF_TEXT: f32 = 0.45;
 
+/// The extra air a button with a mark keeps on its **right**, in pixels: the plate ends a little after the
+/// words instead of exactly at them.
+///
+/// It cannot go into the button's padding — egui's `button_padding` is symmetric — so it goes into the label's
+/// own box: a `Button` measures its atoms, and the text is painted at the left edge of the box it was given,
+/// which puts the whole of it on the right.
+const ICON_RIGHT_PAD_PX: f32 = 5.0;
+
+/// The content of a button with a mark: the mark, then the label in a box [`ICON_RIGHT_PAD_PX`] wider than the
+/// words themselves. Both icon buttons of the app are built from this, so the air is the same one.
+fn icon_label(
+    ui: &Ui,
+    icon: egui_material_icons::MaterialIcon,
+    label: &str,
+    size: f32,
+) -> (egui::RichText, egui::Atom<'static>) {
+    use egui::AtomExt as _;
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        egui::FontId::proportional(size),
+        Color32::WHITE,
+    );
+    let boxed = egui::Atom::from(egui::RichText::new(label).size(size)).atom_size(egui::vec2(
+        galley.size().x + ICON_RIGHT_PAD_PX,
+        galley.size().y,
+    ));
+    (mark(icon, size), boxed)
+}
+
 /// The air between two **choices** in a row, as a share of the choice's measure. More than the
 /// `item_spacing` egui gives controls that belong together: two choices are two decisions, and two that
 /// touch read as one control.
@@ -466,6 +501,12 @@ pub const CHIP_PT: f32 = 15.0;
 /// first version of this control ended up at 13 pt in an 18 pt box ("die Chips sind nur ein bisschen zu
 /// klein" — measured at `text_scale` 1.6: 61.6 x 18 pt, and 35 pt is what a chip was).
 pub const CHOICE_MEASURE_PT: f32 = CONTROL_PT;
+
+/// How much air a chip keeps on **each** side of its words, in pixels, on top of the button padding every
+/// control has. A chip is one word with a mark; without it the plate hugs the label and the chip reads as a
+/// squeezed button rather than as a choice. Fixed pixels, like the air of every other control — the *text* is
+/// what follows the rider's scaling.
+pub const CHIP_SIDE_PAD_PX: f32 = 5.0;
 
 /// Register the **icon face** on a context — **before its first frame**.
 ///
@@ -526,10 +567,7 @@ pub fn button_enabled_with_icon(
         apply(style, ROOT_PT);
         variant.write(&mut style.visuals.widgets);
         ui.spacing_mut().icon_spacing = ICON_GAP_OF_TEXT * size;
-        ui.add(egui::Button::new((
-            mark(icon, size),
-            egui::RichText::new(label).size(size),
-        )))
+        ui.add(egui::Button::new(icon_label(ui, icon, label, size)))
     })
     .inner
 }
@@ -586,6 +624,15 @@ pub fn choice(
     ui.spacing_mut().interact_size.y = line.size().y + 2.0 * ui.spacing().button_padding.y;
     ui.scope(|ui| {
         ui.spacing_mut().icon_spacing = ICON_GAP_OF_TEXT * size;
+        // A chip is wider than a button: [`CHIP_SIDE_PAD_PX`] on both sides of its words. The button padding
+        // is symmetric, so *this* is the one place the extra air can simply be added to it.
+        ui.spacing_mut().button_padding.x += CHIP_SIDE_PAD_PX;
+        // The chosen chip is the app's **amber with dark writing on it**, and it says so itself: the home
+        // screen applies no style, so egui's own blue selection would be what a rider saw there — the same
+        // chip amber on the settings page and blue on the home screen.
+        let visuals = ui.visuals_mut();
+        visuals.selection.bg_fill = AMBER;
+        visuals.selection.stroke = Stroke::new(1.0, INK);
         ui.add(
             egui::Button::new((mark(icon, size), egui::RichText::new(label).size(size)))
                 .selected(selected)
@@ -654,10 +701,7 @@ pub fn plain_with_icon(
     let size = button_text_pt(ui);
     ui.scope(|ui| {
         ui.spacing_mut().icon_spacing = ICON_GAP_OF_TEXT * size;
-        ui.add(egui::Button::new((
-            mark(icon, size),
-            egui::RichText::new(label),
-        )))
+        ui.add(egui::Button::new(icon_label(ui, icon, label, size)))
     })
     .inner
 }
@@ -725,8 +769,9 @@ pub fn control_plate(painter: &egui::Painter, rect: egui::Rect, plate: Plate) {
     let (base, ..) = Variant::Secondary.tones();
     let (fill, edge) = match plate {
         Plate::None => return,
-        Plate::Resting => (base, lighten(base, 0.22)),
-        Plate::Hovered => (lighten(base, 0.10), lighten(base, 0.38)),
+        // One surface, like the button this is a small copy of: the edge is the fill's own colour.
+        Plate::Resting => (base, base),
+        Plate::Hovered => (lighten(base, 0.10), lighten(base, 0.10)),
         // `darken(…, 0.80)` is the pressed tone of the same variant: a control that cannot be pressed is
         // drawn a step under the surface it rests on, which is what "greyed out" looks like here.
         Plate::Disabled => (darken(base, 0.55), darken(base, 0.70)),
@@ -1290,6 +1335,250 @@ mod tests {
         assert_eq!(
             plate.blur_width, 0.0,
             "a flat control: Bootstrap's buttons carry no shadow"
+        );
+    }
+
+    /// The chosen chip is the app's amber with **dark writing** on it wherever it stands — the home screen
+    /// applies no style, and egui's own blue selection would be what a rider saw there.
+    #[test]
+    fn a_chosen_chip_is_amber_with_dark_writing_without_the_style() {
+        let ctx = crate::ui::style::headless_context();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(400.0, 200.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                // No `scoped`: this is the home screen's case.
+                choice(ui, true, crate::ui::icons::SESSION, "Virtual route", 1.0);
+            },
+        );
+        output.textures_delta.clear();
+
+        let mut plate = None;
+        let mut writing = Vec::new();
+        for clipped in &output.shapes {
+            match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.rect.height() > 20.0 && rect.rect.width() > 80.0 =>
+                {
+                    plate = Some((rect.rect, rect.fill));
+                }
+                // The colour a text is painted in: the galley carries a placeholder, and the widget's own
+                // ink arrives as the shape's fallback.
+                egui::Shape::Text(text) if !text.galley.text().trim().is_empty() => {
+                    writing.push(text.override_text_color.unwrap_or(text.fallback_color));
+                }
+                _ => {}
+            }
+        }
+        let (_, fill) = plate.expect("the chip's plate");
+        assert_eq!(fill, AMBER, "the chosen chip is the app's amber");
+        assert_eq!(writing.len(), 2, "the mark and the label");
+        for colour in writing {
+            assert_eq!(colour, INK, "and the writing on it is dark");
+        }
+    }
+
+    /// A chip keeps [`CHIP_SIDE_PAD_PX`] of extra air on **both** sides of its words — a choice stands on a
+    /// page of its own and reads as one, not as a button squeezed around its label.
+    #[test]
+    fn a_chip_keeps_air_on_both_sides_of_its_words() {
+        let ctx = crate::ui::style::headless_context();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(400.0, 200.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                // No `scoped`: a chip stands on the home screen, which applies no style — egui's own button
+                // padding is what the chip adds its air to.
+                choice(ui, true, crate::ui::icons::SESSION, "Virtual route", 1.0);
+            },
+        );
+        output.textures_delta.clear();
+
+        let mut texts: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if !text.galley.text().trim().is_empty() => {
+                    Some(egui::Rect::from_min_size(text.pos, text.galley.size()))
+                }
+                _ => None,
+            })
+            .collect();
+        texts.sort_by(|a, b| a.min.x.partial_cmp(&b.min.x).unwrap());
+        assert_eq!(texts.len(), 2, "the mark and the label: {texts:?}");
+
+        // The plate: the widest rectangle that holds both.
+        let plate = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.rect.width() > 80.0
+                        && rect.rect.height() > 20.0
+                        && rect.rect.contains(texts[0].center())
+                        && rect.rect.contains(texts[1].center()) =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .next()
+            .expect("the chip's plate");
+
+        let padding = egui::Spacing::default().button_padding.x;
+        let left = texts[0].min.x - plate.min.x;
+        let right = plate.max.x - texts[1].max.x;
+        for (side, gap) in [("left", left), ("right", right)] {
+            assert!(
+                (gap - (padding + CHIP_SIDE_PAD_PX)).abs() < 1.0,
+                "the {side} keeps {gap:.1} px, expected {} + {CHIP_SIDE_PAD_PX}",
+                padding
+            );
+        }
+        assert!(
+            (left - right).abs() < 1.0,
+            "both sides the same: {left:.1} / {right:.1}"
+        );
+    }
+
+    /// A button with a mark keeps **5 px more air on its right** than on its left: the plate ends a little
+    /// after the words instead of exactly at them, which is what a rider sees as "the label is cramped".
+    #[test]
+    fn a_button_with_a_mark_keeps_more_air_on_its_right() {
+        let ctx = crate::ui::style::headless_context();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(400.0, 200.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                scoped(ui, ROOT_PT, |ui| {
+                    button_with_icon(
+                        ui,
+                        Variant::Secondary,
+                        crate::ui::icons::ROUTE_FILE,
+                        "Real route",
+                        CONTROL_PT,
+                    );
+                });
+            },
+        );
+        output.textures_delta.clear();
+
+        // The plate, and the text standing in it — the mark and the label.
+        let plate = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.fill == INK
+                        && rect.rect.width() > 60.0
+                        && rect.rect.height() > 30.0 =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .expect("the button's plate");
+        let mut texts: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if !text.galley.text().trim().is_empty() => {
+                    Some(egui::Rect::from_min_size(text.pos, text.galley.size()))
+                }
+                _ => None,
+            })
+            .collect();
+        texts.sort_by(|a, b| a.min.x.partial_cmp(&b.min.x).unwrap());
+        assert_eq!(texts.len(), 2, "the mark and the label: {texts:?}");
+
+        let left = texts[0].min.x - plate.min.x;
+        let right = plate.max.x - texts[1].max.x;
+        assert!(
+            (right - left - ICON_RIGHT_PAD_PX).abs() < 1.0,
+            "the right keeps {right:.1} px and the left {left:.1} — {ICON_RIGHT_PAD_PX} px more on the right"
+        );
+        // And it did not grow the *left* side or the gap between mark and label.
+        assert!(
+            left > 0.0 && left < right,
+            "the air is on the right: {left:.1} / {right:.1}"
+        );
+    }
+
+    /// The hover of a control is a **whisper**: a step lighter than the resting plate, not a highlight — and
+    /// its edge is a step lighter too, not a ring.
+    #[test]
+    fn the_hover_is_a_step_lighter_than_the_resting_plate() {
+        let mut style = egui::Style::default();
+        apply(&mut style, ROOT_PT);
+        let resting = style.visuals.widgets.inactive.weak_bg_fill;
+        let hovered = style.visuals.widgets.hovered.weak_bg_fill;
+        assert_ne!(resting, hovered, "a hover has to be visible at all");
+        let lift = i32::from(hovered.r()) - i32::from(resting.r());
+        assert!(
+            (1..=12).contains(&lift),
+            "the hover lifts the plate by {lift} of 255 — a whisper, not a highlight"
+        );
+        let edge = style.visuals.widgets.hovered.bg_stroke.color;
+        let edge_lift = i32::from(edge.r()) - i32::from(resting.r());
+        assert!(
+            (1..=60).contains(&edge_lift),
+            "and its edge by {edge_lift} — a step, not a ring"
+        );
+    }
+
+    /// A filled button is **one surface**: its edge is drawn in its own fill colour, so no second tone is
+    /// traced around it. The outlined button is the exception — an edge is all it has — and the row's own
+    /// square is a small copy of the filled one, so it wears the same rule.
+    #[test]
+    fn a_filled_button_wears_its_own_colour_as_its_edge() {
+        for variant in [Variant::Primary, Variant::Secondary] {
+            let rects = paint(|ui| {
+                button(ui, variant, "Real route");
+            });
+            let plate = rects
+                .iter()
+                .find(|rect| rect.fill == variant.tones().0)
+                .unwrap_or_else(|| panic!("{variant:?}: no filled plate among {rects:?}"));
+            assert_eq!(
+                plate.stroke.color, plate.fill,
+                "{variant:?}: the edge is the fill, not a second tone"
+            );
+        }
+
+        // The row's square, drawn the same way.
+        let rects = paint(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+            control_plate(ui.painter(), rect, Plate::Resting);
+        });
+        let square = rects
+            .iter()
+            .find(|rect| rect.fill == INK)
+            .unwrap_or_else(|| panic!("no square among {rects:?}"));
+        assert_eq!(square.stroke.color, square.fill, "the square too");
+
+        // And the outlined one still shows its edge, which is the whole of it.
+        let rects = paint(|ui| {
+            button(ui, Variant::Outline, "Back");
+        });
+        assert!(
+            rects.iter().any(|rect| rect.fill == Color32::TRANSPARENT
+                && rect.stroke.color != Color32::TRANSPARENT),
+            "the way out is an edge and nothing else: {rects:?}"
         );
     }
 
