@@ -71,6 +71,12 @@ folder is what the dialog is for. On a desktop with **no file dialog** (no `xdg-
 where the button stands says so instead of leading to a button that could only do nothing. The files
 themselves and where they come from: [Routes](../routes.md).
 
+**Restoring the shipped routes** is the button beside it in the same group. The eight virtual routes that
+come with the app are written into `virtual-routes/` once, on the first start — so one that was deleted stays
+deleted, which is the point of a folder that is the list. If one is missed, this puts back the ones that are
+**missing** and answers with how many; a file that is there is never touched, so a shipped route you edited
+keeps your changes. It is not an update and not a reset: it is the way back for a file.
+
 **The two kinds of control on this page.** A field takes a value you type; a **choice** (`no`/`yes`,
 `off`/`on`, the units, a device's purpose) is a button, and it is a control in *both* its states — the
 unchosen half of a row keeps the resting plate and its hairline rather than standing there as bare words

@@ -103,7 +103,8 @@ what says "first start", so an empty folder stays empty. Delete the whole folder
 
 **Designing one is a page of its own**: `n` in the virtual-route picker (or *New route* in its foot) opens the
 [route editor](views/editor-page.md) — a name, a note, and a list of stretches in kilometres and percent, with
-the app's own picture of the shape under them. It writes a file into this folder (`09-…`, `10-…`, named after
+the app's own picture of the shape under them — a picture that can be dragged: a stretch up and down for its
+gradient, a line sideways for where it ends. It writes a file into this folder (`09-…`, `10-…`, named after
 the route), and `e` on a row opens that file for changing. The file is still the only thing the app reads: the
 page is a comfortable way to write it, and a `.toml` written by hand is a route the page will open as well.
 

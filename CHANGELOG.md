@@ -83,6 +83,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the page's manual says so. The name and the note stand side by side and are a control tall, the picture is
   pinned above the foot while the stretches scroll under it, and *New route* in the picker's foot is the same
   size as *Choose* beside it.
+- **The route can be designed in its own picture.** A drag inside a stretch raises or lowers its gradient on the
+  fixed axis in half-percent steps; a drag on a boundary moves the line in 100 m steps, one side giving way to
+  the other so the route stays as long as it was and neither side falls below 0.05 km. The cursor says which
+  one is under the pointer, boundary lines are drawn so they can be found, and an amber line follows a dragged
+  stretch. `ctrl+z` takes the last change back — one step per change, a drag counting as one, the last fifty
+  kept.
+- **Every virtual route's row carries a pencil and a bin.** The two squares at the right end of the row work
+  the way the ride list's do — *edit* (`e`) opens **that** row in the editor, *delete* (`d`) **asks first**
+  ("Delete \"Evening 6 km\"? The file … will be gone."), then removes the file, re-reads the folder and answers
+  in a box. A square is not a row: pressing one never also picks the route. Nothing else is touched — a ride
+  carries its own route name, and a route's best time and ghost hang on its shape, so they come back if the
+  same shape is designed again.
+- **The settings can put the shipped routes back.** The eight virtual routes are written once, so one that was
+  deleted stays deleted; *Restore the shipped routes* in the *Routes* group writes back the ones that are
+  **missing** and says how many — a file that is there is never overwritten.
 - **The difficulty on the home screen is a slider.** It was two keys (`+`/`-`, 0.05 a press) and one small line
   of prose that said the number — so the value could be changed without anywhere showing which value it was,
   and it was the only choice on that screen without a control of its own. The row now carries the same slider

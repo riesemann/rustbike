@@ -10,7 +10,10 @@ Designs a **virtual route**: a name, a note, and a list of stretches — the sam
 | From | Key | Does |
 | --- | --- | --- |
 | the virtual-route picker | `n`, or the *New route* button in its foot | an empty route to design |
-| the virtual-route picker | `e` | the row the marker is on, opened for editing |
+| the virtual-route picker | `e`, or the pencil at the right end of a row | that row, opened for editing |
+| the editor | `s` | save |
+| the editor | `ctrl+z` | take back the last change the page made |
+| the editor | `esc` | back to the picker, without writing |
 
 A built-in session is a file like any other, so `e` opens it the same way. A file that cannot be read has no
 stretches to show — picking `e` on it says what is wrong with it instead of opening an empty page.
@@ -33,6 +36,22 @@ stretches to show — picking `e` on it says what is wrong with it instead of op
   are added.
 * **The total** under the picture: distance, metres climbed, how many stretches.
 
+**Designing with the mouse**
+
+The picture is not decoration — it is the second way to write the same fields:
+
+* **A stretch, up and down.** Press anywhere inside a stretch and drag vertically: its gradient follows the
+  pointer on the fixed axis, in **half a percent** steps (what a route file can hold). The row's number moves
+  with it, and an amber line shows the height it is on.
+* **A line, left and right.** Press within a hand's width of a boundary and drag sideways: the line moves in
+  **100 m** steps, one side losing what the other gains — the route stays as long as it was, and neither side
+  can be squeezed below 0.05 km. Horizontally it takes hold of the *line*, never of a gradient.
+* The cursor says which of the two is under the pointer (`↔` on a line, `↕` in a stretch), and the boundary
+  lines are drawn so they can be found.
+* **`ctrl+z`** takes back the last change — one step per change, and a drag is one change however many frames
+  it lasted. The page keeps the last 50. What a text field did is the field's own undo, while the caret is in
+  it.
+
 **Saving**
 
 `Save` (or `s`) writes the route into `<data_dir>/virtual-routes/` and answers with a box that names the file.
@@ -43,8 +62,9 @@ the reason in the page's foot: nothing is written and the fields stay as they ar
 
 **What it does not do (yet)**
 
-* **No mouse design.** Stretches are numbers here, not handles on the picture. Dragging a boundary or a
-  gradient on the plot is the next step, and it will write the same fields.
+* **No handles.** A drag takes hold of a whole stretch or of a whole line — no grips to add, split or merge a
+  stretch in the picture. Splitting one at a point is the next step; today it is `+ add a stretch` and then
+  drag the line to where it belongs.
 * **No place.** A virtual route has no map and no coordinate: the ride view draws it as a line. A route with a
   place is a GPX/TCX file, imported as before.
 * **Editing a shape makes it a different route.** A ride's best time is keyed on the route's *shape*, not on its

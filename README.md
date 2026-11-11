@@ -835,8 +835,10 @@ route when the file does not name itself. The eight above carry a number in fron
 because the list runs easiest first and a directory has no order of its own. They are written into the
 folder **on the first start only**, so deleting one stays deleted. **Designing one is a page**: `n` in the
 virtual-route picker (or *New route* in its foot) opens the editor — name, note, stretches, and the shape drawn
-under them — and `e` on a row opens that file for changing; it writes the same `.toml` a hand would, into that
-folder. A route in that folder is a route like any other: best time, ghost, history, because its identity is
+under them, which can be dragged: a stretch up and down for its gradient, a boundary sideways for where it ends,
+`ctrl+z` to take a change back — and the two squares at the right end of a row open that file for changing
+(`e`) or delete it after asking (`d`; the file *is* the route). It writes the same `.toml` a hand would, into that folder; the settings put the
+eight that come with the app back if one is missed. A route in that folder is a route like any other: best time, ghost, history, because its identity is
 the shape it has. See [Routes](docs/routes.md#the-virtual-routes-folder) and
 [the editor](docs/views/editor-page.md).
 
