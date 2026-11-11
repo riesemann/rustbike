@@ -101,8 +101,11 @@ number says.
 binary from `assets/virtual-routes/`). That is what makes deleting one stay deleted: the folder's absence is
 what says "first start", so an empty folder stays empty. Delete the whole folder if you want them back.
 
-What it cannot do **yet**: the app has no editor page. A route is designed by writing a file — which is also
-what the editor will do, because a route *is* a file here.
+**Designing one is a page of its own**: `n` in the virtual-route picker (or *New route* in its foot) opens the
+[route editor](views/editor-page.md) — a name, a note, and a list of stretches in kilometres and percent, with
+the app's own picture of the shape under them. It writes a file into this folder (`09-…`, `10-…`, named after
+the route), and `e` on a row opens that file for changing. The file is still the only thing the app reads: the
+page is a comfortable way to write it, and a `.toml` written by hand is a route the page will open as well.
 
 A route in this folder is a route like any other: it gets a best time, a ghost and its own entry in the
 history from its first ride, and the ride view draws it as a **line** instead of a map, because it has no

@@ -24,7 +24,9 @@ line up in one place and not in another.
   with the app), with the same picture, the distance and the ascent. No track and no place, just a shape —
   and the session's own sentence on hover, where a table has no column for it. A file that cannot be read
   is a row too: *unreadable* in its numbers column, the reason in the fault colour and on hover, and picking
-  it says the same instead of doing nothing.
+  it says the same instead of doing nothing. This list can also make and change its routes: `n` (or the *New
+  route* button in the foot) opens the [route editor](editor-page.md) on an empty route, and `e` opens the row
+  the marker is on.
 
 **Both tables run the full width** of the drawing area, as the ride list does. A measured width for the
 sessions' three columns was tried — on the theory that three numbers stretched across a wide window sit a

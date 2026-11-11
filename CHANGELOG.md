@@ -70,6 +70,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A route editor: design a virtual route instead of writing its file.** `n` in the virtual-route picker — or
+  the *New route* button in its foot — opens a page with a name, an optional note and a list of stretches
+  (distance in kilometres, gradient in percent), with the app's own picture of the gradient under them on the
+  fixed axis, and the total (distance, metres climbed, how many stretches) below it. `Save` (or `s`) writes the
+  file into `<data_dir>/virtual-routes/` and answers with a box that names it: a new route is numbered after
+  the ones already there (`09-evening-6-km.toml` …) so the list keeps its order, and an edit is written back
+  into **its own** file. `e` on a row opens that row — a built-in session too, because it is a file like any
+  other. What cannot be saved is refused in the foot with a sentence and nothing is written: a route needs a
+  name and at least one stretch, and the last stretch cannot be deleted. What a ride's best time hangs on is
+  the shape, so changing a stretch of a route that has been ridden leaves its old best times on the old shape —
+  the page's manual says so. The name and the note stand side by side and are a control tall, the picture is
+  pinned above the foot while the stretches scroll under it, and *New route* in the picker's foot is the same
+  size as *Choose* beside it.
 - **The difficulty on the home screen is a slider.** It was two keys (`+`/`-`, 0.05 a press) and one small line
   of prose that said the number — so the value could be changed without anywhere showing which value it was,
   and it was the only choice on that screen without a control of its own. The row now carries the same slider

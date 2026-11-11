@@ -6,6 +6,7 @@ One page per view. The screens the app puts up are:
 | --- | --- | --- |
 | Home screen (the start screen) | `cargo run` | [home-screen.md](home-screen.md) |
 | Route picker | `r` or `v` on the home screen | [route-picker.md](route-picker.md) |
+| Route editor | `n` (new) or `e` (edit) in the virtual-route picker | [editor-page.md](editor-page.md) |
 | Ride view | pick a route, or `cargo run -- route.gpx` | [ride-view.md](ride-view.md) |
 | Navigation view | `n` in the ride | [navigation-view.md](navigation-view.md) |
 | Compact HUD | `t` in the ride, or `--overlay` | [compact-hud.md](compact-hud.md) |

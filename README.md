@@ -833,10 +833,12 @@ read is a **row that says why**. One file is a name, an optional note and its st
 percent — `stretches = [{ km = 3.0, pct = 1.0 }, { km = 8.0, pct = 1.0 }]` — and the file name names the
 route when the file does not name itself. The eight above carry a number in front (`01-flat-20-km.toml` …)
 because the list runs easiest first and a directory has no order of its own. They are written into the
-folder **on the first start only**, so deleting one stays deleted. There is **no editor page yet** — a route
-is designed by writing a file, which is also what the editor will write. A route in that folder is a route
-like any other: best time, ghost, history, because its identity is the shape it has. See
-[Routes](docs/routes.md#the-virtual-routes-folder).
+folder **on the first start only**, so deleting one stays deleted. **Designing one is a page**: `n` in the
+virtual-route picker (or *New route* in its foot) opens the editor — name, note, stretches, and the shape drawn
+under them — and `e` on a row opens that file for changing; it writes the same `.toml` a hand would, into that
+folder. A route in that folder is a route like any other: best time, ghost, history, because its identity is
+the shape it has. See [Routes](docs/routes.md#the-virtual-routes-folder) and
+[the editor](docs/views/editor-page.md).
 
 They are the rides for **not shifting**: the gradient is chosen rather than found, so the gear
 stays where it is and the effort is the thing you set. That is also what makes them the thing to
