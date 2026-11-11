@@ -118,11 +118,18 @@ and the view, start**.
 | `r` | the picker for your own files (real routes) |
 | `v` | the picker for the built-in sessions (virtual routes) |
 | `1` `2` `3` | the surface |
-| `+` / `-` | the difficulty |
+| `+` / `-` | the difficulty — one step of 0.05; the slider above shows where it stands |
 | `enter` | start the ride — at once, and only when the hardware is in and a route is picked |
 | `h` | the history ([history.md](history.md)) — the third way to a route |
 | `c` | the settings page ([settings-page.md](settings-page.md)) — the only place routes are imported |
 | `esc` / `q` | quit — it asks first |
+
+**The difficulty is a slider**, not a pair of buttons: it shows the value *and* where in its range the
+rider stands, which is the question that row answers ("is this harder than the file says, and by how much" —
+0.10 to 3.00, in steps of 0.05, with 1.00 being the route as written). It edits the same value the `+`/`-`
+keys step, so a key press moves the handle and a drag is a value the config will be written back with, the
+same way a difficulty set with `d`/`D` in the ride is. The bounds live in one place for all three surfaces
+(this page, the keys, the settings page).
 
 **The chips** wear a **light edge in the ink of their own label**, and a row keeps more air between two
 chips than egui gives controls that belong together — two chips are two *decisions*, and two that touch read

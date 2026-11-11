@@ -609,7 +609,8 @@ REAL ROUTE (r)      your own files         →  the picker, then back here with 
 VIRTUAL ROUTE (v)   built-in sessions      →  the picker, then back here with one picked
 HISTORY (h)         rides already done     →  the ride list; a row picked there becomes your route
 1/2/3               street | gravel | mtb  what the ride costs
-+/-                 difficulty, in steps of 0.05
+DIFFICULTY          a slider, 0.10 - 3.00 x what the ride costs, scaled - 1.00 rides the route as it is
++/-                 the same value, one step of 0.05 at a time
 MAP/LINE/ARCADE/GLIDER  what the ride looks like — mouse; the map needs a route from a file
 CONNECT (o)         wakes the hardware     — the right-hand column says what came of it
 READY / WAITING     the verdict             — a green tick, or what is still missing

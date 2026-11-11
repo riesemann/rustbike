@@ -480,6 +480,27 @@ pub struct Difficulty {
     pub scale: f64,
 }
 
+/// The range a difficulty may take, and the step it moves by.
+///
+/// **One owner**, because the same value is edited on three surfaces: the start screen's slider, its
+/// `+`/`-` keys, and the slider on the settings page. A range that differs between them is a value that
+/// silently changes when another screen is opened (the keys used to reach 0.1…3.0 while the settings
+/// page's slider stopped at 0.5…2.0, so a ride set up high came back lower).
+pub const DIFFICULTY_RANGE: (f64, f64) = (0.1, 3.0);
+/// One step: what a key press moves the difficulty by, and what the sliders snap to.
+pub const DIFFICULTY_STEP: f64 = 0.05;
+
+/// A difficulty moved by `steps` steps, clamped to [`DIFFICULTY_RANGE`].
+///
+/// Rounded back onto the step, so that a key press and a slider drag land on the same numbers: without it
+/// `0.1 + 0.05 + 0.05 …` walks off into 0.30000000000000004 and the file is written with a number the
+/// rider never chose.
+pub fn stepped_difficulty(current: f64, steps: i32) -> f64 {
+    let moved = (current + f64::from(steps) * DIFFICULTY_STEP)
+        .clamp(DIFFICULTY_RANGE.0, DIFFICULTY_RANGE.1);
+    (moved / DIFFICULTY_STEP).round() * DIFFICULTY_STEP
+}
+
 impl Default for Difficulty {
     fn default() -> Self {
         Self { scale: 1.0 }
@@ -1332,6 +1353,35 @@ impl Fan {
 
 #[cfg(test)]
 mod tests {
+
+    /// The difficulty moves in steps and stops where the range says — on every surface that edits it
+    /// (the start screen's slider, its keys, the settings page), because they all read the same pair.
+    #[test]
+    fn the_difficulty_steps_and_stops_at_the_shared_bounds() {
+        assert!((stepped_difficulty(1.0, 1) - 1.05).abs() < 1e-12);
+        assert!((stepped_difficulty(1.0, -2) - 0.9).abs() < 1e-12);
+        // A walk up from the bottom stays on the grid instead of drifting into 0.30000000000000004.
+        let mut value = DIFFICULTY_RANGE.0;
+        for _ in 0..4 {
+            value = stepped_difficulty(value, 1);
+        }
+        assert!(
+            (value - 0.3).abs() < 1e-12,
+            "the steps stay on the grid: {value}"
+        );
+        // The ends, which are the numbers the screens share.
+        assert_eq!(
+            stepped_difficulty(DIFFICULTY_RANGE.1, 3),
+            DIFFICULTY_RANGE.1
+        );
+        assert_eq!(
+            stepped_difficulty(DIFFICULTY_RANGE.0, -3),
+            DIFFICULTY_RANGE.0
+        );
+        // A value written by hand, off the grid, lands on it rather than creating a fourth decimal.
+        assert!((stepped_difficulty(1.13, 0) - 1.15).abs() < 1e-12);
+    }
+
     use super::*;
 
     /// A `[fan]` block that holds *only* what a rider changed has to load.

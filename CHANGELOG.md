@@ -70,6 +70,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The difficulty on the home screen is a slider.** It was two keys (`+`/`-`, 0.05 a press) and one small line
+  of prose that said the number — so the value could be changed without anywhere showing which value it was,
+  and it was the only choice on that screen without a control of its own. The row now carries the same slider
+  the settings page has (0.10 to 3.00, stepped by 0.05, "1.25 x"), the keys move the very same value, and the
+  bounds and the step live in **one place** (`config::DIFFICULTY_RANGE`/`DIFFICULTY_STEP`) — the keys used to
+  reach 0.1…3.0 while the settings page's slider stopped at 0.5…2.0, so a ride set up high came back lower
+  the next time that page was opened.
 - **A short session with a single bump in it, `One Climb 15 km`.** 10 km at 1 %, 1.5 km at 3 %, 3.5 km at 1 %
   — 180 m in all, and the rise sits where a rider who is not out to suffer wants it: in the last third, short
   enough to be got up in one go and followed by 3.5 km to roll out on. It is the gentlest thing on the list

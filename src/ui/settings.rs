@@ -843,9 +843,14 @@ impl SettingsScreen {
                         }
                     });
                     row(ui, "Difficulty", |ui| {
+                        // The same bounds the start screen's slider and keys use — one owner for the range
+                        // (`config::DIFFICULTY_RANGE`), or the two pages disagree about what a difficulty is.
+                        let (least, most) = crate::config::DIFFICULTY_RANGE;
                         ui.add(
-                            egui::Slider::new(&mut self.draft.difficulty.scale, 0.5..=2.0)
-                                .fixed_decimals(2),
+                            egui::Slider::new(&mut self.draft.difficulty.scale, least..=most)
+                                .step_by(crate::config::DIFFICULTY_STEP)
+                                .fixed_decimals(2)
+                                .suffix(" x"),
                         );
                     });
 

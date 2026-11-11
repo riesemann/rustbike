@@ -663,15 +663,13 @@ impl StartScreen {
         let crr = self.surface.crr_of(self.kind);
         match self.surface.mode {
             SurfaceMode::Grade => format!(
-                "surface {} (crr {crr:.3} = {:+.1} % constant), difficulty {:.2}",
+                "surface {} (crr {crr:.3} = {:+.1} % constant)",
                 self.kind.as_str(),
                 Surface::grade_pct_of(crr),
-                self.difficulty
             ),
             SurfaceMode::Crr => format!(
-                "surface {} (crr {crr:.3} sent as FTMS Crr), difficulty {:.2}",
+                "surface {} (crr {crr:.3} sent as FTMS Crr)",
                 self.kind.as_str(),
-                self.difficulty
             ),
         }
     }
@@ -1308,7 +1306,10 @@ impl StartScreen {
 
         let resistance = self.resistance();
         let line = self.choice_line();
-        println!("{line}");
+        // The log keeps the difficulty: the terminal has no slider to read it off, and "what was this ride
+        // scaled with" is the one question the log line exists for. The screen's line does not repeat it —
+        // the slider under the surface row *is* that value.
+        println!("{line}, difficulty {:.2}", self.difficulty);
         let saved = self.save_feel();
         self.status = Some(match saved {
             Some(note) => format!("{line} - {note}"),
@@ -1487,10 +1488,10 @@ impl StartScreen {
             // The same keys the ride view uses for the gears, because they mean the
             // same thing here: how hard this is going to be.
             if input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals) {
-                self.difficulty = (self.difficulty + 0.05).min(3.0);
+                self.difficulty = crate::config::stepped_difficulty(self.difficulty, 1);
             }
             if input.key_pressed(egui::Key::Minus) {
-                self.difficulty = (self.difficulty - 0.05).max(0.1);
+                self.difficulty = crate::config::stepped_difficulty(self.difficulty, -1);
             }
             if input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space) {
                 // Whatever is picked: a built-in session or a file of the rider's. Either way it is
@@ -2003,6 +2004,49 @@ impl StartScreen {
                         .size(BODY_PT * scale)
                         .weak(),
                 );
+
+                ui.add_space(10.0 * scale);
+                ui.separator();
+
+                // --- the difficulty --------------------------------------------------
+                // A slider rather than two buttons: it shows the value it changes *and* where in its range the
+                // rider stands, which is the question this row answers ("is this ride harder than the file
+                // says, and by how much"). It edits the same field the `+`/`-` keys do, so both keep working,
+                // and it is drawn under the app's own control style — the same slider the settings page has.
+                crate::ui::style::section_label(ui, "DIFFICULTY", scale);
+                let mut difficulty = self.difficulty;
+                let (least, most) = crate::config::DIFFICULTY_RANGE;
+                // Drawn at the size of the chips above it: the writing at a chip's size, and the row as tall
+                // as a control's measure — egui takes a slider's handle from `interact_size.y`, and the
+                // default there (a whole control *height*) is the knob he called too big.
+                let chip = crate::ui::style::CHIP_PT * scale;
+                crate::ui::style::scoped(ui, chip, |ui| {
+                    ui.spacing_mut().interact_size.y = crate::ui::style::CHOICE_MEASURE_PT * scale;
+                    // No padding around the value: with it, egui draws the number in a plate **taller** than
+                    // the rail's row, and the rail (centred in `interact_size.y`) ends up above the middle of
+                    // that plate — 9 px off, which is what "move it to the middle of the input field" is. Take
+                    // the plate away and both are the same line: the number sits beside the rail, centred.
+                    ui.spacing_mut().button_padding = egui::vec2(6.0 * scale, 0.0);
+                    // Wider than egui's default 100 px: the row has nothing else in it, and 0.10…3.00 in
+                    // steps of 0.05 is 58 positions — on a hundred pixels a step is under two, and a slider
+                    // the rider cannot land on a step with is a slider that changes the value by accident.
+                    ui.spacing_mut().slider_width = 220.0 * scale;
+                    let response = ui.add(
+                        egui::Slider::new(&mut difficulty, least..=most)
+                            .step_by(crate::config::DIFFICULTY_STEP)
+                            .fixed_decimals(2)
+                            .suffix(" x"),
+                    );
+                    let _ = crate::ui::style::tip(
+                        response,
+                        "what the ride costs: the route's gradient, scaled - 1.00 rides the route as it is \
+                         written, and +/- step it by 0.05",
+                        crate::ui::style::TIP_PT * scale,
+                    );
+                });
+                if (difficulty - self.difficulty).abs() > 1e-9 {
+                    self.difficulty = difficulty;
+                }
 
                 ui.add_space(10.0 * scale);
                 ui.separator();
@@ -5572,6 +5616,106 @@ mod tests {
         );
     }
 
+    /// The difficulty is a **slider** on the home screen: the row is labelled, the value it stands at is
+    /// drawn beside it, and the keys move the same value by the same step — one control with two ways in.
+    #[test]
+    fn the_home_screen_offers_the_difficulty_as_a_slider() {
+        let (config, config_path, _library, _shelf) = scratch("difficulty-slider");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.difficulty = 1.25;
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let key = |key: egui::Key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let drawn = |output: &egui::FullOutput| -> Vec<String> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let output = frame(&mut screen, vec![]);
+        let texts = drawn(&output);
+        assert!(
+            texts.iter().any(|text| text == "DIFFICULTY"),
+            "the row is labelled: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text.contains("1.25")),
+            "the slider shows the value it stands at: {texts:?}"
+        );
+
+        // The rail and the number are **on one line**: the rail is centred in the row the value occupies.
+        // They were 9 px apart, because egui drew the value in a padded plate taller than the rail's row —
+        // which is exactly what "move the slider to the middle of the field" was.
+        let rail = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.rect.height() < 14.0 && rect.rect.width() > 200.0 =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .expect("the rail is drawn");
+        let value = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().contains("1.25") => {
+                    Some((text.pos.y, text.galley.size().y))
+                }
+                _ => None,
+            })
+            .expect("the value is drawn");
+        let value_centre = value.0 + value.1 / 2.0;
+        assert!(
+            (rail.center().y - value_centre).abs() < 1.0,
+            "the rail sits at {:.1} and the value at {value_centre:.1}",
+            rail.center().y
+        );
+
+        // The keys move the same value — by the step the slider snaps to — and the slider redraws it.
+        let _ = frame(&mut screen, key(egui::Key::Plus));
+        assert!(
+            (screen.difficulty - 1.30).abs() < 1e-9,
+            "one `+` is one step: {}",
+            screen.difficulty
+        );
+        let texts = drawn(&frame(&mut screen, vec![]));
+        assert!(
+            texts.iter().any(|text| text.contains("1.30")),
+            "the slider follows the key: {texts:?}"
+        );
+    }
+
     /// Setting the difficulty or the surface "by feel" is written back to the config —
     /// and nothing is written when the rider left the screen's defaults alone.
     #[test]
@@ -5623,10 +5767,11 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&config_path).unwrap(), before);
     }
 
-    /// The line the rider reads on the screen and the line the log keeps are the same,
-    /// because they are the same string.
+    /// The line under the surface chips says what the *surface* costs. The difficulty is **not** in it any
+    /// more: the slider right below shows it, and a value written in two places is one too many — its own
+    /// test is the next one.
     #[test]
-    fn the_choice_line_says_what_the_trainer_will_be_told() {
+    fn the_choice_line_says_what_the_surface_costs() {
         let (config, config_path, _, _) = scratch("line");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         screen.kind = SurfaceKind::Mtb;
@@ -5634,7 +5779,10 @@ mod tests {
         assert!(line.contains("surface mtb"), "{line}");
         assert!(line.contains("crr 0.020"), "{line}");
         assert!(line.contains("+2.0 %"), "{line}");
-        assert!(line.contains("difficulty 1.00"), "{line}");
+        assert!(
+            !line.contains("difficulty"),
+            "the slider is where the difficulty is read: {line}"
+        );
     }
 
     /// Both choice rows carry their pictograms, each in the ink of **its own chip**: the chosen chip's
