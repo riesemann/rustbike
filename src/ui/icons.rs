@@ -88,6 +88,10 @@ pub const DELETE: MaterialIcon = icons::ICON_DELETE;
 pub const CHOOSE: MaterialIcon = icons::ICON_CHEVRON_RIGHT;
 /// A new one — the button that starts a route, and the row that adds a stretch.
 pub const ADD: MaterialIcon = icons::ICON_ADD;
+/// Changing a route: the page that designs it, opened on one that exists.
+pub const EDIT: MaterialIcon = icons::ICON_EDIT;
+/// Putting something back where it was — the shipped routes that are missing again.
+pub const RESTORE: MaterialIcon = icons::ICON_SETTINGS_BACKUP_RESTORE;
 
 /// The way out of a screen, back to where the rider came from.
 pub const BACK: MaterialIcon = icons::ICON_ARROW_BACK;

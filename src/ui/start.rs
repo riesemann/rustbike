@@ -85,11 +85,73 @@ impl Kind {
 
 /// The built-in sessions: no climb count (the picture *is* the shape), and the session's own sentence is the
 /// row's tooltip, because a table has no column for a sentence.
-const VIRTUAL_COLUMNS: [crate::ui::table::Column; 3] = [
+const VIRTUAL_COLUMNS: [crate::ui::table::Column; 5] = [
     crate::ui::table::name("session"),
     crate::ui::table::number("distance"),
     crate::ui::table::number("up"),
+    // The row's own two ways: change this route, drop this route. Squares at the right end, as in the ride
+    // list — the heading says what they do, the tooltip repeats it, and there is no word to read twice.
+    crate::ui::table::action("edit"),
+    crate::ui::table::action("delete"),
 ];
+
+/// The two squares a virtual route carries at the right end of its row: the page that designs it, and the bin.
+///
+/// Painted rather than widgets, like the ride list's: the row is one allocated rect with a click sense, and
+/// the table owns where a control sits — this only says what it looks like and what it is for. A picker of
+/// real routes carries none (`routes` is false), because a GPX file is not something this app edits.
+struct RouteControls {
+    routes: bool,
+}
+
+impl crate::ui::table::RowControls for RouteControls {
+    fn count(&self) -> usize {
+        if self.routes { 2 } else { 0 }
+    }
+
+    fn width(&self, _ui: &Ui, scale: f32, _control: usize) -> f32 {
+        ROW_PT * scale * crate::ui::table::CONTROL_SIDE_OF_TEXT
+    }
+
+    /// Both can always be pressed: the editor opens a route that cannot be read only to say why, and the bin
+    /// is exactly what a broken file is for.
+    fn enabled(&self, _row: usize, _control: usize) -> bool {
+        true
+    }
+
+    fn tip(&self, _row: usize, control: usize) -> Option<String> {
+        Some(match control {
+            0 => "Changes this route - the editor, opened on its stretches".to_string(),
+            _ => "Deletes this route's file - it asks first".to_string(),
+        })
+    }
+
+    fn paint(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        _row: usize,
+        control: usize,
+        hovered: bool,
+        scale: f32,
+    ) {
+        use crate::ui::style::Plate;
+        crate::ui::style::control_plate(
+            painter,
+            rect,
+            if hovered {
+                Plate::Hovered
+            } else {
+                Plate::Resting
+            },
+        );
+        let (mark, colour) = match control {
+            0 => (crate::ui::icons::EDIT, crate::ui::style::GREY),
+            _ => (crate::ui::icons::DELETE, crate::ui::style::FAULT),
+        };
+        crate::ui::style::control_mark(painter, rect, mark, ROW_PT * scale, colour);
+    }
+}
 
 /// The trainer, strap and shifter the connection reported, in the order the ride's status line uses.
 pub type HardwareNames = (Option<String>, Option<String>, Option<String>);
@@ -172,6 +234,11 @@ enum Ask {
     Quit,
     /// Nothing: a box that only has to be read.
     Nothing,
+    /// Deleting the virtual route whose file is named here — asked, because the file is the route.
+    DeleteRoute {
+        path: std::path::PathBuf,
+        name: String,
+    },
     /// Deleting the ride whose **sidecar** is named here, and what to call it in the report — the words of
     /// the row the question named, so the deletion is about that ride and the line after it says which.
     Delete {
@@ -1057,6 +1124,7 @@ impl StartScreen {
         let mut action = StartAction::None;
         let mut save = false;
         let mut import = false;
+        let mut restore = false;
         let mut leave = false;
         // A box over the page takes the keys first — see `ui`.
         let busy = self.dialog.is_some();
@@ -1098,6 +1166,7 @@ impl StartScreen {
                 SettingsAction::Back => leave = true,
                 SettingsAction::Quit => action = StartAction::Quit,
                 SettingsAction::Import => import = true,
+                SettingsAction::Restore => restore = true,
                 SettingsAction::None => {}
             }
         }
@@ -1109,6 +1178,9 @@ impl StartScreen {
         }
         if import {
             self.import();
+        }
+        if restore {
+            self.restore_shipped();
         }
         if leave {
             // What was saved is what the home screen runs with; what was not saved stays in the file as
@@ -1541,6 +1613,7 @@ impl StartScreen {
         let mut choose = false;
         let mut new = false;
         let mut edit = false;
+        let mut delete = false;
         ui.input(|input| {
             if input.key_pressed(egui::Key::Escape) {
                 back = true;
@@ -1564,6 +1637,9 @@ impl StartScreen {
                 if input.key_pressed(egui::Key::E) {
                     edit = true;
                 }
+                if input.key_pressed(egui::Key::D) {
+                    delete = true;
+                }
             }
         });
         if choose {
@@ -1581,6 +1657,9 @@ impl StartScreen {
         if edit {
             let row = self.cursor(kind);
             self.open_editor(Some(row));
+        }
+        if delete {
+            self.ask_delete();
         }
         StartAction::None
     }
@@ -1668,6 +1747,7 @@ impl StartScreen {
             match ask {
                 Ask::Quit => action = StartAction::Quit,
                 Ask::Delete { sidecar, what } => self.delete_ride(&sidecar, &what),
+                Ask::DeleteRoute { path, name } => self.delete_route(&path, &name),
                 // The row says *Uploading* from the moment the answer is yes, before the worker has said
                 // anything: the round trip to Strava is seconds long, and a button that kept offering
                 // itself would be pressed twice.
@@ -1704,6 +1784,7 @@ impl StartScreen {
     fn editor_ui(&mut self, ui: &mut Ui) -> StartAction {
         let mut save = false;
         let mut leave = false;
+        let mut undo = false;
         let busy = self.dialog.is_some();
         let typing = ui.ctx().text_edit_focused();
         if !busy {
@@ -1714,7 +1795,18 @@ impl StartScreen {
                 if !typing && input.key_pressed(egui::Key::S) {
                     save = true;
                 }
+                // What the page drew can be taken back — a field with the focus keeps its own undo, which is
+                // the one a rider means while the caret is in it.
+                if !typing
+                    && input.key_pressed(egui::Key::Z)
+                    && (input.modifiers.ctrl || input.modifiers.command)
+                {
+                    undo = true;
+                }
             });
+        }
+        if let (true, Some(editor)) = (undo, self.editor.as_mut()) {
+            editor.undo();
         }
         let page = match self.editor.as_mut() {
             Some(editor) => editor.ui(ui, &self.config),
@@ -1770,6 +1862,68 @@ impl StartScreen {
                 if let Some(editor) = self.editor.as_mut() {
                     editor.refuse(format!("{err:#}"));
                 }
+            }
+        }
+    }
+
+    /// Ask before a route's file is deleted: the file **is** the route, and a wing is no place to read that.
+    ///
+    /// Asked even for a file that cannot be read — that is exactly the row a rider wants to drop, and the
+    /// question is the only place it can happen.
+    fn ask_delete(&mut self) {
+        let Some(route) = self.profiles.get(self.cursor(Kind::Virtual)) else {
+            return;
+        };
+        let name = route.name.clone();
+        let path = route.path.clone();
+        self.dialog = Some((
+            Dialog::question(
+                "Delete route",
+                format!(
+                    "Delete \"{name}\"?\n\nThe file {} will be gone.",
+                    path.display()
+                ),
+                "Delete",
+                "Keep",
+            ),
+            Ask::DeleteRoute { path, name },
+        ));
+    }
+
+    /// Put the shipped routes back that are missing, and say how many — news, not a question.
+    fn restore_shipped(&mut self) {
+        let answer = match self.profiles.restore_shipped() {
+            Ok(0) => Some((
+                "Routes",
+                "Nothing was missing — all the routes that come with the app are there."
+                    .to_string(),
+            )),
+            Ok(1) => Some(("Route restored", "1 route written back.".to_string())),
+            Ok(written) => Some(("Routes restored", format!("{written} routes written back."))),
+            Err(err) => Some(("Routes not restored", format!("{err:#}"))),
+        };
+        if let Some((title, message)) = answer {
+            self.dialog = Some((Dialog::notice(title, message), Ask::Nothing));
+        }
+    }
+
+    /// Delete a route's file, as asked and confirmed — and say what happened in a box, like a save.
+    fn delete_route(&mut self, path: &std::path::Path, name: &str) {
+        match self.profiles.remove(path) {
+            Ok(()) => {
+                // The list is one row shorter; keep the picker's marker on a row that still exists.
+                self.picker = Some(Kind::Virtual);
+                self.set_cursor(Kind::Virtual, self.cursor(Kind::Virtual));
+                self.dialog = Some((
+                    Dialog::notice("Route deleted", format!("{name}\n\n{}", path.display())),
+                    Ask::Nothing,
+                ));
+            }
+            Err(err) => {
+                self.dialog = Some((
+                    Dialog::notice("Route not deleted", format!("{name}\n\n{err:#}")),
+                    Ask::Nothing,
+                ));
             }
         }
     }
@@ -2263,17 +2417,19 @@ impl StartScreen {
                     )
                     .clicked();
                     // A route is designed here, where the routes are listed: the page that would list a new
-                    // one is the page that offers to make it.
+                    // one is the page that offers to make it — and the page that lists one offers to change
+                    // or drop it.
                     if kind == Kind::Virtual {
                         // The same constructor `Choose` uses, and the same label size: a second way to act that
                         // is half the height of the first reads as a second-class one.
+                        let label = crate::ui::style::CONTROL_PT * scale;
                         new_route = crate::ui::style::shortcut(
                             crate::ui::style::button_with_icon(
                                 ui,
                                 crate::ui::style::Variant::Secondary,
                                 crate::ui::icons::ADD,
                                 "New route",
-                                crate::ui::style::CONTROL_PT * scale,
+                                label,
                             ),
                             "n",
                             scale,
@@ -2304,6 +2460,10 @@ impl StartScreen {
             self.open_editor(None);
             return StartAction::None;
         }
+
+        // A square pressed in the list, acted on after it is drawn: opening the editor borrows the screen the
+        // list is being drawn from.
+        let mut square: Option<(usize, usize)> = None;
 
         // The list scrolls, because a library is a list that grows: what does not fit in the window is
         // reachable, instead of running under the corner the lines live in.
@@ -2350,11 +2510,18 @@ impl StartScreen {
                         // from the names they belong to.
                         f32::INFINITY,
                         &mut self.picker_widths,
-                        // A picker's rows are routes, not rides: nothing to hand to Strava here.
-                        &crate::ui::table::NoControls,
+                        // A virtual route's row carries its own two squares; a real one carries none (a GPX
+                        // file is not something this app edits).
+                        &RouteControls {
+                            routes: kind == Kind::Virtual,
+                        },
                     );
                     if let Some(row) = outcome.clicked {
                         self.set_cursor(kind, row);
+                    }
+                    if let Some((row, control)) = outcome.control {
+                        // A square is not a row: the row's click would otherwise pick it as well.
+                        square = Some((row, control));
                     }
                     if let Some(row) = outcome.double_clicked {
                         // The row that was clicked is the one that is taken, so the click has to land
@@ -2364,6 +2531,16 @@ impl StartScreen {
                     }
                 }
             });
+
+        if let Some((row, control)) = square {
+            self.set_cursor(Kind::Virtual, row);
+            if control == 0 {
+                self.open_editor(Some(row));
+            } else {
+                self.ask_delete();
+            }
+            return StartAction::None;
+        }
         StartAction::None
     }
 
@@ -5814,6 +5991,266 @@ mod tests {
         assert!(
             heights[0] > 40.0,
             "and a control tall, not a label: {heights:?}"
+        );
+    }
+
+    /// Deleting a route asks **first**, and only the answer goes near the file — the words of the question
+    /// name the route and say what will be gone.
+    #[test]
+    fn deleting_a_route_asks_before_the_file_goes() {
+        let (config, config_path, _library, _shelf) = scratch("editor-delete");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_picker(Kind::Virtual);
+        let before = screen.picker_len(Kind::Virtual);
+        screen.set_cursor(Kind::Virtual, 2);
+        let route = screen.profiles.get(2).expect("a route").clone();
+        let path = route.path.clone();
+
+        screen.ask_delete();
+        assert!(path.exists(), "asking deletes nothing");
+        let (dialog, ask) = screen.dialog.as_ref().expect("a question");
+        assert!(
+            matches!(ask, Ask::DeleteRoute { path: asked, .. } if asked == &path),
+            "the box remembers which file it is about"
+        );
+        assert!(
+            dialog.title() == "Delete route"
+                && dialog.message().contains(&route.name)
+                && dialog.message().contains(&path.display().to_string()),
+            "the question names the route and the file: {:?}",
+            dialog.message()
+        );
+
+        // The answer — the only thing that touches the file.
+        screen.dialog = None;
+        screen.delete_route(&path, &route.name);
+        assert!(!path.exists(), "the confirmed answer deletes the file");
+        assert_eq!(screen.picker_len(Kind::Virtual), before - 1);
+        assert_eq!(
+            screen.picker,
+            Some(Kind::Virtual),
+            "and the list stays open"
+        );
+        assert!(
+            matches!(
+                screen.dialog.as_ref().map(|(_, ask)| ask),
+                Some(Ask::Nothing)
+            ),
+            "the answer is news"
+        );
+    }
+
+    /// The two squares at the right end of a route's row: the first opens **that** row in the editor, the
+    /// second asks before its file goes. Both are pressed in the row — the foot keeps only Choose, New route
+    /// and Back — and a square is not a row: pressing one does not also pick the route.
+    #[test]
+    fn a_route_rows_squares_edit_and_delete() {
+        let (config, config_path, _library, _shelf) = scratch("route-squares");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_picker(Kind::Virtual);
+        let first = screen.profiles.get(0).expect("a route").clone();
+        let second = screen.profiles.get(1).expect("a second route").clone();
+
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        };
+        let click = |screen: &mut StartScreen, pos: egui::Pos2| {
+            for pressed in [true, false] {
+                let _ = frame(
+                    screen,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::default(),
+                        },
+                    ],
+                );
+            }
+        };
+
+        // The squares: a row's controls are the only square shapes in the list (the picture is wide, the
+        // marker is a triangle). Grouped by row, the first row's are at the top.
+        let squares = |shapes: &[egui::epaint::ClippedShape]| -> Vec<egui::Rect> {
+            let mut found: Vec<egui::Rect> = shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(plate)
+                        if (plate.rect.width() - plate.rect.height()).abs() < 1.5
+                            && (20.0..45.0).contains(&plate.rect.width()) =>
+                    {
+                        Some(plate.rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+            found.sort_by(|a, b| {
+                a.min
+                    .y
+                    .partial_cmp(&b.min.y)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then(
+                        a.min
+                            .x
+                            .partial_cmp(&b.min.x)
+                            .unwrap_or(std::cmp::Ordering::Equal),
+                    )
+            });
+            found
+        };
+        let shapes = frame(&mut screen, Vec::new());
+        let squares = squares(&shapes);
+        assert!(
+            squares.len() >= 4,
+            "two squares per row, two rows drawn: {squares:?}"
+        );
+        let top = squares[0].min.y;
+        let first_row: Vec<egui::Rect> = squares
+            .iter()
+            .copied()
+            .filter(|square| (square.min.y - top).abs() < 1.0)
+            .collect();
+        assert_eq!(
+            first_row.len(),
+            2,
+            "edit and delete in one row: {first_row:?}"
+        );
+        let (edit, delete) = (
+            first_row[0].center(),
+            first_row[first_row.len() - 1].center(),
+        );
+        assert!(edit.x < delete.x, "the editor's square comes first");
+
+        // The bin: a question about **that** row, and nothing deleted yet.
+        click(&mut screen, delete);
+        assert!(screen.picker.is_some(), "the list stays up");
+        let (dialog, ask) = screen.dialog.as_ref().expect("the bin asks");
+        assert!(
+            matches!(ask, Ask::DeleteRoute { path, .. } if path == &first.path),
+            "the question is about the row whose square was pressed"
+        );
+        assert!(
+            dialog.message().contains(&first.name),
+            "{:?}",
+            dialog.message()
+        );
+        assert!(first.path.exists(), "asking deletes nothing");
+        screen.dialog = None;
+
+        // The pencil: the editor, on that row's own stretches — and no ride was started by the click.
+        click(&mut screen, edit);
+        let editor = screen.editor.as_ref().expect("the editor opens");
+        assert_eq!(editor.draft().name, first.name);
+        assert_ne!(
+            editor.draft().name,
+            second.name,
+            "the row that was pressed, not its neighbour"
+        );
+        screen.close_editor();
+        assert!(screen.dialog.is_none(), "the click asked nothing");
+    }
+
+    /// The way back lives in the settings: the shipped routes that are missing are written again, and the
+    /// answer says how many.
+    #[test]
+    fn the_settings_put_the_shipped_routes_back() {
+        let (config, config_path, _library, _shelf) = scratch("editor-restore");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_picker(Kind::Virtual);
+        let path = screen
+            .profiles
+            .get(0)
+            .expect("a shipped route")
+            .path
+            .clone();
+        screen.profiles.remove(&path).expect("deleting one");
+
+        screen.restore_shipped();
+        assert!(path.exists(), "the file is back");
+        let (dialog, _) = screen.dialog.as_ref().expect("news");
+        assert_eq!(dialog.title(), "Route restored");
+        assert!(dialog.message().contains('1'), "{:?}", dialog.message());
+
+        // Nothing missing: the page says so instead of pretending to work.
+        screen.dialog = None;
+        screen.restore_shipped();
+        let (dialog, _) = screen.dialog.as_ref().expect("news");
+        assert_eq!(dialog.title(), "Routes");
+        assert!(dialog.message().contains("Nothing was missing"));
+    }
+
+    /// `ctrl+z` on the editor page takes back what the page changed — the same key a rider reaches for in
+    /// every other program — and a plain `z` does nothing (it is a letter, not a command).
+    #[test]
+    fn ctrl_z_takes_back_a_change_on_the_editor_page() {
+        let (config, config_path, _library, _shelf) = scratch("editor-undo");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_editor(None);
+        {
+            let editor = screen.editor.as_mut().expect("the page");
+            assert!(editor.set_grade(0, 6.0));
+            assert_eq!(editor.draft().stretches[0].pct, 6.0);
+        }
+
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let key = |ctrl: bool| egui::Event::Key {
+            key: egui::Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                ctrl,
+                ..egui::Modifiers::default()
+            },
+        };
+        let run = |screen: &mut StartScreen, event: egui::Event| {
+            // A frame's modifiers reach the page as `InputState::modifiers`, which egui only sets from
+            // `ModifiersChanged` — the key event's own copy is not what `input.modifiers` reports.
+            let modifiers = match &event {
+                egui::Event::Key { modifiers, .. } => *modifiers,
+                _ => egui::Modifiers::default(),
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events: vec![egui::Event::ModifiersChanged(modifiers), event],
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+        };
+
+        // `z` alone: a letter, and the page ignores it.
+        run(&mut screen, key(false));
+        assert_eq!(
+            screen.editor.as_ref().expect("the page").draft().stretches[0].pct,
+            6.0,
+            "a plain z is not a command"
+        );
+        run(&mut screen, key(true));
+        assert_eq!(
+            screen.editor.as_ref().expect("the page").draft().stretches[0].pct,
+            1.0,
+            "ctrl+z puts the gradient back"
         );
     }
 

@@ -31,6 +31,11 @@ pub enum SettingsAction {
     /// page only *asks* — which is what keeps one owner for the files and one place the answer is
     /// printed.
     Import,
+    /// Put the shipped routes back that are missing.
+    ///
+    /// The same shape as the import: the page asks, the screen owns the folder and answers in a box. What
+    /// made it necessary is the one thing deleting a shipped route costs — it does not come back on its own.
+    Restore,
     /// The rider pressed *Save* on the page's foot.
     ///
     /// The page does not answer by itself either: **the answer to a save is a box**, and a box belongs to
@@ -1236,6 +1241,17 @@ impl SettingsScreen {
                         .clicked()
                         {
                             action = SettingsAction::Import;
+                        }
+                        // The way back for a route that came with the app and was deleted: the eight live in
+                        // the binary, so the page can be told to put the missing ones back.
+                        if crate::ui::style::plain_with_icon(
+                            ui,
+                            crate::ui::icons::RESTORE,
+                            "Restore the shipped routes",
+                        )
+                        .clicked()
+                        {
+                            action = SettingsAction::Restore;
                         }
                     });
                     section(ui, "MQTT (HOME ASSISTANT)", scale);

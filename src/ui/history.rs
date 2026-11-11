@@ -897,10 +897,6 @@ struct RowButtons<'a> {
     dim: Color32,
 }
 
-/// The side of a row's control, as a share of the row's own text size: one square, one symbol, the same size
-/// for every action.
-const BUTTON_SIDE_OF_TEXT: f32 = 1.75;
-
 impl RowButtons<'_> {
     fn action(&self, control: usize) -> Option<RowAction> {
         self.actions.get(control).copied()
@@ -971,7 +967,7 @@ impl crate::ui::table::RowControls for RowButtons<'_> {
     }
 
     fn width(&self, _ui: &Ui, scale: f32, _control: usize) -> f32 {
-        ROW_PT * scale * BUTTON_SIDE_OF_TEXT
+        ROW_PT * scale * crate::ui::table::CONTROL_SIDE_OF_TEXT
     }
 
     fn enabled(&self, row: usize, control: usize) -> bool {

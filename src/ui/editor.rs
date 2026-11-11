@@ -19,6 +19,27 @@ use crate::training::{Stretch, TrainingProfile};
 use crate::ui::icons;
 use crate::ui::style::{self, BODY_PT, ROW_PT, TITLE_PT, Variant};
 
+/// What a drag snaps to: gradients in half a percent (what a route file says) and distances in a tenth of a
+/// kilometre. A drag that could leave 3,47 % behind would make a picture that cannot be typed back in.
+pub const GRADE_STEP_PCT: f64 = 0.5;
+pub const DISTANCE_STEP_KM: f64 = 0.1;
+
+/// The shortest stretch a drag may leave behind — the same floor the field's range has.
+pub const MIN_STRETCH_KM: f64 = 0.05;
+
+/// How close to a boundary line the pointer has to be to take hold of it, in screen pixels. A line is one
+/// pixel wide; a hand is not.
+pub const BOUNDARY_GRAB_PX: f32 = 8.0;
+
+/// What the pointer took hold of in the picture, for as long as the button is down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grab {
+    /// The gradient of a stretch: drag up and down.
+    Grade(usize),
+    /// The line between stretch `index` and the next one: drag left and right.
+    Boundary(usize),
+}
+
 /// What the page asks the screen that owns it to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorAction {
@@ -107,6 +128,72 @@ impl Draft {
         self.stretches.last().map_or(0.0, |stretch| stretch.pct)
     }
 
+    /// The stretch a distance falls in — the one a drag at that x takes hold of.
+    pub fn stretch_at(&self, distance_m: f64) -> Option<usize> {
+        let mut left = distance_m.max(0.0);
+        for (index, stretch) in self.stretches.iter().enumerate() {
+            let length = stretch.km * 1000.0;
+            if left < length {
+                return Some(index);
+            }
+            left -= length;
+        }
+        self.stretches.len().checked_sub(1)
+    }
+
+    /// A gradient as a drag may leave it: on the half-percent grid, inside what a route may say.
+    pub fn snapped_grade(pct: f64) -> f64 {
+        let (least, most) = crate::profiles::GRADE_LIMIT_PCT;
+        let steps = (pct / GRADE_STEP_PCT).round();
+        // `-0.0` is a value no rider wants to see in a field, and it compares unequal to `0.0` in a file.
+        let snapped = if steps == 0.0 {
+            0.0
+        } else {
+            steps * GRADE_STEP_PCT
+        };
+        snapped.clamp(least, most)
+    }
+
+    /// Set a stretch's gradient, on the grid. Returns whether anything changed.
+    pub fn set_grade(&mut self, index: usize, pct: f64) -> bool {
+        let Some(stretch) = self.stretches.get_mut(index) else {
+            return false;
+        };
+        let snapped = Self::snapped_grade(pct);
+        if stretch.pct == snapped {
+            return false;
+        }
+        stretch.pct = snapped;
+        true
+    }
+
+    /// Move the line between `index` and the next stretch, keeping the route's length: what one side loses
+    /// the other gains. Snapped to the grid, and neither side may fall below the shortest stretch.
+    ///
+    /// Returns whether anything changed.
+    pub fn move_boundary(&mut self, index: usize, left_km: f64) -> bool {
+        if index + 1 >= self.stretches.len() {
+            return false;
+        }
+        let pair_km = self.stretches[index].km + self.stretches[index + 1].km;
+        let steps = (left_km / DISTANCE_STEP_KM).round();
+        let wanted = if steps == 0.0 {
+            0.0
+        } else {
+            steps * DISTANCE_STEP_KM
+        };
+        // Both sides keep the floor: a boundary cannot walk into a stretch and eat it. When the pair is
+        // shorter than two floors, half the pair is the most either side can get.
+        let floor_km = MIN_STRETCH_KM.min(pair_km / 2.0);
+        let left = wanted.clamp(floor_km, pair_km - floor_km);
+        if self.stretches[index].km == left {
+            return false;
+        }
+        self.stretches[index].km = left;
+        self.stretches[index + 1].km = pair_km - left;
+        true
+    }
+
     /// The route the draft describes — or the sentence that says why it is not one yet.
     ///
     /// Only what a draft can get wrong without the numbers: a name, and at least one stretch. The bounds of
@@ -135,6 +222,105 @@ impl Draft {
     }
 }
 
+/// The line a boundary is drawn as, at rest: a light hairline in the picture's plate, not a control the page
+/// screams about.
+pub const BOUNDARY_LINE: egui::Color32 = egui::Color32::from_rgba_premultiplied(38, 38, 38, 60);
+
+/// The line the page draws while a stretch is being dragged: the app's amber, the colour of "this is what you
+/// are holding".
+pub const BOUNDARY_DRAG: egui::Color32 = style::AMBER;
+
+/// How far into a boundary line the pointer took hold — so the line follows the hand instead of jumping to it.
+fn boundary_offset(rect: egui::Rect, total_m: f64, draft: &Draft, pos: egui::Pos2) -> f32 {
+    let mut travelled_km = 0.0;
+    let mut nearest = (f32::MAX, 0.0);
+    for index in 0..draft.stretches.len().saturating_sub(1) {
+        travelled_km += draft.stretches[index].km;
+        let x = x_of_distance(rect, total_m, travelled_km * 1000.0);
+        let offset = pos.x - x;
+        if offset.abs() < nearest.0.abs() {
+            nearest = (offset, x);
+        }
+    }
+    nearest.0
+}
+
+/// The line a dragged stretch sits on, drawn across its own piece of the picture.
+fn draw_grade_guide(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    total_m: f64,
+    draft: &Draft,
+    index: usize,
+) {
+    let Some(stretch) = draft.stretches.get(index) else {
+        return;
+    };
+    let before_km: f64 = draft.stretches[..index].iter().map(|other| other.km).sum();
+    let x0 = x_of_distance(rect, total_m, before_km * 1000.0);
+    let x1 = x_of_distance(rect, total_m, (before_km + stretch.km) * 1000.0);
+    let y = y_of_grade(rect, stretch.pct);
+    painter.line_segment(
+        [egui::pos2(x0, y), egui::pos2(x1, y)],
+        egui::Stroke::new(2.0, BOUNDARY_DRAG),
+    );
+}
+
+/// Where a distance sits across the picture — the same mapping the columns are drawn with, so a drag lands
+/// on the stretch the eye sees under the pointer.
+pub fn x_of_distance(rect: egui::Rect, total_m: f64, distance_m: f64) -> f32 {
+    if total_m <= 0.0 {
+        return rect.left();
+    }
+    rect.left() + (distance_m / total_m).clamp(0.0, 1.0) as f32 * rect.width()
+}
+
+/// The distance under an x of the picture.
+pub fn distance_of_x(rect: egui::Rect, total_m: f64, x: f32) -> f64 {
+    if rect.width() <= 0.0 {
+        return 0.0;
+    }
+    let frac = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64;
+    frac * total_m
+}
+
+/// The gradient a height of the picture means — the fixed axis, read backwards. Undoing the drawing's clamp
+/// is deliberate: the axis stops at 10 %, a route may climb 15 %, and a drag at the top edge means "the
+/// steepest this picture can show" only if it keeps going past it.
+pub fn grade_at_y(rect: egui::Rect, y: f32) -> f64 {
+    if rect.height() <= 0.0 {
+        return 0.0;
+    }
+    let (least, most) = crate::ui::profile::GRADIENT_AXIS_PCT;
+    let frac = 1.0 - ((y - rect.top()) / rect.height()) as f64;
+    least + frac * (most - least)
+}
+
+/// The height a gradient sits at in the picture — the drawing's own rule.
+pub fn y_of_grade(rect: egui::Rect, pct: f64) -> f32 {
+    rect.bottom() - crate::ui::profile::gradient_position(pct) * rect.height()
+}
+
+/// What a pointer at `pos` takes hold of: a boundary within a hand's width, otherwise the stretch under it.
+pub fn grab_at(rect: egui::Rect, pos: egui::Pos2, draft: &Draft) -> Option<Grab> {
+    let total = draft.distance_m();
+    if total <= 0.0 || !rect.contains(pos) {
+        return None;
+    }
+    // A boundary first: it is drawn as a line, and a line is easier to hit with a wide hand than with a pixel.
+    let mut travelled_km = 0.0;
+    for index in 0..draft.stretches.len().saturating_sub(1) {
+        travelled_km += draft.stretches[index].km;
+        let x = x_of_distance(rect, total, travelled_km * 1000.0);
+        if (pos.x - x).abs() <= BOUNDARY_GRAB_PX {
+            return Some(Grab::Boundary(index));
+        }
+    }
+    draft
+        .stretch_at(distance_of_x(rect, total, pos.x))
+        .map(Grab::Grade)
+}
+
 /// The page, while it is open.
 pub struct EditorScreen {
     draft: Draft,
@@ -145,7 +331,18 @@ pub struct EditorScreen {
     /// How tall the foot of the page was last time it was drawn (egui lays a panel out from the height it
     /// had last frame, so the frame in which the foot grows draws it in the wrong place without this).
     foot_height: f32,
+    /// What the pointer has hold of in the picture, for as long as the button is down.
+    grab: Option<Grab>,
+    /// Where inside the grab the pointer took hold, in pixels — a line does not jump to the pointer.
+    grab_offset: f32,
+    /// What the page looked like before each change it can take back, oldest first. A drag is one step,
+    /// however many frames it takes.
+    undo: Vec<Draft>,
 }
+
+/// How many changes the page can take back. Enough for a session of designing, few enough that a page left
+/// open for an hour does not keep an hour of drafts.
+const UNDO_STEPS: usize = 50;
 
 impl EditorScreen {
     pub fn new_route() -> Self {
@@ -154,6 +351,9 @@ impl EditorScreen {
             from: None,
             problem: None,
             foot_height: 0.0,
+            grab: None,
+            grab_offset: 0.0,
+            undo: Vec::new(),
         }
     }
 
@@ -164,6 +364,9 @@ impl EditorScreen {
             from: Some(route.path.clone()),
             problem: None,
             foot_height: 0.0,
+            grab: None,
+            grab_offset: 0.0,
+            undo: Vec::new(),
         }
     }
 
@@ -180,6 +383,68 @@ impl EditorScreen {
     /// route": the page edits what is in here).
     pub fn draft_mut(&mut self) -> &mut Draft {
         &mut self.draft
+    }
+
+    /// Keep what the draft looks like now, so the next change can be taken back. A drag calls this once, when
+    /// it takes hold — a hundred frames of dragging are one change, not a hundred.
+    fn remember(&mut self) {
+        if self.undo.len() >= UNDO_STEPS {
+            self.undo.remove(0);
+        }
+        self.undo.push(self.draft.clone());
+    }
+
+    /// Take back the last change. Returns whether there was one.
+    pub fn undo(&mut self) -> bool {
+        match self.undo.pop() {
+            Some(draft) => {
+                self.draft = draft;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether there is something to take back — what the foot's hint and the `u` key are about.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// The page's own changes, all of them undoable in one step each: they are the ones the page makes
+    /// without a widget between (the fields bring their own undo).
+    pub fn set_grade(&mut self, index: usize, pct: f64) -> bool {
+        self.remember();
+        if self.draft.set_grade(index, pct) {
+            true
+        } else {
+            self.undo.pop();
+            false
+        }
+    }
+
+    pub fn move_boundary(&mut self, index: usize, left_km: f64) -> bool {
+        self.remember();
+        if self.draft.move_boundary(index, left_km) {
+            true
+        } else {
+            self.undo.pop();
+            false
+        }
+    }
+
+    pub fn add_stretch(&mut self) {
+        self.remember();
+        self.draft
+            .stretches
+            .push(DraftStretch { km: 2.0, pct: 1.0 });
+    }
+
+    pub fn remove_stretch(&mut self, index: usize) {
+        if self.draft.stretches.len() <= 1 || index >= self.draft.stretches.len() {
+            return;
+        }
+        self.remember();
+        self.draft.stretches.remove(index);
     }
 
     /// Say why the page could not do what it was asked (the write failed, or the draft is not a route yet).
@@ -203,7 +468,12 @@ impl EditorScreen {
         // does (save) beside the way back.
         let note = self.problem.clone().unwrap_or_else(|| {
             format!(
-                "s saves it into {}",
+                "drag a stretch up and down, a line sideways  ·  {}  ·  s saves it into {}",
+                if self.can_undo() {
+                    "ctrl+z takes it back"
+                } else {
+                    "ctrl+z has nothing to take back yet"
+                },
                 config.data_dir().join(crate::profiles::DIR).display()
             )
         });
@@ -368,6 +638,78 @@ impl EditorScreen {
         let painter = ui.painter_at(picture);
         crate::ui::profile::preview(&painter, picture, &grades, config.profile.steep_max_pct);
 
+        // The lines a drag can take hold of, drawn where they are: without them the picture is a picture,
+        // and a rider finds a boundary by accident.
+        let mut travelled_km = 0.0;
+        for index in 0..self.draft.stretches.len().saturating_sub(1) {
+            travelled_km += self.draft.stretches[index].km;
+            let x = x_of_distance(picture, total, travelled_km * 1000.0);
+            painter.line_segment(
+                [
+                    egui::pos2(x, picture.top() + 4.0),
+                    egui::pos2(x, picture.bottom() - 4.0),
+                ],
+                egui::Stroke::new(2.0, BOUNDARY_LINE),
+            );
+        }
+
+        // Under the pointer the shape can be **designed**: a stretch up and down for its gradient, a
+        // boundary left and right for where it ends. Both write the fields the rows write; a drag is one
+        // change, so taking it back is one step.
+        let response = ui.interact(
+            picture,
+            ui.id().with("editor-picture"),
+            egui::Sense::click_and_drag(),
+        );
+        if response.drag_started() {
+            // What was under the **press**, not under the pointer once egui calls it a drag: a drag only
+            // starts after a few pixels of travel, and by then a line the hand aimed at is behind it.
+            if let Some(pos) = ui.input(|input| input.pointer.press_origin()) {
+                self.grab = grab_at(picture, pos, &self.draft);
+                self.grab_offset = match self.grab {
+                    Some(Grab::Grade(_)) => 0.0,
+                    Some(Grab::Boundary(_)) => boundary_offset(picture, total, &self.draft, pos),
+                    None => 0.0,
+                };
+                if self.grab.is_some() {
+                    self.remember();
+                }
+            }
+        }
+        let dragging = response.dragged() || response.drag_started();
+        if let (true, Some(grab), Some(pos)) =
+            (dragging, self.grab, response.interact_pointer_pos())
+        {
+            let _ = match grab {
+                Grab::Grade(index) => self.draft.set_grade(index, grade_at_y(picture, pos.y)),
+                Grab::Boundary(index) => {
+                    let boundary_km =
+                        distance_of_x(picture, total, pos.x - self.grab_offset) / 1000.0;
+                    let before_km: f64 = self.draft.stretches[..index]
+                        .iter()
+                        .map(|stretch| stretch.km)
+                        .sum();
+                    self.draft.move_boundary(index, boundary_km - before_km)
+                }
+            };
+            // A guide line follows the pointer while a stretch has hold of it: the number is in the row,
+            // the height is here.
+            if let Some(Grab::Grade(index)) = self.grab {
+                draw_grade_guide(&painter, picture, total, &self.draft, index);
+            }
+        }
+        if response.drag_stopped() {
+            self.grab = None;
+        }
+        if let (true, Some(pos)) = (self.grab.is_none(), response.hover_pos()) {
+            ui.ctx()
+                .set_cursor_icon(match grab_at(picture, pos, &self.draft) {
+                    Some(Grab::Boundary(_)) => egui::CursorIcon::ResizeHorizontal,
+                    Some(Grab::Grade(_)) => egui::CursorIcon::ResizeVertical,
+                    None => egui::CursorIcon::Default,
+                });
+        }
+
         let units = crate::units::Units::from_name(&config.ui.units);
         ui.put(
             total_rect,
@@ -505,6 +847,282 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// A drag leaves behind numbers a route file can hold: half a percent, and a boundary on the tenth of a
+    /// kilometre. Nothing like 3,47 % — a picture that can be dragged somewhere a field cannot be typed is a
+    /// picture that lies about what was designed.
+    #[test]
+    fn a_drag_snaps_to_what_a_file_can_say() {
+        assert_eq!(Draft::snapped_grade(3.74), 3.5);
+        assert_eq!(Draft::snapped_grade(3.76), 4.0);
+        assert_eq!(Draft::snapped_grade(-0.2), 0.0);
+        // Not `-0.0`: it prints as "-0" and compares unequal in a file.
+        assert_eq!(format!("{}", Draft::snapped_grade(-0.2)), "0");
+        assert_eq!(Draft::snapped_grade(14.2), 14.0);
+        // The axis stops at 10 %, the route at 15: a drag past the top of the picture still says 15.
+        assert_eq!(Draft::snapped_grade(19.0), 15.0);
+        assert_eq!(Draft::snapped_grade(-19.0), -10.0);
+    }
+
+    /// Moving a line trades kilometres between its two stretches: the route stays as long as it was, and
+    /// neither side can be eaten.
+    #[test]
+    fn a_boundary_moves_without_changing_the_length() {
+        let mut draft = draft("Route", &[(6.0, 1.0), (4.0, 3.0)]);
+        let total = draft.distance_m();
+
+        assert!(draft.move_boundary(0, 3.0));
+        assert_eq!(draft.stretches[0].km, 3.0);
+        assert_eq!(draft.stretches[1].km, 7.0);
+        assert_eq!(
+            draft.distance_m(),
+            total,
+            "the length is the page's, not the line's"
+        );
+
+        // The grid: 3,44 km left of the line is 3.4, 3,46 is 3.5.
+        assert!(draft.move_boundary(0, 3.44));
+        assert!((draft.stretches[0].km - 3.4).abs() < 1e-9);
+        assert!(draft.move_boundary(0, 3.46));
+        assert!((draft.stretches[0].km - 3.5).abs() < 1e-9);
+
+        // Neither side may fall below the shortest stretch.
+        assert!(draft.move_boundary(0, -20.0));
+        assert_eq!(draft.stretches[0].km, MIN_STRETCH_KM);
+        assert!((draft.distance_m() - total).abs() < 1e-9);
+        assert!(draft.move_boundary(0, 99.0));
+        assert!((draft.stretches[1].km - MIN_STRETCH_KM).abs() < 1e-9);
+
+        // The last stretch has no boundary after it.
+        assert!(!draft.move_boundary(1, 1.0));
+    }
+
+    /// The picture can be read back: a height is the gradient a drag would set, and a gradient is the height
+    /// the picture drew it at.
+    #[test]
+    fn the_picture_reads_back_what_it_draws() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1000.0, 100.0));
+        for pct in [-1.5, 0.0, 3.0, 7.5, 10.0] {
+            let back = grade_at_y(rect, y_of_grade(rect, pct));
+            assert!((back - pct).abs() < 0.01, "{pct} → {back}");
+        }
+        // Past the top of the axis the height keeps counting: the axis shows 10 %, a route may say 15.
+        assert!(grade_at_y(rect, rect.top() - 10.0) > 10.0);
+
+        // Across: the ends are the ends, and the middle is half the distance.
+        assert_eq!(x_of_distance(rect, 10_000.0, 0.0), rect.left());
+        assert_eq!(x_of_distance(rect, 10_000.0, 10_000.0), rect.right());
+        assert!((distance_of_x(rect, 10_000.0, rect.center().x) - 5_000.0).abs() < 1.0);
+        // And a pointer outside the picture takes hold of nothing.
+        assert_eq!(
+            grab_at(
+                rect,
+                egui::pos2(rect.right() + 40.0, rect.center().y),
+                &draft("Route", &[(5.0, 1.0)])
+            ),
+            None
+        );
+    }
+
+    /// A hand takes hold of a **line** near it, and of the **stretch** everywhere else.
+    #[test]
+    fn a_pointer_takes_hold_of_a_line_or_a_stretch() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1000.0, 100.0));
+        let draft = draft("Route", &[(5.0, 1.0), (5.0, 4.0)]);
+        let y = rect.center().y;
+        let boundary = rect.left() + rect.width() / 2.0;
+
+        assert_eq!(
+            grab_at(rect, egui::pos2(boundary - 5.0, y), &draft),
+            Some(Grab::Boundary(0))
+        );
+        assert_eq!(
+            grab_at(rect, egui::pos2(boundary + 5.0, y), &draft),
+            Some(Grab::Boundary(0))
+        );
+        assert_eq!(
+            grab_at(rect, egui::pos2(rect.left() + 100.0, y), &draft),
+            Some(Grab::Grade(0))
+        );
+        assert_eq!(
+            grab_at(rect, egui::pos2(rect.right() - 100.0, y), &draft),
+            Some(Grab::Grade(1))
+        );
+    }
+
+    /// What the page changes itself can be taken back — one step per change, a drag included — and a page
+    /// that changed nothing has nothing to take back.
+    #[test]
+    fn the_page_takes_back_what_it_changed() {
+        let mut page = EditorScreen::new_route();
+        assert!(!page.can_undo());
+        assert!(!page.undo(), "nothing to take back");
+
+        let original = page.draft().clone();
+        assert!(page.set_grade(0, 4.2), "4.2 snaps to 4.0");
+        assert_eq!(page.draft().stretches[0].pct, 4.0);
+        assert!(page.can_undo());
+        assert!(page.undo());
+        assert_eq!(page.draft(), &original);
+
+        // A drag that changes nothing does not fill the stack.
+        assert!(!page.set_grade(0, 1.0), "already 1 %");
+        assert!(!page.can_undo());
+
+        // Rows: adding is a step, removing one too — and the last stretch cannot go.
+        page.add_stretch();
+        assert_eq!(page.draft().stretches.len(), 2);
+        page.remove_stretch(0);
+        assert_eq!(page.draft().stretches.len(), 1);
+        page.remove_stretch(0);
+        assert_eq!(page.draft().stretches.len(), 1, "the last one stays");
+        assert!(page.undo());
+        assert_eq!(page.draft().stretches.len(), 2);
+
+        // The stack is bounded: a page left open does not keep an hour of drafts. (Two values in turn, so
+        // every step is a change — and both stay inside the bounds a route may say.)
+        for step in 0..UNDO_STEPS + 20 {
+            page.set_grade(0, if step % 2 == 0 { 2.0 } else { 3.0 });
+        }
+        let mut taken_back = 0;
+        while page.undo() {
+            taken_back += 1;
+        }
+        assert_eq!(taken_back, UNDO_STEPS);
+    }
+
+    /// A page that can be fed pointer events, frame by frame — the only way to test a drag without a window.
+    struct Screen {
+        ctx: egui::Context,
+        config: Config,
+        page: EditorScreen,
+        time: f64,
+    }
+
+    impl Screen {
+        fn new(config: Config, page: EditorScreen) -> Self {
+            Self {
+                ctx: crate::ui::style::headless_context(),
+                config,
+                page,
+                time: 0.0,
+            }
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
+            self.time += 1.0 / 60.0;
+            let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+            let mut output = self.ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    time: Some(self.time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = self.page.ui(ui, &self.config);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        }
+
+        /// Press, move, move, release — the four frames a drag is.
+        fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) -> Vec<egui::epaint::ClippedShape> {
+            let press = egui::Event::PointerButton {
+                pos: from,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            };
+            self.frame(vec![egui::Event::PointerMoved(from), press]);
+            self.frame(vec![egui::Event::PointerMoved(from + egui::vec2(3.0, 3.0))]);
+            let shapes = self.frame(vec![egui::Event::PointerMoved(to)]);
+            self.frame(vec![egui::Event::PointerButton {
+                pos: to,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            }]);
+            shapes
+        }
+
+        fn picture(&mut self) -> egui::Rect {
+            let shapes = self.frame(Vec::new());
+            let plates = plates(&shapes, crate::ui::profile::PREVIEW_BG);
+            assert_eq!(plates.len(), 1, "one picture: {plates:?}");
+            plates[0]
+        }
+    }
+
+    /// A drag up and down in the picture sets the gradient of the stretch under the pointer: the picture is
+    /// not decoration, it is the design surface — and one drag is one undoable step.
+    #[test]
+    fn a_drag_in_the_picture_changes_the_stretch_under_the_pointer() {
+        let mut page = EditorScreen::new_route();
+        page.draft_mut().name = "Dragged".into();
+        page.draft_mut().stretches = vec![
+            DraftStretch { km: 5.0, pct: 2.0 },
+            DraftStretch { km: 5.0, pct: 2.0 },
+        ];
+        let mut screen = Screen::new(scratch("editor-drag-grade"), page);
+        let picture = screen.picture();
+
+        let start = egui::pos2(picture.left() + picture.width() * 0.25, picture.center().y);
+        let end = start - egui::vec2(0.0, picture.height() * 0.3);
+        screen.drag(start, end);
+
+        let pct = screen.page.draft().stretches[0].pct;
+        assert!(pct > 2.0, "a drag up raises the gradient, got {pct}");
+        assert_eq!(
+            screen.page.draft().stretches[1].pct,
+            2.0,
+            "the stretch beside it is untouched"
+        );
+        assert_eq!(
+            pct / GRADE_STEP_PCT,
+            (pct / GRADE_STEP_PCT).round(),
+            "on the half-percent grid: {pct}"
+        );
+        assert!(screen.page.can_undo(), "one drag is one undoable step");
+        assert!(screen.page.undo());
+        assert_eq!(
+            screen.page.draft().stretches[0].pct,
+            2.0,
+            "and taking it back puts it where it was"
+        );
+    }
+
+    /// A drag on the line between two stretches moves the line: one grows, the other gives way, the route
+    /// stays as long as it was.
+    #[test]
+    fn a_drag_on_a_line_moves_the_boundary() {
+        let mut page = EditorScreen::new_route();
+        page.draft_mut().stretches = vec![
+            DraftStretch { km: 5.0, pct: 2.0 },
+            DraftStretch { km: 5.0, pct: 2.0 },
+        ];
+        let mut screen = Screen::new(scratch("editor-drag-line"), page);
+        let picture = screen.picture();
+        let total: f64 = 10.0;
+
+        let line = egui::pos2(
+            x_of_distance(picture, total * 1000.0, 5_000.0),
+            picture.center().y,
+        );
+        let target = line + egui::vec2(picture.width() * 0.2, 0.0);
+        screen.drag(line, target);
+
+        let first = screen.page.draft().stretches[0].km;
+        let second = screen.page.draft().stretches[1].km;
+        assert!(first > 5.0, "the line moved right: {first} km");
+        assert!((first + second - 10.0).abs() < 1e-9, "the length stayed");
+        assert_eq!(
+            screen.page.draft().stretches[0].pct,
+            2.0,
+            "a sideways drag does not touch the gradients"
+        );
     }
 
     /// The two texts are **beside each other** and each is a control tall: the room two stacked rows took is

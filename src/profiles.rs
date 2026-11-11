@@ -222,6 +222,35 @@ impl Profiles {
 
     /// The file a **new** route goes into: a number in front (so the list keeps its order), the name made
     /// into a file name, and no existing file touched.
+    /// Delete a route: the file goes, the folder is read again. Deleting is the one thing this book cannot
+    /// take back — the file **is** the route — so the screen that calls this asks first.
+    pub fn remove(&mut self, path: &Path) -> Result<()> {
+        std::fs::remove_file(path).with_context(|| format!("deleting {}", path.display()))?;
+        self.reload();
+        Ok(())
+    }
+
+    /// Put the shipped routes back that are **missing**, and say how many that was.
+    ///
+    /// Only the missing ones: a file that is there is the rider's, even when it came with the app — it may
+    /// have been edited since, and this is not an update. What it is for is the one thing deleting a shipped
+    /// route costs: it does not come back on its own (the folder exists, so nothing is seeded again).
+    pub fn restore_shipped(&mut self) -> Result<usize> {
+        std::fs::create_dir_all(&self.dir)
+            .with_context(|| format!("creating {}", self.dir.display()))?;
+        let mut written = 0;
+        for (name, body) in SHIPPED {
+            let path = self.dir.join(name);
+            if path.exists() {
+                continue;
+            }
+            std::fs::write(&path, body).with_context(|| format!("writing {}", path.display()))?;
+            written += 1;
+        }
+        self.reload();
+        Ok(written)
+    }
+
     fn free_path(&self, name: &str) -> PathBuf {
         let slug = slug_of(name);
         // After the routes that are already there: the list is ordered by these numbers, and a new route
@@ -680,6 +709,80 @@ mod tests {
 
     /// A route the editor saves is a file in the folder — named after the route, numbered after the ones
     /// that are there, and read back as itself by the next load.
+    /// Deleting a route deletes its file — and the list is one row shorter, because the folder is the list.
+    #[test]
+    fn deleting_a_route_takes_its_file_away() {
+        let config = config("profiles-delete");
+        let mut book = Profiles::load(&config);
+        let before = book.len();
+        let route = book.get(0).expect("the first shipped route").clone();
+        assert!(route.path.exists());
+
+        book.remove(&route.path).expect("deleting");
+        assert!(!route.path.exists(), "the file is gone");
+        assert_eq!(book.len(), before - 1);
+        assert!(
+            book.iter().all(|other| other.path != route.path),
+            "and no row points at it"
+        );
+        // Reading the folder again does not bring it back: deleting stays deleted.
+        book.reload();
+        assert_eq!(book.len(), before - 1);
+    }
+
+    /// The way back: the shipped routes that are missing are written again, and nothing that is there is
+    /// touched — a route the rider edited is not an out-of-date copy.
+    #[test]
+    fn the_shipped_routes_can_be_put_back() {
+        let config = config("profiles-restore");
+        let mut book = Profiles::load(&config);
+        let shipped = book.len();
+
+        // One of the app's own, and a file of the rider's.
+        let mine = book
+            .save(
+                &TrainingProfile {
+                    name: "Evening 6 km".to_string(),
+                    note: String::new(),
+                    stretches: vec![Stretch {
+                        distance_m: 6_000.0,
+                        grade_pct: 1.0,
+                    }],
+                },
+                None,
+            )
+            .expect("a route of my own");
+        let edited = book.get(0).expect("a shipped route").clone();
+        std::fs::write(
+            &edited.path,
+            "name = \"Changed by hand\"\nstretches = [{ km = 2.0, pct = 1.0 }]\n",
+        )
+        .expect("editing a shipped route");
+        let gone = book.get(1).expect("another shipped route").clone();
+        book.remove(&gone.path).expect("deleting one of the eight");
+
+        let written = book.restore_shipped().expect("putting them back");
+        assert_eq!(written, 1, "only the missing one");
+        assert!(gone.path.exists(), "the deleted one is back");
+        assert_eq!(
+            book.len(),
+            shipped + 1,
+            "the rider's own route is still there, the eight are complete"
+        );
+        // What was there was not overwritten.
+        let edited_now = book
+            .iter()
+            .find(|route| route.path == edited.path)
+            .expect("the edited one");
+        assert_eq!(
+            edited_now.session().map(|profile| profile.name.as_str()),
+            Some("Changed by hand")
+        );
+        assert!(mine.exists());
+        // And a second time there is nothing to do.
+        assert_eq!(book.restore_shipped().expect("again"), 0);
+    }
+
     #[test]
     fn a_saved_route_is_a_file_in_the_folder() {
         let config = config("save-new");

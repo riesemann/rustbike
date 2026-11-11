@@ -200,6 +200,10 @@ impl RowControls for NoControls {
     }
 }
 
+/// The side of a row's square control, as a share of the row's own text size — one square, one symbol, the
+/// same size in every list (the ride archive and the route picker both draw theirs with it).
+pub const CONTROL_SIDE_OF_TEXT: f32 = 1.75;
+
 /// The air above and below a row's content, inside its left and right edges, and between two columns.
 ///
 /// The horizontal padding is twice what the ride list started with ("mehr horizontales padding in die felder

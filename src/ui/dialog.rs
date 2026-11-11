@@ -84,6 +84,16 @@ impl Dialog {
         }
     }
 
+    /// What the box says, for a screen that has to be sure the words are the ones it meant (and for a test
+    /// that would otherwise have to read pixels).
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
     /// The keys the box answers to, **taken out of this frame's input**.
     ///
     /// Call it before the screen behind the box is drawn: `consume_key` removes the event, so that screen
