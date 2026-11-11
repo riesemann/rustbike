@@ -11,6 +11,12 @@ when the window is narrow — and the numbers right-aligned beside it under a he
 while the list scrolls. One drawing lives in `ui::table` and serves all three lists, so a column cannot
 line up in one place and not in another.
 
+**The route the marker stands on is drawn big above the foot** — the same picture as the row's thumbnail, at
+page width, on the app's fixed axis, with a fine line at every whole kilometre: the shape of what is about to be
+ridden, with the route's name, its distance and its climb under it. It follows the marker, so walking the list with `↑`/`↓` walks the shapes. A
+route that cannot be read has no shape and an empty list has nothing to draw, so neither draws anything. The
+editor draws the same picture from the same samples, so a route looks the same in both places.
+
 **The two pickers** differ only in what they list:
 
 * **Real route** (`r`) — your own GPX/TCX files from the routes directory, one row each: the picture,

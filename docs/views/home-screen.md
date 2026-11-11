@@ -20,10 +20,12 @@ and the view, start**.
   to ride ([history.md](history.md)). A route already ridden is a route you can pick up again, so the
   list belongs with the other two. None of the three rides anything by itself: each hands its route
   back here, and *Start ride* is the one place a ride begins.
-* **Route** — what was picked, as one line in **white** with a small blue triangle in front of it
-  (name, distance, metres climbed). The triangle wears the same blue as the chosen surface chip, so
-  "this is the one" is one colour on the whole screen. Until something is picked it says so in the weak grey of a field label,
-  and *Start ride* is not enabled.
+* **Route** — what was picked, as one line in **white** with **its own shape** in front of it: the same small
+  profile picture the route's row carries in the picker, then the name, the distance and the metres climbed, all
+  a gap above the buttons that change the route. A name says which route; the picture says what it is. A file
+  with no shape to draw falls back to the small blue triangle the line always had (the colour of the chosen
+  surface chip, so "this is the one" is one colour on the whole screen). Until something is picked the line
+  says so in the weak grey of a field label, and *Start ride* is not enabled.
 * **The connection column on the right** — the hardware in a panel of its own, **one row per device**:
   *Trainer*, *Heart-rate strap*, *Shifter* (the pucks, or your remote, by the name the kernel gives it),
   and *Fan* when one is assigned — the row says what it is doing (`WoFan2 · running at 40 %`) or, in red,

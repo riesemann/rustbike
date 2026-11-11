@@ -217,8 +217,8 @@ a route has to be picked and the hardware has to be in, so the Start button exis
 true, and a rider who pressed the button the ride is drawn on has decided. (The box that used to ask
 "Start now?" described its route and then began it; the description is on the screen already, and a
 question whose answer is always yes is a keystroke, not a decision.) Every way to a route — the two
-pickers and the ride list — still hands its route back to the **home screen** and names it, so starting
-is one place whichever page produced the route. A route that cannot be read is the one case that is not
+pickers and the ride list — still hands its route back to the **home screen**, which names it and draws its
+shape in front of the name, so starting is one place whichever page produced the route. A route that cannot be read is the one case that is not
 a ride at all: it is a line in the foot with the reason. And a
 ride that is written out says where it went ("Ride saved", with the file), or why it could not be.
 
@@ -838,8 +838,9 @@ virtual-route picker (or *New route* in its foot) opens the editor — name, not
 under them, which can be dragged: a stretch up and down for its gradient, a boundary sideways for where it ends,
 `ctrl+z` to take a change back — and the two squares at the right end of a row open that file for changing
 (`e`) or delete it after asking (`d`; the file *is* the route). It writes the same `.toml` a hand would, into that folder; the settings put the
-eight that come with the app back if one is missed. A route in that folder is a route like any other: best time, ghost, history, because its identity is
-the shape it has. See [Routes](docs/routes.md#the-virtual-routes-folder) and
+eight that come with the app back if one is missed. The picker draws the selected route's shape page-wide above its foot, so a choice is made by
+looking at the shape and not only at the numbers. A route in that folder is a route like any other: best time,
+ghost, history, because its identity is the shape it has. See [Routes](docs/routes.md#the-virtual-routes-folder) and
 [the editor](docs/views/editor-page.md).
 
 They are the rides for **not shifting**: the gradient is chosen rather than found, so the gear

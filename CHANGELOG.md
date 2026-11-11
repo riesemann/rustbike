@@ -89,6 +89,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one is under the pointer, boundary lines are drawn so they can be found, and an amber line follows a dragged
   stretch. `ctrl+z` takes the last change back — one step per change, a drag counting as one, the last fifty
   kept.
+- **A stretch boundary in the editor is a handle, not a hairline.** The line is drawn in the app's amber and
+  ends in a round knob at the top of the picture, so it reads as something to take hold of — and cannot be
+  confused with the kilometre grid lines, which are grey and have no knob.
+- **The page-wide pictures carry a fine line at every whole kilometre** — the editor's shape and the picker's
+  strip, drawn from one function (`profile::kilometre_lines`), so a stretch's length can be read off the picture
+  it is drawn in. No line at the very end (the plate's own edge is there) and none on a route shorter than a
+  kilometre.
+- **The home screen shows the picked route as its own shape.** In front of the white route line stands the same
+  small profile picture the route's row carries in the picker, instead of the blue triangle — a name says which
+  route, the picture says what it is — and the line now stands a gap above the buttons that change the route.
+  A file with no shape to draw keeps the triangle.
+- **The picker draws the selected route's shape, page-wide, above its foot.** The row's thumbnail is a hint;
+  the picture is the answer: the same columns, colours and fixed axis as everywhere else in the app, with the
+  route's name, distance and climb under it. It follows the marker (`↑`/`↓` walks the shapes), it is the same
+  picture the editor draws — both are sampled at 240 columns from one read of the file — and a route that does
+  not parse, or a list with nothing in it, draws none.
 - **Every virtual route's row carries a pencil and a bin.** The two squares at the right end of the row work
   the way the ride list's do — *edit* (`e`) opens **that** row in the editor, *delete* (`d`) **asks first**
   ("Delete \"Evening 6 km\"? The file … will be gone."), then removes the file, re-reads the folder and answers

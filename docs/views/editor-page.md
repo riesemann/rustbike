@@ -31,7 +31,8 @@ stretches to show — picking `e` on it says what is wrong with it instead of op
   a row can be **removed** with the bin at its end — except the last one, because a route with no stretches is
   not a route. `+ add a stretch` appends one at 2 km / 1 %.
 * **The picture** — the same gradient picture the route list draws: the app's colours, the app's **fixed axis**,
-  one column per distance. A level route is a line near the middle, not a mountain. It is **pinned** above the
+  one column per distance. A level route is a line near the middle, not a mountain. A fine line stands at **every
+  whole kilometre**, so a stretch's length can be read off the picture it is drawn in. It is **pinned** above the
   page's foot, and the stretches scroll in the room above it: the shape stays where the eye left it while rows
   are added.
 * **The total** under the picture: distance, metres climbed, how many stretches.
@@ -46,8 +47,9 @@ The picture is not decoration — it is the second way to write the same fields:
 * **A line, left and right.** Press within a hand's width of a boundary and drag sideways: the line moves in
   **100 m** steps, one side losing what the other gains — the route stays as long as it was, and neither side
   can be squeezed below 0.05 km. Horizontally it takes hold of the *line*, never of a gradient.
-* The cursor says which of the two is under the pointer (`↔` on a line, `↕` in a stretch), and the boundary
-  lines are drawn so they can be found.
+* The cursor says which of the two is under the pointer (`↔` on a line, `↕` in a stretch). A boundary is drawn
+  as a **handle**: an amber line that ends in a round knob at the top of the picture — the app's colour for
+  "this is a control", so it cannot be mistaken for one of the kilometre grid lines.
 * **`ctrl+z`** takes back the last change — one step per change, and a drag is one change however many frames
   it lasted. The page keeps the last 50. What a text field did is the field's own undo, while the caret is in
   it.
