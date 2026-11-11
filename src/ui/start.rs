@@ -214,6 +214,11 @@ pub struct StartScreen {
     /// The ride list, while it is open — the archive in the place of the home screen, which is where
     /// a rider goes looking for a route they have already ridden.
     history: Option<HistoryScreen>,
+    /// The route editor, while it is open: the page that designs a virtual route.
+    ///
+    /// It **writes nothing itself** — this screen owns the folder, the same split the settings page makes.
+    /// It is opened from the virtual-route picker, because that is where the routes it makes are listed.
+    editor: Option<crate::ui::editor::EditorScreen>,
     /// A box over the screen, and what its affirmative answer means.
     dialog: Option<(Dialog, Ask)>,
     /// The Bluetooth session, while the rider is on the way to a ride.
@@ -314,6 +319,7 @@ impl StartScreen {
             scan_seconds: None,
             settings: None,
             history: None,
+            editor: None,
             dialog: None,
             config: config.clone(),
             picker: None,
@@ -1533,6 +1539,8 @@ impl StartScreen {
     fn picker_keys(&mut self, ui: &Ui, kind: Kind) -> StartAction {
         let mut back = false;
         let mut choose = false;
+        let mut new = false;
+        let mut edit = false;
         ui.input(|input| {
             if input.key_pressed(egui::Key::Escape) {
                 back = true;
@@ -1546,6 +1554,17 @@ impl StartScreen {
             if input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space) {
                 choose = true;
             }
+            // The two keys of the editor, on the page that lists what it makes. A built-in session is a file
+            // like any other, so `e` opens it the same way — and a file that cannot be read has nothing to
+            // edit, which `open_editor` says.
+            if kind == Kind::Virtual {
+                if input.key_pressed(egui::Key::N) {
+                    new = true;
+                }
+                if input.key_pressed(egui::Key::E) {
+                    edit = true;
+                }
+            }
         });
         if choose {
             if self.picker_len(kind) > 0 {
@@ -1555,6 +1574,13 @@ impl StartScreen {
             }
         } else if back {
             self.picker = None;
+        }
+        if new {
+            self.open_editor(None);
+        }
+        if edit {
+            let row = self.cursor(kind);
+            self.open_editor(Some(row));
         }
         StartAction::None
     }
@@ -1604,11 +1630,15 @@ impl StartScreen {
         // picker are padded here, the settings page and the ride list pad themselves. The background
         // above stays full bleed on purpose — the padding is about what is *laid out*, not about the
         // plate the screen paints.
-        let mut action = match self.picker {
-            Some(kind) => crate::ui::style::padded(ui, |ui| self.picker_ui(ui, kind)),
-            None if self.settings.is_some() => self.settings_ui(ui),
-            None if self.history.is_some() => self.history_ui(ui),
-            None => crate::ui::style::padded(ui, |ui| self.home_ui(ui)),
+        let mut action = if self.editor.is_some() {
+            self.editor_ui(ui)
+        } else {
+            match self.picker {
+                Some(kind) => crate::ui::style::padded(ui, |ui| self.picker_ui(ui, kind)),
+                None if self.settings.is_some() => self.settings_ui(ui),
+                None if self.history.is_some() => self.history_ui(ui),
+                None => crate::ui::style::padded(ui, |ui| self.home_ui(ui)),
+            }
         };
 
         // Leaving the app is a decision, so it is asked rather than done: "Wirklich beenden?".
@@ -1666,6 +1696,103 @@ impl StartScreen {
     /// that begins the ride beside the page this screen edits its constants on and the way out of the app.
     /// Nothing here rides anything by being highlighted: a ride is a route **picked** on a picker and then
     /// started on purpose, which is why "Start ride" waits until something is picked.
+    /// The route editor, drawn: the page, its keys, and what happens to what it designed.
+    ///
+    /// The keys are read here rather than in the page for the reason the settings page's are: a text field
+    /// with the focus owns the letters (`s` typed into a name is an `s`), while `escape` means the same with
+    /// or without one.
+    fn editor_ui(&mut self, ui: &mut Ui) -> StartAction {
+        let mut save = false;
+        let mut leave = false;
+        let busy = self.dialog.is_some();
+        let typing = ui.ctx().text_edit_focused();
+        if !busy {
+            ui.input(|input| {
+                if input.key_pressed(egui::Key::Escape) {
+                    leave = true;
+                }
+                if !typing && input.key_pressed(egui::Key::S) {
+                    save = true;
+                }
+            });
+        }
+        let page = match self.editor.as_mut() {
+            Some(editor) => editor.ui(ui, &self.config),
+            None => crate::ui::editor::EditorAction::None,
+        };
+        if leave || page == crate::ui::editor::EditorAction::Back {
+            self.close_editor();
+            return StartAction::None;
+        }
+        if save || page == crate::ui::editor::EditorAction::Save {
+            self.save_draft();
+        }
+        StartAction::None
+    }
+
+    /// Close the editor and go back to the list it was opened from — the routes it makes are what that list
+    /// shows, so that is where a rider wants to be either way.
+    fn close_editor(&mut self) {
+        self.editor = None;
+        self.open_picker(Kind::Virtual);
+    }
+
+    /// Design → file: the draft becomes a route the book writes, and the answer is the box a save earns.
+    ///
+    /// A draft that is not a route yet (no name, no stretch) is a **line in the foot** and not a box: nothing
+    /// was asked, nothing happened, and the fields are still there to fix. The file's path is in the box,
+    /// because that is the one thing a rider cannot see on the page.
+    fn save_draft(&mut self) {
+        let Some(editor) = self.editor.as_ref() else {
+            return;
+        };
+        let profile = editor.draft().profile();
+        let target = editor.source().map(|path| path.to_path_buf());
+        let profile = match profile {
+            Ok(profile) => profile,
+            Err(problem) => {
+                if let Some(editor) = self.editor.as_mut() {
+                    editor.refuse(problem);
+                }
+                return;
+            }
+        };
+        match self.profiles.save(&profile, target.as_deref()) {
+            Ok(path) => {
+                let name = profile.name.clone();
+                self.close_editor();
+                self.dialog = Some((
+                    Dialog::notice("Route saved", format!("{name}\n\n{}", path.display())),
+                    Ask::Nothing,
+                ));
+            }
+            Err(err) => {
+                if let Some(editor) = self.editor.as_mut() {
+                    editor.refuse(format!("{err:#}"));
+                }
+            }
+        }
+    }
+
+    /// Open the editor: on a new route, or on the row of the picker the cursor stands on.
+    fn open_editor(&mut self, row: Option<usize>) {
+        match row {
+            None => self.editor = Some(crate::ui::editor::EditorScreen::new_route()),
+            Some(row) => {
+                let Some(route) = self.profiles.get(row) else {
+                    return;
+                };
+                // A file that cannot be read has no stretches to show in the editor — the reason it is in the
+                // list in the fault colour is the only thing there is to say about it.
+                if let Some(error) = route.error.clone() {
+                    self.complain(error);
+                    return;
+                }
+                self.editor = Some(crate::ui::editor::EditorScreen::edit(route));
+            }
+        }
+    }
+
     fn home_ui(&mut self, ui: &mut Ui) -> StartAction {
         // A box over the screen takes the keys first — see `ui` — and the rest of them (`r`, `v`, `c`,
         // `h`, the surface, the difficulty) would act behind it, so the screen does not read any while
@@ -2117,10 +2244,11 @@ impl StartScreen {
 
         // The page's own controls live in its foot, in the same corner as every other page's — the
         // action beside the way back, labelled with the keys they mirror.
-        let (choose, back) =
+        let (choose, back, new_route) =
             crate::ui::style::foot_panel(ui, FOOT_ID, &mut self.foot_height, |ui| {
                 let mut choose = false;
                 let mut back = false;
+                let mut new_route = false;
                 ui.horizontal(|ui| {
                     choose = crate::ui::style::shortcut(
                         crate::ui::style::action_button_with_icon(
@@ -2134,6 +2262,24 @@ impl StartScreen {
                         scale,
                     )
                     .clicked();
+                    // A route is designed here, where the routes are listed: the page that would list a new
+                    // one is the page that offers to make it.
+                    if kind == Kind::Virtual {
+                        // The same constructor `Choose` uses, and the same label size: a second way to act that
+                        // is half the height of the first reads as a second-class one.
+                        new_route = crate::ui::style::shortcut(
+                            crate::ui::style::button_with_icon(
+                                ui,
+                                crate::ui::style::Variant::Secondary,
+                                crate::ui::icons::ADD,
+                                "New route",
+                                crate::ui::style::CONTROL_PT * scale,
+                            ),
+                            "n",
+                            scale,
+                        )
+                        .clicked();
+                    }
                     // The way out sits at the **right** end of the foot on every page: what the page itself does
                     // stays where the eye starts reading, everything about leaving is over there.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2146,13 +2292,17 @@ impl StartScreen {
                     .as_deref()
                     .map(|text| (text, self.status_is_error));
                 foot_status(ui, status, scale);
-                (choose, back)
+                (choose, back, new_route)
             });
         if choose && rows > 0 {
             self.choose(kind);
         }
         if back {
             self.picker = None;
+        }
+        if new_route {
+            self.open_editor(None);
+            return StartAction::None;
         }
 
         // The list scrolls, because a library is a list that grows: what does not fit in the window is
@@ -5613,6 +5763,164 @@ mod tests {
                 _ => false,
             }),
             "the home screen names what was picked"
+        );
+    }
+
+    /// The foot holds two ways to act on this page — Choose and New route — and they are the **same size**:
+    /// a second way that is half the height of the first reads as the second-class one.
+    #[test]
+    fn the_pickers_two_buttons_are_the_same_size() {
+        let (config, config_path, _library, _shelf) = scratch("editor-button");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_picker(Kind::Virtual);
+
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                crate::ui::style::padded(ui, |ui| {
+                    let _ = screen.picker_ui(ui, Kind::Virtual);
+                });
+            },
+        );
+        output.textures_delta.clear();
+
+        // The buttons of the foot: control tall, in the bottom strip of the page.
+        let mut heights: Vec<f32> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(plate)
+                    if plate.rect.height() > 40.0
+                        && plate.rect.min.y > 760.0
+                        && plate.rect.width() < 300.0 =>
+                {
+                    Some(plate.rect.height())
+                }
+                _ => None,
+            })
+            .collect();
+        heights.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        heights.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+        assert_eq!(
+            heights.len(),
+            1,
+            "the buttons of the foot are one size: {heights:?}"
+        );
+        assert!(
+            heights[0] > 40.0,
+            "and a control tall, not a label: {heights:?}"
+        );
+    }
+
+    /// A route designed on the page is a file in the folder, and the list that offered the page shows it —
+    /// the save answers with a box, and the box carries the path.
+    #[test]
+    fn a_route_designed_on_the_page_is_saved_and_listed() {
+        let (config, config_path, _library, _shelf) = scratch("editor-save");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_picker(Kind::Virtual);
+        let before = screen.picker_len(Kind::Virtual);
+
+        screen.open_editor(None);
+        assert!(screen.editor.is_some(), "the page opens on a new route");
+        {
+            let editor = screen.editor.as_mut().expect("the page");
+            editor.draft_mut().name = "Evening 6 km".into();
+            editor.draft_mut().stretches = vec![
+                crate::ui::editor::DraftStretch { km: 4.0, pct: 1.0 },
+                crate::ui::editor::DraftStretch { km: 2.0, pct: 5.0 },
+            ];
+        }
+        screen.save_draft();
+
+        assert!(screen.editor.is_none(), "saving closes the page");
+        assert_eq!(
+            screen.picker,
+            Some(Kind::Virtual),
+            "and goes back to the list it came from"
+        );
+        assert_eq!(screen.picker_len(Kind::Virtual), before + 1);
+        let last = screen.profiles.get(before).expect("the new row");
+        assert_eq!(last.name, "Evening 6 km");
+        assert_eq!(
+            last.session().map(|profile| profile.distance_m()),
+            Some(6_000.0)
+        );
+        assert!(
+            matches!(
+                screen.dialog.as_ref().map(|(_, ask)| ask),
+                Some(Ask::Nothing)
+            ),
+            "a save answers with a box"
+        );
+        // The file is where the box says: numbered after the eight that come with the app.
+        let path = config
+            .data_dir()
+            .join("virtual-routes/09-evening-6-km.toml");
+        assert!(path.exists(), "{} was not written", path.display());
+    }
+
+    /// A draft that cannot be a route yet stops at the page: the reason is a line in its foot, nothing is
+    /// written, and the fields are still there.
+    #[test]
+    fn a_draft_without_a_name_stops_at_the_page() {
+        let (config, config_path, _library, _shelf) = scratch("editor-refused");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_editor(None);
+        let files = |screen: &StartScreen| {
+            std::fs::read_dir(screen.profiles.dir())
+                .expect("the folder")
+                .count()
+        };
+        let before = files(&screen);
+        screen.save_draft();
+        assert!(screen.editor.is_some(), "the page stays open");
+        assert!(screen.dialog.is_none(), "a refusal is a line, not a box");
+        assert_eq!(files(&screen), before, "nothing was written");
+    }
+
+    /// `e` on the picker opens the row the cursor stands on — and a file that cannot be read says why
+    /// instead of opening an empty page.
+    #[test]
+    fn e_opens_the_highlighted_route_and_says_why_for_a_broken_one() {
+        let (config, config_path, _library, _shelf) = scratch("editor-edit");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_picker(Kind::Virtual);
+
+        // A route that reads: the page opens on its own stretches.
+        screen.open_editor(Some(1));
+        let editor = screen.editor.as_ref().expect("the page");
+        assert_eq!(editor.draft().name, "Rolling 40 km");
+        assert_eq!(editor.draft().stretches.len(), 20);
+        assert!(
+            editor.source().is_some(),
+            "an edit writes its own file back"
+        );
+        screen.close_editor();
+
+        // One that does not: the row is there, but there is nothing to edit.
+        std::fs::write(
+            screen.profiles.dir().join("09-half.toml"),
+            "name = \"Half\n",
+        )
+        .expect("a broken file");
+        screen.open_picker(Kind::Virtual);
+        let broken = screen.picker_len(Kind::Virtual) - 1;
+        screen.open_editor(Some(broken));
+        assert!(screen.editor.is_none(), "nothing to edit");
+        assert!(
+            screen
+                .status
+                .as_deref()
+                .unwrap_or("")
+                .contains("09-half.toml"),
+            "the reason names the file: {:?}",
+            screen.status
         );
     }
 

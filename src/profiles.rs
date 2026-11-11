@@ -70,9 +70,39 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
     ),
 ];
 
+/// What a file the app writes starts with: two lines, the same the shipped ones carry, so a route opened in
+/// an editor explains itself.
+const FILE_HEADER: &str = "\
+# A virtual route: stretches of gradient and no place on a map.
+# km is kilometres, pct is percent of gradient.
+
+";
+
+/// A route's name as a file name: lower case, letters and digits kept, everything else a dash, runs of dashes
+/// collapsed. An empty result is still a name a file can have.
+fn slug_of(name: &str) -> String {
+    let mut slug = String::new();
+    let mut last_was_dash = false;
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric() {
+            slug.push(character.to_ascii_lowercase());
+            last_was_dash = false;
+        } else if !last_was_dash && !slug.is_empty() {
+            slug.push('-');
+            last_was_dash = true;
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() {
+        "route".to_string()
+    } else {
+        slug.to_string()
+    }
+}
+
 /// The gradient limits a route may ask for. The same bounds the shipped sessions are held to, in one
 /// place: a file, an editor field and a test should not disagree about what a gradient is.
-const GRADE_LIMIT_PCT: (f64, f64) = (-10.0, 15.0);
+pub const GRADE_LIMIT_PCT: (f64, f64) = (-10.0, 15.0);
 
 /// One file of the folder: a route, or the reason it is not one.
 #[derive(Debug, Clone, PartialEq)]
@@ -165,6 +195,57 @@ impl Profiles {
                 (crate::record::route_id(&elevation), session.clone())
             })
             .collect()
+    }
+
+    /// Write a route into the folder and read the folder again: a file the editor saved is a route the
+    /// list shows the moment it is asked.
+    ///
+    /// `target` is the file a draft came from (an edit), or `None` for a new route — which then gets a name
+    /// of its own: a number, so it sorts after the ones that were there before it, and the name made into
+    /// something a file system keeps. Everything is validated first (`checked`), so a refused route leaves
+    /// nothing behind.
+    pub fn save(&mut self, profile: &TrainingProfile, target: Option<&Path>) -> Result<PathBuf> {
+        let profile = checked(profile.clone())?;
+        let path = match target {
+            Some(path) => path.to_path_buf(),
+            None => self.free_path(&profile.name),
+        };
+        let stored = Stored::from(&profile);
+        let body = toml::to_string_pretty(&stored).context("writing the route as TOML")?;
+        std::fs::create_dir_all(&self.dir)
+            .with_context(|| format!("creating {}", self.dir.display()))?;
+        std::fs::write(&path, format!("{FILE_HEADER}{body}"))
+            .with_context(|| format!("writing {}", path.display()))?;
+        self.reload();
+        Ok(path)
+    }
+
+    /// The file a **new** route goes into: a number in front (so the list keeps its order), the name made
+    /// into a file name, and no existing file touched.
+    fn free_path(&self, name: &str) -> PathBuf {
+        let slug = slug_of(name);
+        // After the routes that are already there: the list is ordered by these numbers, and a new route
+        // belongs at the end of the rider's own, not in the middle of the shipped eight.
+        let mut number = 1 + self
+            .routes
+            .iter()
+            .filter_map(|route| {
+                route
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+            })
+            .filter_map(|name| name.split_once('-').map(|(head, _)| head.to_string()))
+            .filter_map(|head| head.parse::<u32>().ok())
+            .max()
+            .unwrap_or(0);
+        loop {
+            let candidate = self.dir.join(format!("{number:02}-{slug}.toml"));
+            if !candidate.exists() {
+                return candidate;
+            }
+            number += 1;
+        }
     }
 
     /// Write the shipped routes into the folder — **only while the folder itself is missing**.
@@ -325,6 +406,23 @@ struct Stored {
 struct StoredStretch {
     km: f64,
     pct: f64,
+}
+
+impl From<&TrainingProfile> for Stored {
+    fn from(profile: &TrainingProfile) -> Self {
+        Self {
+            name: profile.name.clone(),
+            note: profile.note.clone(),
+            stretches: profile
+                .stretches
+                .iter()
+                .map(|stretch| StoredStretch {
+                    km: stretch.distance_m / 1000.0,
+                    pct: stretch.grade_pct,
+                })
+                .collect(),
+        }
+    }
 }
 
 impl Stored {
@@ -578,6 +676,114 @@ mod tests {
                 "{name} changed its route id: every best time on it is now orphaned"
             );
         }
+    }
+
+    /// A route the editor saves is a file in the folder — named after the route, numbered after the ones
+    /// that are there, and read back as itself by the next load.
+    #[test]
+    fn a_saved_route_is_a_file_in_the_folder() {
+        let config = config("save-new");
+        let mut book = Profiles::load(&config);
+        let route = TrainingProfile {
+            name: "Evening 12 km".into(),
+            note: "a short one after work".into(),
+            stretches: vec![
+                Stretch {
+                    distance_m: 3_000.0,
+                    grade_pct: 1.0,
+                },
+                Stretch {
+                    distance_m: 1_000.0,
+                    grade_pct: 3.0,
+                },
+            ],
+        };
+        let path = book.save(&route, None).expect("the route was written");
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        assert_eq!(
+            name, "09-evening-12-km.toml",
+            "numbered after the shipped eight"
+        );
+
+        // The list has it, and the file reads back as the same route.
+        assert_eq!(book.len(), SHIPPED.len() + 1);
+        let last = book.get(book.len() - 1).expect("the last row");
+        assert_eq!(last.name, "Evening 12 km");
+        assert_eq!(last.session(), Some(&route));
+        // And the file explains itself, like the shipped ones.
+        let text = std::fs::read_to_string(&path).expect("the file");
+        assert!(text.starts_with("# A virtual route"), "{text}");
+
+        // A second route with the same name gets the next number instead of overwriting the first.
+        let path = book.save(&route, None).expect("the second one");
+        assert_eq!(
+            path.file_name().unwrap().to_string_lossy(),
+            "10-evening-12-km.toml"
+        );
+        assert_eq!(book.len(), SHIPPED.len() + 2);
+    }
+
+    /// An edit writes **the file it came from** — no second route, no renamed one.
+    #[test]
+    fn an_edited_route_is_written_back_into_its_own_file() {
+        let config = config("save-edit");
+        let mut book = Profiles::load(&config);
+        let first = book.get(0).expect("the first shipped route");
+        let path = first.path.clone();
+        let mut edited = first.session().expect("it is a route").clone();
+        edited.name = "Flat 20 km, easier".into();
+        edited.stretches = vec![Stretch {
+            distance_m: 20_000.0,
+            grade_pct: 0.5,
+        }];
+
+        let written = book.save(&edited, Some(&path)).expect("the edit");
+        assert_eq!(written, path, "the same file");
+        assert_eq!(book.len(), SHIPPED.len(), "no new route appeared");
+        let again = book.get(0).expect("still the first row");
+        assert_eq!(again.name, "Flat 20 km, easier");
+        assert_eq!(again.session().map(TrainingProfile::gain_m), Some(100.0));
+    }
+
+    /// A draft that cannot be a route is refused **before** anything is written.
+    #[test]
+    fn a_route_that_cannot_be_ridden_is_not_written() {
+        let config = config("save-refused");
+        let mut book = Profiles::load(&config);
+        let before = std::fs::read_dir(book.dir()).expect("the folder").count();
+
+        let empty = TrainingProfile {
+            name: String::new(),
+            note: String::new(),
+            stretches: vec![Stretch {
+                distance_m: 1_000.0,
+                grade_pct: 1.0,
+            }],
+        };
+        assert!(book.save(&empty, None).is_err(), "no name");
+        let wall = TrainingProfile {
+            name: "A wall".into(),
+            note: String::new(),
+            stretches: vec![Stretch {
+                distance_m: 1_000.0,
+                grade_pct: 42.0,
+            }],
+        };
+        assert!(book.save(&wall, None).is_err(), "no such gradient");
+        assert_eq!(
+            std::fs::read_dir(book.dir()).expect("the folder").count(),
+            before,
+            "nothing was written"
+        );
+    }
+
+    /// A name becomes a file name: lower case, dashes, nothing a file system argues about.
+    #[test]
+    fn a_name_becomes_a_file_name() {
+        assert_eq!(slug_of("Evening 12 km"), "evening-12-km");
+        assert_eq!(slug_of("Abfahrt / Tal!"), "abfahrt-tal");
+        assert_eq!(slug_of("  ---  "), "route");
+        assert_eq!(slug_of("Über den Berg"), "ber-den-berg");
     }
 
     /// A route in the folder is a route of its own: the lookup the history uses finds it, with an id

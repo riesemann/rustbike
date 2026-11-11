@@ -107,9 +107,16 @@ pub const PREVIEW_BG: Color32 = Color32::from_gray(24);
 /// drawing have to agree about which point of the distance a column stands for, so they live together;
 /// a column shows the point in its own middle.
 pub fn preview_grades(total_m: f64, grade_at: impl Fn(f64) -> f64) -> Vec<f64> {
-    (0..PREVIEW_COLUMNS)
+    grades_over(total_m, PREVIEW_COLUMNS, grade_at)
+}
+
+/// The same sampling for a picture of any width — the editor draws one across the page, so it asks for more
+/// columns than a row's thumbnail. A column shows the point in its own middle, which is the rule the drawing
+/// and the sampling share.
+pub fn grades_over(total_m: f64, columns: usize, grade_at: impl Fn(f64) -> f64) -> Vec<f64> {
+    (0..columns)
         .map(|column| {
-            let frac = (column as f64 + 0.5) / PREVIEW_COLUMNS as f64;
+            let frac = (column as f64 + 0.5) / columns.max(1) as f64;
             grade_at(frac * total_m)
         })
         .collect()

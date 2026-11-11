@@ -86,6 +86,8 @@ pub const DELETE: MaterialIcon = icons::ICON_DELETE;
 
 /// Taking the row the marker is on as the one this ride is set up from.
 pub const CHOOSE: MaterialIcon = icons::ICON_CHEVRON_RIGHT;
+/// A new one — the button that starts a route, and the row that adds a stretch.
+pub const ADD: MaterialIcon = icons::ICON_ADD;
 
 /// The way out of a screen, back to where the rider came from.
 pub const BACK: MaterialIcon = icons::ICON_ARROW_BACK;
