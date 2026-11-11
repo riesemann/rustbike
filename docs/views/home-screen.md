@@ -88,7 +88,10 @@ and the view, start**.
 * **Surface** — which surface the ride is ridden on: **street**, **gravel** or **mtb** (`1`/`2`/`3`; the
   foot line names those keys). It is a setting, not a filter: it decides how much resistance the surface
   costs. Each choice is a **button** — the same widget the settings page's switches are — with a small
-  **pictogram** in front of its name: a road, a grain scatter, a mountain profile.
+  **pictogram** in front of its name: a road, a grain scatter, a mountain profile. A chip keeps 5 px of air on
+  **each** side of its words on top of the padding every control has: one word with a mark has nothing else to
+  hold it apart from the next chip. The **chosen** chip is the app's amber with dark writing on it — the chip
+  sets that itself, so it is the same amber here as on the settings page.
 * **View** — what the ride will *look* like: **Map** (the route's own place), **Distance** (the ride as
   one line with its kilometres), **Arcade** (a cabinet's neon floor, [arcade-view.md](arcade-view.md)) or
   **Glider** (a side-scroller flown by the watts, [glider-view.md](glider-view.md)).

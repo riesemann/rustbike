@@ -79,7 +79,7 @@ keeps your changes. It is not an update and not a reset: it is the way back for 
 
 **The two kinds of control on this page.** A field takes a value you type; a **choice** (`no`/`yes`,
 `off`/`on`, the units, a device's purpose) is a button, and it is a control in *both* its states — the
-unchosen half of a row keeps the resting plate and its hairline rather than standing there as bare words
+unchosen half of a row keeps the resting plate rather than standing there as bare words
 beside a sibling that wears the amber (its label is the style's own button tier — a toggle stands beside the
 form's fields, not beside the page's action button). A **checkbox** (the two under *Fan*) is a box drawn from the root
 font size, so it grows with the display's *Text size*, inside a cell a control tall: the difference between

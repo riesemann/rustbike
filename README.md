@@ -911,9 +911,21 @@ never work. Nothing here scans by itself, and a device that is switched off keep
 range*): "is the trainer still assigned?" is the question this page gets opened to answer.
 
 This page is where the **Bootstrap-shaped style** (`src/ui/style.rs`) is being tried out: 6 px corner
-radius, a 1 px hairline, flat controls that do not grow on hover, a 0.15 s colour transition, and
+radius, a 1 px edge, flat controls that do not grow on hover, a 0.15 s colour transition, and
 Bootstrap's filled/outlined pair on the two buttons — amber for the one that acts, outlined for the
-way out. Two of Bootstrap's own rules are worth naming because the page looked wrong without them: a
+way out. A **filled** button is one surface: its edge is drawn in its own fill colour, so nothing is traced
+around it, and the same goes for the small square a row of a list carries — the outlined button is the one
+that *is* an edge, which is what makes it the way out. A button that carries a **mark** keeps 5 px more air on
+its right than on its left: the plate ends a little after the words, so the label does not look pressed against
+the edge. A **row of a list** under the pointer (or the picked one) is one surface as well: its plate's edge is its own
+fill, not the lighter hairline a hovered control wears. The hover itself is a whisper — a step lighter than the
+resting plate, not a highlight — and the **picked** row is the amber plate with dark writing on it, in every
+list: the table sets that colour itself, because a picker applies no style and would otherwise show egui's own
+blue. A **chip** (the surface and view rows of the home screen)
+keeps 5 px on *both* sides, because it is one
+word with a mark and nothing else to hold it apart — and the chosen one is the amber plate with dark writing on
+it, which the chip sets itself: the home screen applies no style, and a chip that took its colour from the page
+was amber on one screen and egui's blue on the next. Two of Bootstrap's own rules are worth naming because the page looked wrong without them: a
 **choice** (`no`/`yes`, `off`/`on`, the units, a device's purpose) is a control in *both* states — the
 unchosen half keeps the resting plate and its hairline, not bare words beside a chosen sibling that wears
 the amber, and its label is the style's own button tier rather than a control's, because it stands beside

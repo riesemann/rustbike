@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The picked row of a list is the amber plate with dark writing on it, and the hover is a whisper.** The
+  table sets the selection colours itself, so the picked row is the same amber in the ride list and in both
+  pickers (a picker applies no style, and egui's own blue selection was what it showed); its writing takes the
+  dark ink of that plate, while a row with a colour of its own — a file that cannot be read — keeps it. The
+  hover of a control is now a step lighter than the resting plate instead of a fifth of the way to white, and
+  its edge a step lighter too.
+- **A hovered or picked row of a list is one surface too.** The plate's edge is drawn in its own fill colour
+  instead of the lighter hairline the style gives a hovered control, so a row under the pointer is a plate and
+  not a plate with a line around it — the same rule the buttons follow.
+- **The chosen chip is the app's amber with dark writing on it, on every page.** It used to take its plate from
+  the page's style, and the home screen applies none — so the same chip was amber on the settings page and
+  egui's blue on the home screen. The chip now sets the colour itself, and the small triangle that stands in for
+  a missing route picture wears the same amber.
+- **A chip keeps 5 px more air on each side of its words.** The surface and view chips of the home screen stand
+  a little wider around their labels, on top of the button padding every control has — a chip is one word with a
+  mark, and without the air it read as a button squeezed around its text.
+- **A button with a mark keeps 5 px more air on its right.** The plate ends a little after the words instead of
+  exactly at them, so a label no longer looks crammed against the edge. egui's button padding is symmetric, so
+  the room goes into the label's own box (the whole of it lands on the right); both icon buttons of the app are
+  built from that one helper.
+- **A filled button is one surface.** The hairline that used to be traced around every filled button (and
+  around the small square a list row carries) is now drawn in the button's own colour, so the shape reads as a
+  single plate; the outlined button — the way out of a screen — keeps its grey edge, because an edge is all it
+  is.
+
 ### Added
 
 - **The glider view's opening stretch has speed lines.** Until the first gate is anywhere near (it stands
