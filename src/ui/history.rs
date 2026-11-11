@@ -134,11 +134,10 @@ pub enum RowStrava {
 pub enum Picked {
     /// The ride's own track, and the name the ride gave the route — carried along so that the page which
     /// takes it over (the home screen, which then names it) has something to call it.
-    File {
-        path: PathBuf,
-        name: String,
-    },
-    Profile(&'static TrainingProfile),
+    File { path: PathBuf, name: String },
+    /// A training session, by value: the book it comes from can be rewritten while the list is up, and a
+    /// route picked before that must not change under the rider's feet.
+    Profile(TrainingProfile),
 }
 
 /// One ride as the table draws it: the cells, already formatted, and the picture of the ride.
@@ -233,9 +232,9 @@ pub struct HistoryScreen {
     /// The measured widths of the table's fixed columns — the shared table keeps them across frames and the
     /// list only has to forget them when it re-reads the archive.
     widths: table::Widths,
-    /// The built-in sessions, by the route id their shape produces: how a ride is recognised as having
-    /// been on one of them.
-    profile_ids: Vec<(String, &'static TrainingProfile)>,
+    /// The training sessions — the built-in ones and the rider's own — by the route id their shape
+    /// produces: how a ride is recognised as having been ridden on one of them.
+    profile_ids: Vec<(String, TrainingProfile)>,
     /// The picture of a ride on a **file**, keyed by its TCX. A sidecar carries the ride's distance and
     /// its climb but not the shape of it, so the file is read back — once per ride, ever, and only the
     /// first time a list shows it.
@@ -310,7 +309,17 @@ impl HistoryScreen {
     ///
     /// Nothing is forgotten between openings except the rides themselves: the pictures of rides on files
     /// are kept, so a directory costs what it costs the first time and nothing afterwards.
-    pub fn load(&mut self, config: &Config, dir: &Path) {
+    pub fn load(&mut self, config: &Config, dir: &Path, profiles: &crate::profiles::Profiles) {
+        // What a ride can be ridden again as, read with the list: a session is recognised by the route id
+        // its shape produces, and the book is where both kinds of session are (`Profiles`).
+        self.profile_ids = profiles.by_route_id(&config.profile);
+        self.read(config, dir);
+    }
+
+    /// Read the archive itself — the sidecars, the rows and their pictures — with the book as it was
+    /// read. Separate from [`Self::load`] because a row being deleted changes the archive and not the
+    /// sessions a ride is recognised by.
+    fn read(&mut self, config: &Config, dir: &Path) {
         // The directory is not kept: it used to be said at the foot of the list, and that line is gone — a
         // field nobody reads is a second answer to a question the page no longer asks.
         self.selected = 0;
@@ -320,7 +329,6 @@ impl HistoryScreen {
         self.unreadable.clear();
         // What the page had to say was about the archive as it *was*; the read is the newer truth.
         self.status = None;
-        self.profile_ids = crate::training::profiles_by_route_id(&config.profile);
         self.rows.clear();
         self.bests.clear();
 
@@ -428,7 +436,7 @@ impl HistoryScreen {
     /// the last one.
     pub fn reload(&mut self, config: &Config, dir: &Path) {
         let selected = self.selected;
-        self.load(config, dir);
+        self.read(config, dir);
         self.selected = selected.min(self.rows.len().saturating_sub(1));
     }
 
@@ -541,7 +549,7 @@ impl HistoryScreen {
             .iter()
             .find(|(id, _)| *id == ride.meta.route_id)
         {
-            return Picked::Profile(profile);
+            return Picked::Profile(profile.clone());
         }
         // The ride's own track is the route that was ridden, so it is rideable as long as the file is
         // there at all — and the file is what the list was just read from.
@@ -1131,15 +1139,25 @@ mod tests {
         std::fs::copy(route, rides.join(format!("{stem}.tcx"))).expect("stand in a route");
     }
 
+    /// Open a list the way the screens do: with the book read, because the sessions a ride can be
+    /// recognised by come out of it.
+    fn loaded(screen: &mut HistoryScreen, config: &Config, dir: &std::path::Path) {
+        let book = crate::profiles::Profiles::load(config);
+        screen.load(config, dir, &book);
+    }
+
     /// The archive of two rides, one on a built-in session and one on a file — both ways of finding a
     /// route back are then in the list. Returns the config and the session the first ride was on.
-    fn two_rides(name: &str) -> (Config, &'static TrainingProfile) {
+    fn two_rides(name: &str) -> (Config, TrainingProfile) {
         let (config, rides) = scratch(name);
-        let built_in = crate::training::PROFILES
+        let sessions = crate::profiles::shipped();
+        let built_in = sessions
             .iter()
             .find(|profile| profile.name.starts_with("Flat"))
             .expect("the flat session");
-        let id = crate::training::profiles_by_route_id(&config.profile)
+        let book = crate::profiles::Profiles::load(&config);
+        let id = book
+            .by_route_id(&config.profile)
             .into_iter()
             .find(|(_, profile)| profile.name.starts_with("Flat"))
             .map(|(id, _)| id)
@@ -1147,7 +1165,7 @@ mod tests {
         write_ride(
             &rides,
             "ride-flat",
-            built_in.name,
+            &built_in.name,
             &id,
             1_700_000_000.0,
             20_000.0,
@@ -1160,7 +1178,7 @@ mod tests {
             1_600_000_000.0,
             5_400.0,
         );
-        (config, built_in)
+        (config, built_in.clone())
     }
 
     /// The count and the total are a **caption for the table**: small, at the right end, and close above the
@@ -1170,7 +1188,7 @@ mod tests {
     fn the_count_and_the_total_are_a_right_aligned_caption_above_the_table() {
         let (config, _) = two_rides("caption");
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &config.data_dir().join("rides"));
+        loaded(&mut screen, &config, &config.data_dir().join("rides"));
         let ctx = crate::ui::style::headless_context();
         let _ = frame(&ctx, &mut screen, &config, true, vec![]);
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
@@ -1381,7 +1399,7 @@ mod tests {
     fn the_list_is_a_table_whose_columns_line_up() {
         let (config, _) = two_rides("table");
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &config.data_dir().join("rides"));
+        loaded(&mut screen, &config, &config.data_dir().join("rides"));
         assert_eq!(screen.rides(), 2, "both sidecars are read");
         let (shapes, _) = frame(
             &crate::ui::style::headless_context(),
@@ -1468,7 +1486,7 @@ mod tests {
         std::fs::write(rides.join("ride-broken.meta.json"), "{ not a sidecar")
             .expect("write a sidecar that cannot be read");
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &config.data_dir().join("rides"));
+        loaded(&mut screen, &config, &config.data_dir().join("rides"));
         assert_eq!(screen.unreadable(), 1, "the broken sidecar is counted");
 
         let scale = config.ui.text_scale.clamp(0.6, 4.0);
@@ -1500,7 +1518,7 @@ mod tests {
         // The same for a list with nothing in it.
         let (empty, _) = scratch("empty");
         let mut screen = HistoryScreen::new();
-        screen.load(&empty, &empty.data_dir().join("rides"));
+        loaded(&mut screen, &empty, &empty.data_dir().join("rides"));
         let (shapes, _) = frame(
             &crate::ui::style::headless_context(),
             &mut screen,
@@ -1537,7 +1555,7 @@ mod tests {
             );
         }
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &config.data_dir().join("rides"));
+        loaded(&mut screen, &config, &config.data_dir().join("rides"));
         assert_eq!(screen.rides(), 40);
         // The first frame is laid out with the foot of the page unmeasured — egui sizes a panel from the
         // height it had last frame — so the list asks for the frame that settles it instead of leaving the
@@ -1634,7 +1652,7 @@ mod tests {
             12_400.0,
         );
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &config.data_dir().join("rides"));
+        loaded(&mut screen, &config, &config.data_dir().join("rides"));
         // A narrow window, so the name column really is too small for the name.
         let (shapes, _) = frame_narrow(&mut screen, &config, 700.0);
 
@@ -1696,7 +1714,7 @@ mod tests {
     fn a_picked_row_rides_that_route_again() {
         let (config, built_in) = two_rides("again");
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &config.data_dir().join("rides"));
+        loaded(&mut screen, &config, &config.data_dir().join("rides"));
         let ctx = crate::ui::style::headless_context();
 
         // Nothing picked yet: `enter` on the first row, which is the newest ride.
@@ -1740,7 +1758,7 @@ mod tests {
         let (config, _) = two_rides("reload-place");
         let dir = config.data_dir().join("rides");
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &dir);
+        loaded(&mut screen, &config, &dir);
         assert_eq!(screen.rows.len(), 2);
 
         // A third ride arrives on disk: without keeping the place, the row under the marker becomes a
@@ -1775,7 +1793,7 @@ mod tests {
         let (config, _) = two_rides("delete-button");
         let dir = config.data_dir().join("rides");
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &dir);
+        loaded(&mut screen, &config, &dir);
         let ctx = crate::ui::style::headless_context();
         let units = Units::from_name(&config.ui.units);
 
@@ -1849,7 +1867,7 @@ mod tests {
         let (config, _) = two_rides("upload");
         let dir = config.data_dir().join("rides");
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &dir);
+        loaded(&mut screen, &config, &dir);
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let squares = buttons(&shapes);
@@ -1908,7 +1926,7 @@ mod tests {
         config.strava.enabled = false;
         let dir = config.data_dir().join("rides");
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &dir);
+        loaded(&mut screen, &config, &dir);
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let squares = buttons(&shapes);
@@ -1991,7 +2009,7 @@ mod tests {
         let (config, _) = two_rides("uploaded");
         let dir = config.data_dir().join("rides");
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &dir);
+        loaded(&mut screen, &config, &dir);
         // Strava has the newest ride.
         crate::history::mark_uploaded(
             &dir.join("ride-flat.meta.json"),
@@ -2095,7 +2113,7 @@ mod tests {
         let (config, _) = two_rides("buttons");
         let dir = config.data_dir().join("rides");
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &dir);
+        loaded(&mut screen, &config, &dir);
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let squares = buttons(&shapes);
@@ -2228,7 +2246,7 @@ mod tests {
         let dir = config.data_dir().join("rides");
         mark_simulated(&dir.join("ride-flat.meta.json"));
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &dir);
+        loaded(&mut screen, &config, &dir);
 
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
@@ -2415,7 +2433,7 @@ mod tests {
         let ctx = crate::ui::style::headless_context();
 
         let mut offered = HistoryScreen::new();
-        offered.load(&config, &dir);
+        loaded(&mut offered, &config, &dir);
         let (shapes, _) = frame(&ctx, &mut offered, &config, true, vec![]);
         // With the API upload on, the row carries upload, picture and delete — the manual square is the
         // fallback and stands only where that switch is off.
@@ -2438,7 +2456,7 @@ mod tests {
 
         config.strava.enabled = false;
         let mut bare = HistoryScreen::new();
-        bare.load(&config, &dir);
+        loaded(&mut bare, &config, &dir);
         let (shapes, _) = frame(&ctx, &mut bare, &config, true, vec![]);
         assert!(
             !texts(&shapes)
@@ -2479,7 +2497,7 @@ mod tests {
     fn the_mouse_picks_a_row_and_a_second_click_rides_it() {
         let (config, built_in) = two_rides("mouse");
         let mut screen = HistoryScreen::new();
-        screen.load(&config, &config.data_dir().join("rides"));
+        loaded(&mut screen, &config, &config.data_dir().join("rides"));
         let ctx = crate::ui::style::headless_context();
         let (shapes, _) = frame(&ctx, &mut screen, &config, true, vec![]);
         let rows = plates(&shapes);

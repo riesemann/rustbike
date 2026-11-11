@@ -768,7 +768,7 @@ mod tests {
         );
         let profile = crate::route::profile::ElevationProfile::from_route(
             &crate::training::route(
-                crate::training::PROFILES
+                crate::profiles::shipped()
                     .iter()
                     .find(|profile| profile.name.starts_with("Climb"))
                     .expect("the climb is built in"),
@@ -984,7 +984,7 @@ mod tests {
         let ctx = crate::ui::style::headless_context();
         let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(MIN_W, MIN_H));
         let profile = crate::route::profile::ElevationProfile::from_route(
-            &crate::training::route(&crate::training::PROFILES[0]),
+            &crate::training::route(&crate::profiles::shipped()[0]),
             &crate::config::Profile::default(),
         );
         let strip = ProfileStrip {

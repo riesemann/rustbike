@@ -654,7 +654,7 @@ mod tests {
     #[test]
     fn the_strip_draws_the_picture_and_no_labels() {
         let profile = profile_of(
-            crate::training::PROFILES
+            crate::profiles::shipped()
                 .iter()
                 .find(|profile| profile.name.starts_with("Climb"))
                 .expect("the climb is built in"),
@@ -770,8 +770,8 @@ mod tests {
     /// is one twelfth of the plot above the flat line.
     #[test]
     fn a_constant_gradient_runs_flat_and_at_its_own_height() {
-        let flat_profile = profile_of(&crate::training::PROFILES[0]); // "Flat 20 km": 1 % throughout
-        assert_eq!(crate::training::PROFILES[0].name, "Flat 20 km");
+        let flat_profile = profile_of(&crate::profiles::shipped()[0]); // "Flat 20 km": 1 % throughout
+        assert_eq!(crate::profiles::shipped()[0].name, "Flat 20 km");
         let drawn = draw(&flat_profile, View::Gradient);
 
         assert!(drawn.columns.len() > 100, "the columns are painted");
@@ -804,10 +804,14 @@ mod tests {
     /// which is what an axis scaled to each route's own grades could never show.
     #[test]
     fn five_percent_stands_five_times_as_high_as_one_percent() {
-        let one = draw(&profile_of(&crate::training::PROFILES[0]), View::Gradient);
+        let one = draw(&profile_of(&crate::profiles::shipped()[0]), View::Gradient);
         // "Climb 10 km" starts with 1 km at 1 %, then 8 km at 5 %.
-        let climb = draw(&profile_of(&crate::training::PROFILES[2]), View::Gradient);
-        assert_eq!(crate::training::PROFILES[2].name, "Climb 10 km");
+        let sessions = crate::profiles::shipped();
+        let climb_profile = sessions
+            .iter()
+            .find(|profile| profile.name == "Climb 10 km")
+            .expect("the climb is built in");
+        let climb = draw(&profile_of(climb_profile), View::Gradient);
 
         let one_rise = one.flat_y.unwrap() - one.columns[5].min.y;
         let steepest = climb
@@ -826,7 +830,7 @@ mod tests {
     /// whole height of the plot here.
     #[test]
     fn the_elevation_view_still_scales_to_its_own_route() {
-        let drawn = draw(&profile_of(&crate::training::PROFILES[0]), View::Elevation);
+        let drawn = draw(&profile_of(&crate::profiles::shipped()[0]), View::Elevation);
         let highest = drawn
             .columns
             .iter()
@@ -852,7 +856,7 @@ mod tests {
     #[test]
     fn the_reference_ride_is_a_ring_on_the_line() {
         let profile = profile_of(
-            crate::training::PROFILES
+            crate::profiles::shipped()
                 .iter()
                 .find(|p| p.name == "Flat 20 km")
                 .expect("the flat profile is built in"),
@@ -914,7 +918,7 @@ mod tests {
     /// be exactly the picture it was before the ghost existed.
     #[test]
     fn no_reference_ride_is_no_ring() {
-        let profile = profile_of(&crate::training::PROFILES[0]);
+        let profile = profile_of(&crate::profiles::shipped()[0]);
         for ghost_m in [None, Some(-5.0), Some(25_000.0)] {
             let drawn = draw_marks(
                 &profile,
@@ -938,7 +942,7 @@ mod tests {
     /// the distance bar draws on a line.
     #[test]
     fn the_ring_says_which_side_of_the_reference_ride_the_rider_is_on() {
-        let profile = profile_of(&crate::training::PROFILES[0]);
+        let profile = profile_of(&crate::profiles::shipped()[0]);
         let at = |ghost_m: f64| {
             draw_marks(
                 &profile,

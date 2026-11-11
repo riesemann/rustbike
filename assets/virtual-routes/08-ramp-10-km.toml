@@ -1,0 +1,5 @@
+# A virtual route: stretches of gradient and no place on a map.
+# km is kilometres, pct is percent of gradient.
+name = "Ramp 10 km"
+note = "3 km level, 3 km at 10 %, 4 km level"
+stretches = [{ km = 3.0, pct = 0.0 }, { km = 3.0, pct = 10.0 }, { km = 4.0, pct = 0.0 }]

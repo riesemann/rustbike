@@ -27,8 +27,9 @@ use egui::{Color32, RichText, Ui};
 use crate::ble::session::Session;
 use crate::config::{Config, Profile as ProfileConfig, Surface, SurfaceKind, SurfaceMode, View};
 use crate::library::Library;
+use crate::profiles::Profiles;
 use crate::ride::Resistance;
-use crate::training::{self, TrainingProfile};
+use crate::training::TrainingProfile;
 use crate::ui::connect::Connect;
 use crate::ui::dialog::{Dialog, DialogAction};
 use crate::ui::history::{HistoryAction, HistoryScreen, Picked};
@@ -44,8 +45,8 @@ pub enum StartAction {
     Quit,
     /// Ride this file with this resistance.
     Ride(PathBuf, Resistance),
-    /// Ride a built-in training profile with this resistance.
-    Profile(&'static TrainingProfile, Resistance),
+    /// Ride a training session (a built-in one, or one the rider designed) with this resistance.
+    Profile(TrainingProfile, Resistance),
     /// Give the Strava worker this job.
     ///
     /// The screen does not upload anything itself, and that is not a detail: the worker belongs to the app
@@ -106,8 +107,11 @@ pub struct Hardware {
 /// anything: the ride begins on the home screen, on the one amber button, and asks first.
 #[derive(Debug, Clone, PartialEq)]
 enum Choice {
-    /// A built-in session: it owns its route, so nothing about it can go missing.
-    Profile(&'static TrainingProfile),
+    /// A training session — a built-in one or one the rider designed. It carries its own stretches, so
+    /// nothing about it can go missing; it is a copy rather than a reference because the book it came
+    /// from can be reloaded and written to, and a route picked before that must not change under the
+    /// rider (see [`crate::profiles::Profiles`]).
+    Profile(TrainingProfile),
     /// One of the rider's own files, by its place in the library. An index rather than the path, so a
     /// file that was replaced under the choice is caught by [`StartScreen::start`] instead of being
     /// ridden as something else.
@@ -139,7 +143,7 @@ fn profile_line(profile: &TrainingProfile) -> String {
     format!(
         "{}  -  {}",
         route_summary(
-            profile.name,
+            &profile.name,
             Some(profile.distance_m()),
             Some(profile.gain_m())
         ),
@@ -188,6 +192,12 @@ enum Ask {
 /// The start screen's state.
 pub struct StartScreen {
     library: Library,
+    /// The training sessions the virtual-route picker lists: the built-in ones and the rider's own.
+    ///
+    /// It lives here for the same reason the library does — this screen is where routes are listed, and a
+    /// ride is handed its route rather than reading a list — and it is loaded **once**, so a file edited
+    /// by hand is one `reload` away instead of a question per frame.
+    profiles: Profiles,
     /// Which list of routes is in the place of the home screen, if either is. `None` — with no
     /// settings page and no ride list open — is the home screen itself, so "which page is up" is
     /// read off these three fields instead of being kept beside them where it could disagree.
@@ -289,11 +299,12 @@ impl StartScreen {
         surface_override: Option<SurfaceKind>,
     ) -> Self {
         let library = Library::load(&config.data_dir().join("routes"), &config.profile);
+        let profiles = Profiles::load(config);
         let difficulty = difficulty_override.unwrap_or(config.difficulty.scale);
         // The picker opens on the first route that can actually be ridden. Read here rather than in
         // the picker, so a fresh screen never lands on a row it cannot ride.
         let file_cursor = library.first_usable().unwrap_or(0);
-        Self {
+        let mut screen = Self {
             session: None,
             connect: None,
             remote: None,
@@ -313,6 +324,7 @@ impl StartScreen {
             profile_cursor: 0,
             file_cursor,
             library,
+            profiles,
             surface: config.surface,
             // `--surface` pins one for this run; otherwise the config's is preselected
             // and the screen is free to change it.
@@ -333,7 +345,14 @@ impl StartScreen {
             // Not uploaded yet: the first frame that draws the home screen does it, and the label it is
             // drawn *instead of* is only there for a picture that will not decode.
             logo: None,
+        };
+        // A profiles file with a typo in it is said once, in the foot, where a fault is written — the
+        // built-in sessions still work, and a rider who wrote the file wants to know why one route is
+        // missing rather than finding it gone without a word.
+        for problem in screen.profiles.problems().to_vec() {
+            screen.complain(problem);
         }
+        screen
     }
 
     /// The surface this ride will be on.
@@ -760,7 +779,7 @@ impl StartScreen {
     fn open_history(&mut self) {
         let mut history = HistoryScreen::new();
         let dir = self.config.data_dir().join("rides");
-        history.load(&self.config, &dir);
+        history.load(&self.config, &dir, &self.profiles);
         match history.failed().map(str::to_string) {
             Some(err) => self.complain(format!("cannot read the history: {err}")),
             None => println!("history: {} ride(s) in {}", history.rides(), dir.display()),
@@ -1116,7 +1135,7 @@ impl StartScreen {
     fn picker_len(&self, kind: Kind) -> usize {
         match kind {
             Kind::Real => self.library.routes.len(),
-            Kind::Virtual => training::PROFILES.len(),
+            Kind::Virtual => self.profiles.len(),
         }
     }
 
@@ -1160,8 +1179,17 @@ impl StartScreen {
     /// the top every frame, and "the picker opens on something rideable" is one line to check.
     fn open_picker(&mut self, kind: Kind) {
         match kind {
-            Kind::Real => self.file_cursor = self.library.first_usable().unwrap_or(0),
-            Kind::Virtual => self.profile_cursor = 0,
+            Kind::Real => {
+                // The list **is** the folder, so opening it is a read: a route file dropped in while the
+                // app ran is a row without a restart.
+                self.library = Library::load(&self.library.dir.clone(), &self.profile_cfg);
+                self.file_cursor = self.library.first_usable().unwrap_or(0);
+            }
+            Kind::Virtual => {
+                // Same rule for the sessions, and the reason the folder replaced one file read at start-up.
+                self.profiles.reload();
+                self.profile_cursor = 0;
+            }
         }
         self.picker = Some(kind);
     }
@@ -1173,11 +1201,20 @@ impl StartScreen {
     fn choose(&mut self, kind: Kind) {
         let row = self.cursor(kind);
         let picked = match kind {
-            Kind::Virtual => training::PROFILES.get(row).map(Choice::Profile),
-            Kind::Real => self.file_at(row).map(|_| Choice::Library(row)),
+            // A file that cannot be read is a row like any other, so picking it has to *say* why instead of
+            // doing nothing: the row's own reason, which is the file's name and what is wrong with it.
+            Kind::Virtual => self.profiles.get(row).map(|route| match route.session() {
+                Some(session) => Ok(Choice::Profile(session.clone())),
+                None => Err(route
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| format!("{} cannot be read", route.name))),
+            }),
+            Kind::Real => self.file_at(row).map(|_| Ok(Choice::Library(row))),
         };
         match picked {
-            Some(choice) => self.take_route(choice),
+            Some(Ok(choice)) => self.take_route(choice),
+            Some(Err(reason)) => self.complain(reason),
             None => self.complain(format!(
                 "nothing to choose: no {} yet",
                 match kind {
@@ -2169,19 +2206,39 @@ impl StartScreen {
             }
         };
         let rows = match kind {
-            Kind::Virtual => training::PROFILES
+            Kind::Virtual => self
+                .profiles
                 .iter()
-                .map(|profile| PickerRow {
-                    cells: vec![
-                        profile.name.to_string(),
-                        units.format_distance(profile.distance_m()),
-                        units.format_elevation(profile.gain_m()),
-                    ],
-                    picture: crate::ui::profile::preview_grades(profile.distance_m(), |distance| {
-                        profile.grade_at(distance)
-                    }),
-                    fault: None,
-                    hint: Some(profile.note.to_string()),
+                .map(|route| {
+                    // A file that cannot be read says so in the column the numbers would have started in,
+                    // and carries its reason as the fault — the same rule the library follows.
+                    let session = route.session();
+                    let cells = match session {
+                        Some(session) => vec![
+                            route.name.clone(),
+                            units.format_distance(session.distance_m()),
+                            units.format_elevation(session.gain_m()),
+                        ],
+                        None => vec![route.name.clone(), "unreadable".to_string(), String::new()],
+                    };
+                    PickerRow {
+                        cells,
+                        picture: session.map_or_else(Vec::new, |session| {
+                            crate::ui::profile::preview_grades(session.distance_m(), |distance| {
+                                session.grade_at(distance)
+                            })
+                        }),
+                        fault: route.error.clone(),
+                        hint: match (&route.error, session) {
+                            (Some(reason), _) => Some(reason.clone()),
+                            (None, Some(session)) if !session.note.is_empty() => {
+                                Some(session.note.clone())
+                            }
+                            // A file with nothing to say about itself says where it is instead: the one
+                            // thing a rider who wants to change it needs.
+                            _ => Some(route.path.display().to_string()),
+                        },
+                    }
                 })
                 .collect(),
             Kind::Real => {
@@ -2632,7 +2689,7 @@ mod tests {
         screen.with_ble(Some(25.0), None);
         // A picked route: the one amber button of the screen is the ride this is all about, and it is only
         // enabled once there is something to ride.
-        screen.choice = Some(Choice::Profile(&training::PROFILES[0]));
+        screen.choice = Some(Choice::Profile(crate::profiles::shipped()[0].clone()));
         let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -2815,10 +2872,10 @@ mod tests {
         );
 
         // Picked: white, and the triangle sits to the left of the text.
-        screen.choice = Some(Choice::Profile(&training::PROFILES[2]));
+        screen.choice = Some(Choice::Profile(crate::profiles::shipped()[2].clone()));
         let _ = frame(&mut screen);
         let (output, tone) = frame(&mut screen);
-        let (x, colour) = summary(&output, training::PROFILES[2].name);
+        let (x, colour) = summary(&output, &crate::profiles::shipped()[2].name);
         assert_eq!(colour, egui::Color32::WHITE, "the picked route is white");
         let marker = markers(&output, tone);
         assert_eq!(marker.len(), 1, "one marker: {marker:?}");
@@ -2923,7 +2980,7 @@ mod tests {
 
         // The numbers are one column each: every distance ends on the same right edge.
         let mut edges: Vec<f32> = Vec::new();
-        for profile in crate::training::PROFILES {
+        for profile in crate::profiles::shipped() {
             let units = crate::units::Units::from_name(&config.ui.units);
             let distance = units.format_distance(profile.distance_m());
             let (_, x, _, colour, width) = *all
@@ -2952,7 +3009,7 @@ mod tests {
             })
             .collect();
         plates.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
-        assert_eq!(plates.len(), crate::training::PROFILES.len());
+        assert_eq!(plates.len(), crate::profiles::shipped().len());
         assert!(
             (plates[0].left() - margin - crate::ui::table::ROW_PAD_X).abs() < 1.0,
             "the picture column starts at the page margin {margin} plus the row's own inset, not at {:.1}",
@@ -2960,7 +3017,7 @@ mod tests {
         );
         let first_name = all
             .iter()
-            .find(|(text, ..)| text.starts_with(crate::training::PROFILES[0].name))
+            .find(|(text, ..)| text.starts_with(crate::profiles::shipped()[0].name.as_str()))
             .expect("the first session's name");
         assert!(
             first_name.1 >= plates[0].right(),
@@ -3186,7 +3243,7 @@ mod tests {
         plates.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
         assert_eq!(
             plates.len(),
-            crate::training::PROFILES.len(),
+            crate::profiles::shipped().len(),
             "one picture per profile: {plates:?}"
         );
         for plate in &plates {
@@ -3210,7 +3267,7 @@ mod tests {
         };
 
         // The first profile: its name begins to the right of its own picture.
-        let (flat_x, row_pt) = row_of(crate::training::PROFILES[0].name);
+        let (flat_x, row_pt) = row_of(&crate::profiles::shipped()[0].name);
         assert!(
             flat_x >= plates[0].right(),
             "the name starts at {flat_x:.1}, its picture ends at {:.1}",
@@ -3241,7 +3298,7 @@ mod tests {
             (((bar.center().x - plate.left()) / (plate.width() / 4.0)) as usize).min(3)
         };
 
-        let ramp = crate::training::PROFILES
+        let ramp = crate::profiles::shipped()
             .iter()
             .position(|profile| profile.name.starts_with("Ramp"))
             .expect("the ramp is built in");
@@ -3262,7 +3319,7 @@ mod tests {
             "the 10 % stretch fills the picture: {ramp_bars:?}"
         );
 
-        let flat = crate::training::PROFILES
+        let flat = crate::profiles::shipped()
             .iter()
             .position(|profile| profile.name.starts_with("Flat"))
             .expect("the flat session is built in");
@@ -3305,7 +3362,7 @@ mod tests {
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         // Real hardware, nothing in yet.
         screen.with_ble(None, None);
-        screen.take_route(Choice::Profile(&training::PROFILES[0]));
+        screen.take_route(Choice::Profile(crate::profiles::shipped()[0].clone()));
 
         let ctx = crate::ui::style::headless_context();
         let frame = |screen: &mut StartScreen| {
@@ -3452,7 +3509,7 @@ mod tests {
             "the panel stands there before anything is connected, saying there is nothing yet"
         );
 
-        screen.take_route(Choice::Profile(&training::PROFILES[0]));
+        screen.take_route(Choice::Profile(crate::profiles::shipped()[0].clone()));
         assert!(
             screen.session.is_none(),
             "picking a route does not wake the radio: that is the Connect button's job"
@@ -3540,7 +3597,7 @@ mod tests {
         let (config, config_path, _library, _shelf) = scratch("connection");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         screen.with_ble(Some(25.0), None);
-        screen.take_route(Choice::Profile(&training::PROFILES[0]));
+        screen.take_route(Choice::Profile(crate::profiles::shipped()[0].clone()));
 
         let connect = screen
             .connect
@@ -4965,7 +5022,10 @@ mod tests {
         std::fs::write(library.join("loop.gpx"), gpx("Loop")).unwrap();
         let mut screen = StartScreen::new(&config, &config_path, None, None);
 
-        assert_eq!(screen.picker_len(Kind::Virtual), training::PROFILES.len());
+        assert_eq!(
+            screen.picker_len(Kind::Virtual),
+            crate::profiles::shipped().len()
+        );
         assert_eq!(screen.picker_len(Kind::Real), 1, "the one file is there");
 
         screen.open_picker(Kind::Virtual);
@@ -4974,7 +5034,7 @@ mod tests {
         screen.choose(Kind::Virtual);
         assert_eq!(
             screen.choice,
-            Some(Choice::Profile(&training::PROFILES[0])),
+            Some(Choice::Profile(crate::profiles::shipped()[0].clone())),
             "a virtual pick is a session"
         );
         assert!(screen.picker.is_none(), "and it goes back home with it");
@@ -5022,11 +5082,14 @@ mod tests {
         // `v` opens the sessions, `enter` takes the first one and comes back home.
         screen.open_picker(Kind::Virtual);
         screen.choose(Kind::Virtual);
-        assert_eq!(screen.choice, Some(Choice::Profile(&training::PROFILES[0])));
+        assert_eq!(
+            screen.choice,
+            Some(Choice::Profile(crate::profiles::shipped()[0].clone()))
+        );
 
         match screen.start() {
             StartAction::Profile(profile, resistance) => {
-                assert_eq!(profile.name, training::PROFILES[0].name);
+                assert_eq!(profile.name, crate::profiles::shipped()[0].name);
                 assert!((resistance.surface_pct - 1.2).abs() < 1e-9);
             }
             other => panic!("expected a profile ride, got {other:?}"),
@@ -5126,7 +5189,7 @@ mod tests {
         assert_eq!(screen.picker, None, "enter takes the row and goes home");
         assert_eq!(
             screen.choice,
-            Some(Choice::Profile(&training::PROFILES[0])),
+            Some(Choice::Profile(crate::profiles::shipped()[0].clone())),
             "the first session is what was taken"
         );
 
@@ -5137,7 +5200,7 @@ mod tests {
         let (action, _) = frame(&mut screen, key(egui::Key::Enter));
         match action {
             StartAction::Profile(profile, resistance) => {
-                assert_eq!(profile.name, training::PROFILES[0].name);
+                assert_eq!(profile.name, crate::profiles::shipped()[0].name);
                 assert!((resistance.surface_pct - 1.2).abs() < 1e-9);
             }
             other => panic!("expected the profile ride that was picked, got {other:?}"),
@@ -5461,7 +5524,11 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(rows.len(), training::PROFILES.len(), "one per session");
+        assert_eq!(
+            rows.len(),
+            crate::profiles::shipped().len(),
+            "one per session"
+        );
 
         // A click is a click, two of them are the answer `enter` would have given.
         let at = rows[1].center();
@@ -5487,7 +5554,7 @@ mod tests {
         let _ = frame(&mut screen, click(false));
         assert_eq!(
             screen.choice,
-            Some(Choice::Profile(&training::PROFILES[1])),
+            Some(Choice::Profile(crate::profiles::shipped()[1].clone())),
             "the second click takes the row, the way enter does"
         );
         assert_eq!(screen.picker, None, "and the screen is back home with it");
@@ -5495,7 +5562,10 @@ mod tests {
         let (_, output) = frame(&mut screen, vec![]);
         assert!(
             output.shapes.iter().any(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) => text.galley.text().contains(training::PROFILES[1].name),
+                egui::Shape::Text(text) => text
+                    .galley
+                    .text()
+                    .contains(crate::profiles::shipped()[1].name.as_str()),
                 _ => false,
             }),
             "the home screen names what was picked"
@@ -5642,6 +5712,105 @@ mod tests {
         assert!(
             plates >= 2,
             "the two chosen choices have to be plated like a chosen switch: {plates} plates"
+        );
+    }
+
+    /// A route file dropped into the folder is a row of the virtual-route list, beside the shipped ones,
+    /// and picking it hands it over like any other route. The list **is** the folder, read where it is
+    /// drawn — that is the reason the folder replaced one file read at start-up.
+    #[test]
+    fn a_file_dropped_into_the_folder_is_a_row_of_the_picker() {
+        let (config, config_path, _library, _shelf) = scratch("dropped-route");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        // The first start wrote the shipped routes; the rider now puts one of their own beside them.
+        std::fs::write(
+            screen.profiles.dir().join("09-evening-12-km.toml"),
+            "name = \"Evening 12 km\"\n\
+             stretches = [{ km = 3.0, pct = 1.0 }, { km = 1.0, pct = 3.0 }]\n",
+        )
+        .expect("a route file of the rider's own");
+
+        screen.open_picker(Kind::Virtual);
+        assert_eq!(
+            screen.picker_len(Kind::Virtual),
+            crate::profiles::shipped().len() + 1,
+            "opening the list reads the folder: the dropped file is a row"
+        );
+
+        let (_columns, rows) = screen.picker_table(Kind::Virtual);
+        let last = rows
+            .last()
+            .expect("a row for the route that was dropped in");
+        assert_eq!(last.cells[0], "Evening 12 km");
+        assert_eq!(last.cells[1], "4.00 km");
+        assert_eq!(last.cells[2], "60 m");
+        assert!(last.fault.is_none(), "a route that reads is not a fault");
+
+        // Picking it hands the route over — a copy of it, so that the file can change afterwards.
+        screen.profile_cursor = screen.picker_len(Kind::Virtual) - 1;
+        screen.choose(Kind::Virtual);
+        match &screen.choice {
+            Some(Choice::Profile(profile)) => {
+                assert_eq!(profile.name, "Evening 12 km");
+                assert_eq!(profile.stretches.len(), 2);
+                assert_eq!(profile.distance_m(), 4_000.0);
+            }
+            other => panic!("expected the dropped route, got {other:?}"),
+        }
+    }
+
+    /// A route file that cannot be read is **a row that says why**, and picking it says it again instead of
+    /// doing nothing. The shipped routes are unaffected, and the foot of the screen stays quiet: the file's
+    /// own row is where its fault belongs.
+    #[test]
+    fn a_broken_route_file_is_a_row_that_says_why() {
+        let (config, config_path, _library, _shelf) = scratch("broken-route");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        std::fs::write(
+            screen.profiles.dir().join("09-half-a.toml"),
+            "name = \"Half a\n",
+        )
+        .expect("a broken file");
+
+        screen.open_picker(Kind::Virtual);
+        assert_eq!(
+            screen.picker_len(Kind::Virtual),
+            crate::profiles::shipped().len() + 1,
+            "a broken file is a row, not a silence"
+        );
+
+        let (_columns, rows) = screen.picker_table(Kind::Virtual);
+        let last = rows.last().expect("the row of the broken file");
+        assert_eq!(last.cells[0], "half a", "the file's own name suggests it");
+        assert_eq!(last.cells[1], "unreadable");
+        assert!(
+            last.fault
+                .as_deref()
+                .unwrap_or("")
+                .contains("09-half-a.toml"),
+            "the row names the file: {:?}",
+            last.fault
+        );
+
+        screen.profile_cursor = screen.picker_len(Kind::Virtual) - 1;
+        screen.choose(Kind::Virtual);
+        assert!(
+            screen.choice.is_none(),
+            "a file that cannot be read is not a route"
+        );
+        assert!(
+            screen
+                .status
+                .as_deref()
+                .unwrap_or("")
+                .contains("09-half-a.toml"),
+            "picking it says why: {:?}",
+            screen.status
+        );
+        assert!(
+            screen.profiles.problems().is_empty(),
+            "the folder is fine; the file is not: {:?}",
+            screen.profiles.problems()
         );
     }
 }

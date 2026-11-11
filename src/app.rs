@@ -679,6 +679,10 @@ enum Ask {
 
 pub struct RustbikeApp {
     config: Config,
+    /// The training sessions, for the ride view's own list of the archive: a ride on one of them is drawn
+    /// from the session's definition, and a session the rider designed lives in a file rather than in the
+    /// code. Read once, when a ride begins — which is after any edit to that file.
+    profiles: crate::profiles::Profiles,
     route: Route,
     profile: ElevationProfile,
     climbs: ClimbList,
@@ -1005,7 +1009,9 @@ impl RustbikeApp {
         let gear_neutral = session
             .as_ref()
             .map_or(config.shifting.default_gear, |session| session.gear());
+        let profiles = crate::profiles::Profiles::load(&config);
         let mut app = Self {
+            profiles,
             arcade_horizon: crate::ui::arcade::Horizon::default(),
             arcade_sun_deg: None,
             minimap,
@@ -2387,7 +2393,7 @@ impl RustbikeApp {
         }
         self.history_open = true;
         let dir = self.config.rides_dir();
-        self.history.load(&self.config, &dir);
+        self.history.load(&self.config, &dir, &self.profiles);
         match self.history.failed().map(str::to_string) {
             Some(err) => {
                 let text = format!("cannot read the history: {err}");
@@ -3707,7 +3713,7 @@ impl Root {
 
     /// Start a built-in training profile: the same ride as a file gives, with its route generated
     /// from the stretches instead of read from a track.
-    fn begin_profile(&mut self, profile: &'static crate::training::TrainingProfile) {
+    fn begin_profile(&mut self, profile: &crate::training::TrainingProfile) {
         println!(
             "ride: {} (training profile, {:.1} km, +{:.0} m)",
             profile.name,
@@ -3832,7 +3838,7 @@ impl eframe::App for Root {
             }
             crate::ui::start::StartAction::Ride(path, _resistance) => self.begin(path),
             crate::ui::start::StartAction::Profile(profile, _resistance) => {
-                self.begin_profile(profile)
+                self.begin_profile(&profile)
             }
             crate::ui::start::StartAction::Strava(job) => self.start_strava(job),
         }
@@ -4056,7 +4062,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
         app.engine.start();
 
@@ -4096,7 +4102,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
         app.engine.start();
 
@@ -4130,7 +4136,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let app = root.ride.take().expect("the ride is up");
 
         let inputs = app.ride_inputs();
@@ -4286,7 +4292,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
         assert_eq!(app.engine.state(), RideState::Running);
 
@@ -4328,7 +4334,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
         assert!(
             !app.live(),
@@ -4362,7 +4368,7 @@ mod tests {
     /// the stretches, so there is no file to read and nothing that can be unreadable.
     #[test]
     fn a_training_profile_starts_a_ride() {
-        for profile in crate::training::PROFILES {
+        for profile in crate::profiles::shipped() {
             let mut root = Root::new(
                 test_config(&format!(
                     "training-{}",
@@ -4375,13 +4381,13 @@ mod tests {
             );
             assert!(root.ride.is_none(), "the start screen is up");
 
-            root.begin_profile(profile);
+            root.begin_profile(&profile);
 
             let ride = root
                 .ride
                 .as_ref()
                 .unwrap_or_else(|| panic!("{} did not start a ride", profile.name));
-            assert_eq!(ride.route_name.as_deref(), Some(profile.name));
+            assert_eq!(ride.route_name.as_deref(), Some(profile.name.as_str()));
             assert!(
                 ride.profile_ride,
                 "{} has no place, so the ride view draws the distance bar",
@@ -4583,7 +4589,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let app = root.ride.take().expect("the ride is up");
         let state_now = app.engine.state();
         let word = state_word(state_now).to_string();
@@ -5184,7 +5190,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
         let ctx = crate::ui::style::headless_context();
@@ -5249,7 +5255,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut stuck = root.ride.take().expect("the ride is up");
         let ctx = crate::ui::style::headless_context();
         let _ = ride_frame(&ctx, big, &mut stuck);
@@ -5279,7 +5285,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
         let ctx = crate::ui::style::headless_context();
@@ -5383,7 +5389,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut plain = root.ride.take().expect("the ride is up");
         let ctx = crate::ui::style::headless_context();
         let plain_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 720.0));
@@ -5420,7 +5426,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
         let ctx = crate::ui::style::headless_context();
@@ -5518,7 +5524,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
         let ctx = crate::ui::style::headless_context();
         let big = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1272.0, 688.0));
@@ -5619,7 +5625,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
         assert!(app.overlay, "the ride starts in the HUD");
 
@@ -5669,7 +5675,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
         assert!(!app.overlay);
 
@@ -5708,7 +5714,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
         assert!(app.dialog.is_none(), "a ride that is running is not news");
 
@@ -5793,7 +5799,7 @@ mod tests {
             "the size it starts on"
         );
 
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut ride = root.ride.take().expect("the ride is up");
         // The rider resizes the HUD while riding: the ride view writes that into *its* copy.
         ride.config.ui.overlay_width = 700.0;
@@ -5818,7 +5824,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
         let ctx = crate::ui::style::headless_context();
@@ -5872,7 +5878,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
         let ctx = crate::ui::style::headless_context();
@@ -6008,7 +6014,7 @@ mod tests {
         // A route that runs straight ahead needs no bend drawn, and a built-in session's generated line is
         // exactly that: every datum stays on the centre line.
         let mut root = Root::new(test_config("ride-arcade-straight"), Options::default());
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut straight_ride = root.ride.take().expect("the ride is up");
         let (_, _, course) = straight_ride.arcade_camera();
         assert!(
@@ -6032,7 +6038,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
         let ctx = crate::ui::style::headless_context();
@@ -6100,7 +6106,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
         let total_m = app.profile.total_distance_m;
         let color = route_color(&app);
@@ -6187,7 +6193,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
         app.engine.tick(
             1.0,
@@ -6249,7 +6255,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
         app.dialog = Some((Dialog::notice("Something to read", ""), Ask::Nothing));
 
@@ -6302,7 +6308,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
 
         let ctx = crate::ui::style::headless_context();
@@ -6377,7 +6383,7 @@ mod tests {
                 ..Options::default()
             },
         );
-        root.begin_profile(&crate::training::PROFILES[0]);
+        root.begin_profile(&crate::profiles::shipped()[0]);
         let mut app = root.ride.take().expect("the ride is up");
         let configured = app.config.map.panel_height;
 

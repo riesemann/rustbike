@@ -18,6 +18,7 @@ pub mod input;
 pub mod library;
 pub mod mqtt;
 pub mod pick;
+pub mod profiles;
 pub mod record;
 pub mod ride;
 pub mod route;

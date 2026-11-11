@@ -1,5 +1,9 @@
 //! Training profiles: routes that are not places but shapes.
 //!
+//! What a session *is* — a name and a list of stretches — is defined here; **where** the sessions come from
+//! is not. They are files in `<data_dir>/virtual-routes/` (see [`crate::profiles`]), eight of them shipped
+//! with the app; this module only knows how to turn such a definition into a route.
+//!
 //! A profile is a list of stretches — this far, at this gradient — laid out along a straight line.
 //! It gives a ride everything a route gives it: a distance, a gradient at every point, climbs to
 //! announce, and a name for the history and the TCX file. What it does not give it is a place: the
@@ -29,23 +33,14 @@ pub struct Stretch {
     pub grade_pct: f64,
 }
 
-impl Stretch {
-    const fn new(distance_m: f64, grade_pct: f64) -> Self {
-        Self {
-            distance_m,
-            grade_pct,
-        }
-    }
-}
-
-/// One of the built-in sessions.
+/// One of the built-in sessions, or one the rider designed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrainingProfile {
     /// What the history, the TCX file and the log call this ride.
-    pub name: &'static str,
+    pub name: String,
     /// One line for the start screen: what the session is.
-    pub note: &'static str,
-    pub stretches: &'static [Stretch],
+    pub note: String,
+    pub stretches: Vec<Stretch>,
 }
 
 impl TrainingProfile {
@@ -88,104 +83,6 @@ impl TrainingProfile {
     }
 }
 
-/// The built-in sessions, easiest first: what a rider wants behind a video is a gradient that holds
-/// still, so the first one is flat and the intervals are somewhere to go when that is too easy — and
-/// the last one is the steepest thing on the list.
-pub const PROFILES: &[TrainingProfile] = &[
-    TrainingProfile {
-        name: "Flat 20 km",
-        note: "20 km at 1 % - one gradient, no shifting",
-        stretches: &[Stretch::new(20_000.0, 1.0)],
-    },
-    TrainingProfile {
-        name: "Rolling 40 km",
-        note: "10 x (3 km at 0.5 % + 1 km at 2.5 %)",
-        stretches: &[
-            Stretch::new(3_000.0, 0.5),
-            Stretch::new(1_000.0, 2.5),
-            Stretch::new(3_000.0, 0.5),
-            Stretch::new(1_000.0, 2.5),
-            Stretch::new(3_000.0, 0.5),
-            Stretch::new(1_000.0, 2.5),
-            Stretch::new(3_000.0, 0.5),
-            Stretch::new(1_000.0, 2.5),
-            Stretch::new(3_000.0, 0.5),
-            Stretch::new(1_000.0, 2.5),
-            Stretch::new(3_000.0, 0.5),
-            Stretch::new(1_000.0, 2.5),
-            Stretch::new(3_000.0, 0.5),
-            Stretch::new(1_000.0, 2.5),
-            Stretch::new(3_000.0, 0.5),
-            Stretch::new(1_000.0, 2.5),
-            Stretch::new(3_000.0, 0.5),
-            Stretch::new(1_000.0, 2.5),
-            Stretch::new(3_000.0, 0.5),
-            Stretch::new(1_000.0, 2.5),
-        ],
-    },
-    TrainingProfile {
-        name: "Climb 10 km",
-        note: "1 km at 1 %, 8 km at 5 %, 1 km at 1 %",
-        stretches: &[
-            Stretch::new(1_000.0, 1.0),
-            Stretch::new(8_000.0, 5.0),
-            Stretch::new(1_000.0, 1.0),
-        ],
-    },
-    TrainingProfile {
-        name: "Intervals 3 x 2 km",
-        note: "5 km at 1 %, then 3 x (2 km at 5 % / 2 km at 1 %), 4 km at 1 % out",
-        stretches: &[
-            Stretch::new(5_000.0, 1.0),
-            Stretch::new(2_000.0, 5.0),
-            Stretch::new(2_000.0, 1.0),
-            Stretch::new(2_000.0, 5.0),
-            Stretch::new(2_000.0, 1.0),
-            Stretch::new(2_000.0, 5.0),
-            Stretch::new(2_000.0, 1.0),
-            Stretch::new(4_000.0, 1.0),
-        ],
-    },
-    TrainingProfile {
-        name: "Two Climbs 10 km",
-        note: "3 km at 1 %, 1 km at 5 %, 2 km at 1 %, 2 km at 6 %, 2 km at 1 %",
-        stretches: &[
-            Stretch::new(3_000.0, 1.0),
-            Stretch::new(1_000.0, 5.0),
-            Stretch::new(2_000.0, 1.0),
-            Stretch::new(2_000.0, 6.0),
-            Stretch::new(2_000.0, 1.0),
-        ],
-    },
-    TrainingProfile {
-        name: "Ramp 10 km",
-        note: "3 km level, 3 km at 10 %, 4 km level",
-        stretches: &[
-            Stretch::new(3_000.0, 0.0),
-            Stretch::new(3_000.0, 10.0),
-            Stretch::new(4_000.0, 0.0),
-        ],
-    },
-];
-
-/// The route id every built-in session has, paired with the session itself.
-///
-/// A ride's sidecar carries the route's id and nothing else about the route, so this is how a ride in the
-/// history list is recognised as having been on one of these — and drawn from the same definition the
-/// start screen's list draws from, rather than from a shape read back out of a file.
-pub fn profiles_by_route_id(
-    profile: &crate::config::Profile,
-) -> Vec<(String, &'static TrainingProfile)> {
-    PROFILES
-        .iter()
-        .map(|built_in| {
-            let elevation =
-                crate::route::profile::ElevationProfile::from_route(&route(built_in), profile);
-            (crate::record::route_id(&elevation), built_in)
-        })
-        .collect()
-}
-
 /// Build the route a profile describes: a straight line east of [`ORIGIN`], its elevation the sum
 /// of the stretches it has ridden so far.
 pub fn route(profile: &TrainingProfile) -> Route {
@@ -213,7 +110,7 @@ pub fn route(profile: &TrainingProfile) -> Route {
 fn point(profile: &TrainingProfile, distance_m: f64, metres_per_degree_lon: f64) -> Point {
     let mut elevation = START_ELEVATION_M;
     let mut left = distance_m;
-    for stretch in profile.stretches {
+    for stretch in &profile.stretches {
         let part = left.min(stretch.distance_m);
         elevation += part * stretch.grade_pct / 100.0;
         left -= part;
@@ -255,8 +152,8 @@ mod tests {
     /// a line about it, a distance, and gradients that are gradients.
     #[test]
     fn every_profile_says_what_it_is() {
-        assert!(!PROFILES.is_empty());
-        for profile in PROFILES {
+        assert!(!crate::profiles::shipped().is_empty());
+        for profile in crate::profiles::shipped() {
             assert!(!profile.name.is_empty(), "a profile needs a name");
             assert!(!profile.note.is_empty(), "{} has no note", profile.name);
             assert!(!profile.stretches.is_empty(), "{} is empty", profile.name);
@@ -265,7 +162,7 @@ mod tests {
                 "{} is shorter than a session",
                 profile.name
             );
-            for stretch in profile.stretches {
+            for stretch in &profile.stretches {
                 assert!(
                     stretch.distance_m > 0.0,
                     "{} has a stretch of nothing",
@@ -285,7 +182,8 @@ mod tests {
     /// summary will report.
     #[test]
     fn the_stretches_add_up_to_the_distance_and_the_climb() {
-        let intervals = PROFILES
+        let all = crate::profiles::shipped();
+        let intervals = all
             .iter()
             .find(|profile| profile.name.starts_with("Intervals"))
             .expect("the interval session is built in");
@@ -303,7 +201,8 @@ mod tests {
     /// end, where a route is still asked what it is doing.
     #[test]
     fn the_gradient_comes_from_the_stretch_the_distance_falls_in() {
-        let climb = PROFILES
+        let all = crate::profiles::shipped();
+        let climb = all
             .iter()
             .find(|profile| profile.name.starts_with("Climb"))
             .expect("the climb is built in");
@@ -324,14 +223,14 @@ mod tests {
         let id = |profile: &TrainingProfile| {
             crate::record::route_id(&ElevationProfile::from_route(&route(profile), &config))
         };
-        for profile in PROFILES {
+        for profile in &crate::profiles::shipped() {
             let first = id(profile);
             let again = id(profile);
             assert_eq!(first, again, "{} changed its id", profile.name);
             assert!(!first.is_empty());
         }
         // And two profiles are two routes.
-        for pair in PROFILES.windows(2) {
+        for pair in crate::profiles::shipped().windows(2) {
             assert_ne!(
                 id(&pair[0]),
                 id(&pair[1]),
@@ -347,7 +246,8 @@ mod tests {
     /// it lasts, where it ends and what it climbs to, one assertion each.
     #[test]
     fn the_ramp_is_level_to_km_three_then_ten_percent_for_three_kilometres() {
-        let ramp = PROFILES
+        let all = crate::profiles::shipped();
+        let ramp = all
             .iter()
             .find(|profile| profile.name.starts_with("Ramp"))
             .expect("the ramp is built in");
@@ -371,9 +271,10 @@ mod tests {
     /// and the climb they add up to.
     #[test]
     fn the_two_climbs_are_his_five_stretches_in_order() {
-        let two = PROFILES
+        let all = crate::profiles::shipped();
+        let two = all
             .iter()
-            .find(|profile| profile.name.starts_with("Two Climbs"))
+            .find(|profile| profile.name == "Two Climbs 10 km")
             .expect("the two-climb session is built in");
 
         assert_eq!(two.distance_m(), 10_000.0, "a 10 km session");
@@ -395,12 +296,108 @@ mod tests {
         );
     }
 
+    /// The gentler sibling he asked for: 20 km, two climbs no steeper than 4 %, and the harder one
+    /// **first** — a session that asks its most of a fresh pair of legs instead of saving it for the
+    /// last kilometres. (The 10 km one runs 5 % and then 6 %, which is the way round he did not want.)
+    #[test]
+    fn the_gentler_two_climbs_are_twenty_kilometres_and_harder_first() {
+        let all = crate::profiles::shipped();
+        let two = all
+            .iter()
+            .find(|profile| profile.name == "Two Climbs 20 km")
+            .expect("the gentler two-climb session is built in");
+
+        assert_eq!(two.distance_m(), 20_000.0, "a 20 km session");
+        assert_eq!(two.grade_at(4_999.0), 1.0, "km 0-5 at 1 %");
+        assert_eq!(two.grade_at(5_000.0), 4.0, "km 5-8 at 4 %");
+        assert_eq!(two.grade_at(7_999.0), 4.0);
+        assert_eq!(two.grade_at(8_000.0), 1.0, "km 8-12 at 1 %");
+        assert_eq!(two.grade_at(12_000.0), 3.0, "km 12-16 at 3 %");
+        assert_eq!(two.grade_at(15_999.0), 3.0);
+        assert_eq!(two.grade_at(19_999.0), 1.0, "km 16-20 at 1 %");
+        // 13 km at 1 % = 130 m, 3 km at 4 % = 120 m, 4 km at 3 % = 120 m.
+        assert!(
+            (two.gain_m() - 370.0).abs() < 1e-6,
+            "the two gentle climbs add up to 370 m, not {}",
+            two.gain_m()
+        );
+
+        // What makes it the easier of the pair, read off the stretches rather than trusted: the
+        // climbs come in descending order, and the steeper of them is gentler than either climb of
+        // the 10 km session.
+        let climbs: Vec<f64> = two
+            .stretches
+            .iter()
+            .filter(|stretch| stretch.grade_pct > 1.0)
+            .map(|stretch| stretch.grade_pct)
+            .collect();
+        assert_eq!(climbs, vec![4.0, 3.0], "the harder climb comes first");
+        let all = crate::profiles::shipped();
+        let sibling = all
+            .iter()
+            .find(|profile| profile.name == "Two Climbs 10 km")
+            .expect("the 10 km session is still there");
+        let steepest = sibling
+            .stretches
+            .iter()
+            .map(|stretch| stretch.grade_pct)
+            .fold(0.0, f64::max);
+        assert!(
+            climbs[0] < steepest,
+            "4 % is not gentler than the 10 km session's {steepest} %"
+        );
+    }
+
+    /// The short session he asked for: 15 km at 1 % with **one** rise — short, small, and in the last
+    /// third, where a rider has to get up it once and can then roll out.
+    #[test]
+    fn the_fifteen_kilometre_session_has_one_small_rise_in_its_last_third() {
+        let all = crate::profiles::shipped();
+        let one = all
+            .iter()
+            .find(|profile| profile.name == "One Climb 15 km")
+            .expect("the 15 km session is built in");
+
+        assert_eq!(one.distance_m(), 15_000.0, "a 15 km session");
+        assert_eq!(one.grade_at(0.0), 1.0, "km 0-10 at 1 %");
+        assert_eq!(one.grade_at(9_999.0), 1.0);
+        assert_eq!(one.grade_at(10_000.0), 3.0, "km 10-11.5 at 3 %");
+        assert_eq!(one.grade_at(11_499.0), 3.0);
+        assert_eq!(one.grade_at(11_500.0), 1.0, "km 11.5-15 at 1 %");
+        assert_eq!(one.grade_at(14_999.0), 1.0);
+        // 15 km at 1 % (150 m) with 1.5 km of it at 3 % instead (45 m rather than 15 m).
+        assert!(
+            (one.gain_m() - 180.0).abs() < 1e-6,
+            "the session climbs 180 m, not {}",
+            one.gain_m()
+        );
+
+        // One rise, not two, and it sits in the last third: short (a tenth of the ride) and small.
+        let rises: Vec<&Stretch> = one
+            .stretches
+            .iter()
+            .filter(|stretch| stretch.grade_pct > 1.0)
+            .collect();
+        assert_eq!(rises.len(), 1, "exactly one rise");
+        assert_eq!(rises[0].grade_pct, 3.0, "a small one");
+        assert!(
+            rises[0].distance_m <= one.distance_m() / 8.0,
+            "{} m is not a short rise",
+            rises[0].distance_m
+        );
+        let start_m = one.stretches[0].distance_m;
+        assert!(
+            start_m >= one.distance_m() * 2.0 / 3.0,
+            "the rise starts at {start_m:.0} m, which is not the last third"
+        );
+    }
+
     /// The generated route is as long as the profile, and the gradient the ride reads off it — the
     /// same smoothing the app rides — is the gradient the profile asked for.
     #[test]
     fn a_profile_becomes_a_route_with_the_gradient_it_promised() {
-        for profile in PROFILES {
-            let route = route(profile);
+        for profile in crate::profiles::shipped() {
+            let route = route(&profile);
             let config = ProfileConfig::default();
             let elevation = ElevationProfile::from_route(&route, &config);
             assert!(
@@ -421,7 +418,7 @@ mod tests {
 
             // The gradient, measured the way the ride measures it: the middle of every stretch.
             let mut at = 0.0;
-            for stretch in profile.stretches {
+            for stretch in &profile.stretches {
                 let middle = at + stretch.distance_m / 2.0;
                 let reading = elevation
                     .at_distance(middle)

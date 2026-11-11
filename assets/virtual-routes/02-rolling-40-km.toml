@@ -1,0 +1,5 @@
+# A virtual route: stretches of gradient and no place on a map.
+# km is kilometres, pct is percent of gradient.
+name = "Rolling 40 km"
+note = "10 x (3 km at 0.5 % + 1 km at 2.5 %)"
+stretches = [{ km = 3.0, pct = 0.5 }, { km = 1.0, pct = 2.5 }, { km = 3.0, pct = 0.5 }, { km = 1.0, pct = 2.5 }, { km = 3.0, pct = 0.5 }, { km = 1.0, pct = 2.5 }, { km = 3.0, pct = 0.5 }, { km = 1.0, pct = 2.5 }, { km = 3.0, pct = 0.5 }, { km = 1.0, pct = 2.5 }, { km = 3.0, pct = 0.5 }, { km = 1.0, pct = 2.5 }, { km = 3.0, pct = 0.5 }, { km = 1.0, pct = 2.5 }, { km = 3.0, pct = 0.5 }, { km = 1.0, pct = 2.5 }, { km = 3.0, pct = 0.5 }, { km = 1.0, pct = 2.5 }, { km = 3.0, pct = 0.5 }, { km = 1.0, pct = 2.5 }]
