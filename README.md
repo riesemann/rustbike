@@ -62,7 +62,7 @@ for whoever reads the code.
 
 
 * [Getting started](docs/getting-started.md) — what you need, build, first ride, where the data lives.
-* [Routes](docs/routes.md) — GPX/TCX, the routes directory, and the built-in training profiles.
+* [Routes](docs/routes.md) — GPX/TCX, the routes directory, and the virtual routes (training sessions).
 * [Configuration](docs/configuration.md) — the config file, section by section.
 * [Home Assistant](docs/home-assistant.md) — rustbike as an MQTT device, a ready-to-paste automation that
   runs a fan from the pedalled watts (or let rustbike drive a **SwitchBot fan itself**, without a hub and
@@ -674,7 +674,7 @@ becomes the ride by being picked on its own page and named here, which is why th
   the clock of the ride it was recorded on, the day and the duration. A file that cannot be read is listed
   *with the reason* instead of silently going missing, and picking it says why rather than opening a ride
   over it. The picker opens on the first route that can actually be ridden.
-* **Virtual route** (`v`) — the built-in sessions described below: no file, no place, just a shape.
+* **Virtual route** (`v`) — the sessions that come with the app: no track of your own, no place, just a shape.
 
 Both are **tables**, drawn by the same code as the ride list: a picture of the route, the name in the one
 column that gives way, and the numbers right-aligned beside it under a heading row. A date and a duration
@@ -810,17 +810,32 @@ holds is written beside that button.
 
 ### Training profiles
 
-Above your own files the list carries **built-in sessions** — no file, no place, just a shape:
+Above your own files the list carries the **sessions that come with the app** — a list of stretches instead
+of a track, so no place and no GPX:
 
     Flat 20 km            20 km at 1 % - one gradient, no shifting
     Rolling 40 km         10 x (3 km at 0.5 % + 1 km at 2.5 %)
+    One Climb 15 km       10 km at 1 %, 1.5 km at 3 %, 3.5 km at 1 %
     Climb 10 km           1 km at 1 %, 8 km at 5 %, 1 km at 1 %
     Intervals 3 x 2 km    5 km at 1 %, then 3 x (2 km at 5 % / 2 km at 1 %), 4 km at 1 % out
+    Two Climbs 20 km      5 km at 1 %, 3 km at 4 %, 4 km at 1 %, 4 km at 3 %, 4 km at 1 %
     Two Climbs 10 km      3 km at 1 %, 1 km at 5 %, 2 km at 1 %, 2 km at 6 %, 2 km at 1 %
     Ramp 10 km            3 km level, 3 km at 10 %, 4 km level
 
 They run easiest first, and `Ramp 10 km` is the steepest thing on the list: level to the 3 km mark,
 then 10 % for three kilometres — 300 m of climbing in one piece — and level to the finish.
+
+**They are files, like your own routes** — one `.toml` each in `<data_dir>/virtual-routes/`, a sibling of
+`routes/`, and that folder *is* the list: nothing about a session is defined in code. Drop a file in and it
+is a route the next time the list is opened (no restart); delete one and it is gone; a file that cannot be
+read is a **row that says why**. One file is a name, an optional note and its stretches in kilometres and
+percent — `stretches = [{ km = 3.0, pct = 1.0 }, { km = 8.0, pct = 1.0 }]` — and the file name names the
+route when the file does not name itself. The eight above carry a number in front (`01-flat-20-km.toml` …)
+because the list runs easiest first and a directory has no order of its own. They are written into the
+folder **on the first start only**, so deleting one stays deleted. There is **no editor page yet** — a route
+is designed by writing a file, which is also what the editor will write. A route in that folder is a route
+like any other: best time, ghost, history, because its identity is the shape it has. See
+[Routes](docs/routes.md#the-virtual-routes-folder).
 
 They are the rides for **not shifting**: the gradient is chosen rather than found, so the gear
 stays where it is and the effort is the thing you set. That is also what makes them the thing to

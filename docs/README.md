@@ -8,7 +8,7 @@ What the README is too short for, in the order a new rider meets it.
 * **[Getting started](getting-started.md)** — what you need, how to build it, the first start,
   the first ride, where your data ends up, and the modes that work without a window.
 * **[Routes](routes.md)** — GPX/TCX files, the routes directory and the *Import routes* button,
-  what the app makes of a track (profile, climbs, the 100 m raster), and the five built-in
+  what the app makes of a track (profile, climbs, the 100 m raster), and the eight built-in
   training profiles.
 * **[Configuration](configuration.md)** — the configuration file: what each section is for,
   the keys a rider actually changes, and the app's two rules about that file.

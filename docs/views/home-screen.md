@@ -28,7 +28,7 @@ and the view, start**.
   *Trainer*, *Heart-rate strap*, *Shifter* (the pucks, or your remote, by the name the kernel gives it),
   and *Fan* when one is assigned — the row says what it is doing (`WoFan2 · running at 40 %`) or, in red,
   why it cannot be reached. A fan is a row and never a step of the handshake: it cannot hold a ride up
-  ([Fan](settings-page.md#fan), [Configuration](../configuration.md#fan-a-fan-that-follows-the-watts)).
+  ([Configuration](../configuration.md#fan-a-fan-that-follows-the-watts)).
   Each carries a **mark that stays**: a hollow ring while it is still waiting, a green tick once it is in,
   and a **red cross** for a device that was in and went away — the row then keeps the device's name,
   because which one went is the first thing a rider wants to know.

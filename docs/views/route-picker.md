@@ -20,9 +20,11 @@ line up in one place and not in another.
   dashes — a column that says nothing only takes room away from the name. A file that cannot be read is
   a row in the fault colour saying *unreadable*, with the reason on hover; it is never the row the
   picker opens on, and it refuses to be picked with that reason in the status line.
-* **Virtual route** (`v`) — the five built-in training sessions, with the same picture, the distance and
-  the ascent. No file, no place, just a shape — and the session's own sentence on hover, where a table
-  has no column for it.
+* **Virtual route** (`v`) — the sessions in `<data_dir>/virtual-routes/`, one `.toml` file each (eight come
+  with the app), with the same picture, the distance and the ascent. No track and no place, just a shape —
+  and the session's own sentence on hover, where a table has no column for it. A file that cannot be read
+  is a row too: *unreadable* in its numbers column, the reason in the fault colour and on hover, and picking
+  it says the same instead of doing nothing.
 
 **Both tables run the full width** of the drawing area, as the ride list does. A measured width for the
 sessions' three columns was tried — on the theory that three numbers stretched across a wide window sit a

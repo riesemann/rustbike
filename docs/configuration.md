@@ -106,7 +106,7 @@ first band the fan is off, and above the last band it runs at the last band's sp
 the settings page (*Fan*: one row per level, `+ level` for one more, `−` to drop one) — which is where a rider
 who found the fan too weak while riding hard adds a level instead of editing an array by hand. Those six bands are
 the ones the Home Assistant automation uses (see
-[Home Assistant](home-assistant.md#example-a-fan-that-follows-the-watts)) — the app has the same curve
+[Home Assistant](home-assistant.md#example-a-fan-that-follows-the-pedalled-watts)) — the app has the same curve
 inside, for riders who have no Home Assistant at all.
 
 Three details that make a fan bearable:

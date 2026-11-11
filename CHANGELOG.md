@@ -63,6 +63,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A short session with a single bump in it, `One Climb 15 km`.** 10 km at 1 %, 1.5 km at 3 %, 3.5 km at 1 %
+  — 180 m in all, and the rise sits where a rider who is not out to suffer wants it: in the last third, short
+  enough to be got up in one go and followed by 3.5 km to roll out on. It is the gentlest thing on the list
+  that still has a climb in it, and it slots in after `Rolling 40 km`, whose ten small rises are more work
+  than this one.
+- **A longer, gentler sibling of `Two Climbs 10 km`, the `Two Climbs 20 km` session.** 5 km at 1 %, 3 km at 4 %, 4 km at 1 %, 4 km at 3 %,
+  4 km at 1 % — 20 km and 370 m, and the steeper of the two climbs comes **first**. That is the one thing
+  the 10 km session does the other way round (5 % and then 6 %), where it asks the most of the legs that
+  have the least left; and no stretch here is steeper than 4 %, so it is the gentler of the pair and stays
+  a ride that does not need shifting for its own sake. It sits beside `Two Climbs 10 km` in the list, and
+  like every profile it is a route of its own — the id comes from its elevation profile — so it carries a
+  best time and a ghost from its first ride on.
+- **Your own virtual routes: a folder of files, one per route — and the sessions that come with the app are
+  files in it too.** A session is a name and a list of stretches, and until now the only ones that could
+  exist were the ones in the code (`PROFILES` was a `const` of `&'static` strings, with `name: &'static str`
+  and `stretches: &'static [Stretch]`), so a route the rider designed had nowhere to live. Now
+  `<data_dir>/virtual-routes/` **is** the list, exactly like `<data_dir>/routes/` is the library: one `.toml`
+  per route, `name`, an optional `note`, and `stretches` in `km`/`pct` — read every time the list is opened,
+  so a file dropped in is a row without a restart, a file deleted is gone, and a file that cannot be read (or
+  that asks for a gradient outside −10…15 %) is a **row that says why** in red and cannot be picked. The
+  eight routes that ship with the app are the same kind of thing: they live in `assets/virtual-routes/`,
+  are compiled into the binary and written into the folder **on the first start only** — the folder's
+  absence is what says "first start", which is what makes deleting one stay deleted instead of coming back.
+  The order of the list is the order of the file names, the one order a directory does not have, so the
+  shipped files carry a number in front (`01-flat-20-km.toml` … `08-ramp-10-km.toml`) — the list runs easiest
+  first. What used to borrow a `'static` profile (the route picker, the history's route lookup, the ride
+  view's own list) now takes the session **by value** from that one folder, so there is no second definition
+  of a route anywhere. One test pins the **route id** of all eight, which is what a ride's best time hangs
+  on: a typo in one of those files would otherwise orphan every best time on that session, in silence.
 - **A gate in the glider view says whether it was met.** Its edge — and, tinted, its body — is the cabinet's cyan
   while the gate is still coming, **green** for one flown through and **red** for one missed, so the last gate is
   read without reading a number. The verdict is kept for the gates that are still on the picture
