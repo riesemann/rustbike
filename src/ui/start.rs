@@ -1330,6 +1330,38 @@ impl StartScreen {
         }
     }
 
+    /// The small picture of the route that is picked — what the home screen draws in front of its name.
+    ///
+    /// The same shape, the same fixed axis and the same colours as the row's thumbnail it was picked from, and
+    /// the same samples: a session is arithmetic, a file comes out of the cache the picker already filled.
+    fn chosen_picture(&mut self) -> Option<Vec<f64>> {
+        enum Source {
+            Grades(Vec<f64>),
+            Path(PathBuf),
+        }
+        let source = match &self.choice {
+            Some(Choice::Profile(profile)) => Source::Grades(crate::ui::profile::grades_over(
+                profile.distance_m().max(1.0),
+                crate::ui::profile::WIDE_COLUMNS,
+                |distance| profile.grade_at(distance),
+            )),
+            Some(Choice::Library(row)) => Source::Path(self.library.routes.get(*row)?.path.clone()),
+            Some(Choice::RideFile { path, .. }) => Source::Path(path.clone()),
+            None => return None,
+        };
+        let grades = match source {
+            Source::Grades(grades) => grades,
+            Source::Path(path) => self.route_picture(&path),
+        };
+        if grades.is_empty() {
+            return None;
+        }
+        Some(crate::ui::profile::decimate(
+            &grades,
+            crate::ui::profile::PREVIEW_COLUMNS,
+        ))
+    }
+
     /// What the view row says under its chips: which one the ride will use, and why it is not the chosen one
     /// when it is not.
     fn view_line(&self) -> String {
@@ -2182,14 +2214,29 @@ impl StartScreen {
                 let summary = self.choice_summary();
                 if picked {
                     // What is about to be ridden is the answer this whole screen is for, so it is the one
-                    // line in white with the app's own route marker in front of it — not one more grey
-                    // field label. The marker is **painted**: egui's default font set has no arrow, and a
-                    // typed "→" arrives as a box.
-                    // The marker wears the **selection** tone of this screen — the same blue the chosen
-                    // surface chip is filled with — so "this is the one" is one colour wherever it appears.
+                    // line in white — and in front of it **its own shape**, the little picture the route's
+                    // row in the picker already carries: a name says which route, the shape says what it is.
+                    // The triangle that used to stand here is the fallback for a file with no shape at all.
                     let marker_colour = ui.visuals().selection.bg_fill;
+                    let picture = self.chosen_picture();
                     ui.horizontal(|ui| {
-                        route_marker(ui, BODY_PT * scale, marker_colour);
+                        match &picture {
+                            Some(grades) => {
+                                let size = egui::vec2(
+                                    crate::ui::profile::PREVIEW.x,
+                                    crate::ui::profile::PREVIEW.y,
+                                ) * scale;
+                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                let painter = ui.painter_at(rect);
+                                crate::ui::profile::preview(
+                                    &painter,
+                                    rect,
+                                    grades,
+                                    self.config.profile.steep_max_pct,
+                                );
+                            }
+                            None => route_marker(ui, BODY_PT * scale, marker_colour),
+                        }
                         ui.label(
                             RichText::new(summary)
                                 .size(BODY_PT * scale)
@@ -2199,7 +2246,9 @@ impl StartScreen {
                 } else {
                     ui.label(RichText::new(summary).size(BODY_PT * scale).weak());
                 }
-                ui.add_space(8.0);
+                // Room between the route and the buttons that change it: the picture made the line taller, and
+                // a row of buttons directly under it reads as part of it.
+                ui.add_space(14.0 * scale);
                 let mut open: Option<Kind> = None;
                 let mut open_history = false;
                 ui.horizontal(|ui| {
@@ -2465,6 +2514,22 @@ impl StartScreen {
         // list is being drawn from.
         let mut square: Option<(usize, usize)> = None;
 
+        // The shape of the route the marker stands on, pinned above the foot: a row carries a thumbnail, the
+        // page says what the rider is about to ride. The room is reserved here and not with a nested panel —
+        // a panel inside a page sizes itself from its content and draws over the foot when it does not fit.
+        let shape = self.selected_shape(kind);
+        let full = ui.available_rect_before_wrap();
+        let line_h = ROW_PT * scale * 1.8;
+        let strip_h = if shape.is_some() {
+            crate::ui::profile::STRIP_HEIGHT_PT * scale + line_h + 10.0 * scale
+        } else {
+            0.0
+        };
+        let strip =
+            egui::Rect::from_min_max(egui::pos2(full.left(), full.bottom() - strip_h), full.max);
+        let list = egui::Rect::from_min_max(full.min, egui::pos2(full.right(), strip.top()));
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
         // The list scrolls, because a library is a list that grows: what does not fit in the window is
         // reachable, instead of running under the corner the lines live in.
         egui::ScrollArea::vertical()
@@ -2531,6 +2596,44 @@ impl StartScreen {
                     }
                 }
             });
+        });
+
+        // The selected route's own shape, in the app's own picture of a gradient over a distance: the same
+        // columns, colours and fixed axis as a row's thumbnail and as the editor's picture, so a route cannot
+        // look like two different routes on two screens. Its name and its numbers stand under it.
+        if let Some(shape) = &shape {
+            let picture = egui::Rect::from_min_max(
+                strip.min,
+                egui::pos2(strip.right(), strip.bottom() - line_h - 6.0 * scale),
+            );
+            let painter = ui.painter_at(picture);
+            crate::ui::profile::preview(
+                &painter,
+                picture,
+                &shape.grades,
+                self.config.profile.steep_max_pct,
+            );
+            // The same kilometre marks the editor draws: a shape without a scale is a shape you cannot
+            // measure a stretch on.
+            crate::ui::profile::kilometre_lines(&painter, picture, shape.distance_m);
+            let units = Units::from_name(&self.config.ui.units);
+            ui.put(
+                egui::Rect::from_min_max(
+                    egui::pos2(strip.left(), picture.bottom() + 6.0 * scale),
+                    strip.max,
+                ),
+                egui::Label::new(
+                    RichText::new(format!(
+                        "{}  -  {}  -  {} up",
+                        shape.name,
+                        units.format_distance(shape.distance_m),
+                        units.format_elevation(shape.gain_m),
+                    ))
+                    .size(ROW_PT * scale)
+                    .color(crate::ui::style::GREY),
+                ),
+            );
+        }
 
         if let Some((row, control)) = square {
             self.set_cursor(Kind::Virtual, row);
@@ -2595,9 +2698,14 @@ impl StartScreen {
                     PickerRow {
                         cells,
                         picture: session.map_or_else(Vec::new, |session| {
-                            crate::ui::profile::preview_grades(session.distance_m(), |distance| {
-                                session.grade_at(distance)
-                            })
+                            crate::ui::profile::decimate(
+                                &crate::ui::profile::grades_over(
+                                    session.distance_m().max(1.0),
+                                    crate::ui::profile::WIDE_COLUMNS,
+                                    |distance| session.grade_at(distance),
+                                ),
+                                crate::ui::profile::PREVIEW_COLUMNS,
+                            )
                         }),
                         fault: route.error.clone(),
                         hint: match (&route.error, session) {
@@ -2625,7 +2733,10 @@ impl StartScreen {
                     let picture = match route.error {
                         // A file that cannot be read has no shape to draw — and no numbers either.
                         Some(_) => Vec::new(),
-                        None => self.route_picture(&route.path),
+                        None => crate::ui::profile::decimate(
+                            &self.route_picture(&route.path),
+                            crate::ui::profile::PREVIEW_COLUMNS,
+                        ),
                     };
                     // The cells are built in the order the columns were: the name, the day it was recorded
                     // (where the files have one), the distance, the time it took, the climb and the ascent.
@@ -2687,11 +2798,12 @@ impl StartScreen {
         (columns, rows)
     }
 
-    /// The picture of one route file: its gradients over its distance, one per column of the preview.
+    /// The picture of one route file, at the width a page-wide picture is drawn with.
     ///
     /// Read **once per file** and kept: the library row carries the route's distance and its climb but not
     /// the shape of it, so the file is parsed again — the same trade the ride list makes for a ride's own
-    /// TCX, and the reason the second opening of a picker is cheaper than the first.
+    /// TCX, and the reason the second opening of a picker is cheaper than the first. The row's thumbnail is
+    /// [`crate::ui::profile::decimate`]d out of this, so one read serves both sizes.
     fn route_picture(&mut self, path: &std::path::Path) -> Vec<f64> {
         if let Some(picture) = self.pictures.get(path) {
             return picture.clone();
@@ -2703,18 +2815,74 @@ impl StartScreen {
                 if profile.is_empty() {
                     Vec::new()
                 } else {
-                    crate::ui::profile::preview_grades(profile.total_distance_m, |distance| {
-                        profile
-                            .at_distance(distance)
-                            .map(|reading| reading.gradient_pct)
-                            .unwrap_or(0.0)
-                    })
+                    crate::ui::profile::grades_over(
+                        profile.total_distance_m,
+                        crate::ui::profile::WIDE_COLUMNS,
+                        |distance| {
+                            profile
+                                .at_distance(distance)
+                                .map(|reading| reading.gradient_pct)
+                                .unwrap_or(0.0)
+                        },
+                    )
                 }
             }
             Err(_) => Vec::new(),
         };
         self.pictures.insert(path.to_path_buf(), picture.clone());
         picture
+    }
+
+    /// The shape of the route the marker stands on: what the strip above the foot draws.
+    ///
+    /// `None` where there is nothing to draw — no row, or a file that cannot be read (its row says so, and a
+    /// picture of a route that does not parse would be a picture of a guess).
+    fn selected_shape(&mut self, kind: Kind) -> Option<RouteShape> {
+        match kind {
+            Kind::Virtual => {
+                let route = self.profiles.get(self.cursor(kind))?;
+                let session = route.session()?;
+                Some(RouteShape {
+                    name: route.name.clone(),
+                    distance_m: session.distance_m(),
+                    gain_m: session.gain_m(),
+                    // Cheap: a session is a handful of stretches, so its shape is arithmetic and needs no
+                    // cache.
+                    grades: crate::ui::profile::grades_over(
+                        session.distance_m().max(1.0),
+                        crate::ui::profile::WIDE_COLUMNS,
+                        |distance| session.grade_at(distance),
+                    ),
+                })
+            }
+            Kind::Real => {
+                let row = self.cursor(kind);
+                // Taken out of the row before the picture is read: reading one parses a file and takes
+                // `&mut self`, and the row is borrowed from the library.
+                let (name, distance_m, gain_m, path) = {
+                    let route = self.library.routes.get(row)?;
+                    if route.error.is_some() {
+                        return None;
+                    }
+                    (
+                        route.name.clone(),
+                        route.distance_m.unwrap_or(0.0),
+                        route.ascent_m.unwrap_or(0.0),
+                        route.path.clone(),
+                    )
+                };
+                let grades = self.route_picture(&path);
+                if grades.is_empty() {
+                    return None;
+                }
+                Some(RouteShape {
+                    name,
+                    distance_m,
+                    gain_m,
+                    grades,
+                })
+            }
+        }
     }
 }
 
@@ -2751,6 +2919,15 @@ impl crate::ui::table::Rows for Vec<PickerRow> {
     fn hint(&self, row: usize) -> Option<&str> {
         self[row].hint.as_deref()
     }
+}
+
+/// The route the marker stands on, as the strip above the foot draws it: its name, its two numbers and its
+/// gradient picture at the width a page-wide picture has.
+struct RouteShape {
+    name: String,
+    distance_m: f64,
+    gain_m: f64,
+    grades: Vec<f64>,
 }
 
 /// Which digit each surface answers to, in the order of [`SurfaceKind::ALL`] — one list for both, so the key
@@ -3228,9 +3405,23 @@ mod tests {
                 .collect()
         };
 
-        // Nothing picked: the line says so, in the weak colour, and there is no marker.
+        // The pictures drawn on this page: the app's plate, and only where a route is picked.
+        let pictures = |output: &egui::FullOutput| -> Vec<egui::Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(plate) if plate.fill == crate::ui::profile::PREVIEW_BG => {
+                        Some(plate.rect)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // Nothing picked: the line says so, in the weak colour, and there is no picture.
         let _ = frame(&mut screen);
-        let (output, tone) = frame(&mut screen);
+        let (output, _) = frame(&mut screen);
         let (_, colour) = summary(&output, "no route picked yet");
         assert_ne!(
             colour,
@@ -3238,33 +3429,33 @@ mod tests {
             "nothing picked is not the ride"
         );
         assert!(
-            markers(&output, tone).is_empty(),
-            "and no marker is drawn in front of it"
+            pictures(&output).is_empty(),
+            "and no picture is drawn in front of it"
         );
 
-        // Picked: white, and the triangle sits to the left of the text.
+        // Picked: white, and **its own shape** sits to the left of the text where the triangle used to stand.
         screen.choice = Some(Choice::Profile(crate::profiles::shipped()[2].clone()));
         let _ = frame(&mut screen);
         let (output, tone) = frame(&mut screen);
         let (x, colour) = summary(&output, &crate::profiles::shipped()[2].name);
         assert_eq!(colour, egui::Color32::WHITE, "the picked route is white");
-        let marker = markers(&output, tone);
-        assert_eq!(marker.len(), 1, "one marker: {marker:?}");
-        let (tip, height, colour) = marker[0];
+        let pictures = pictures(&output);
+        assert_eq!(pictures.len(), 1, "one picture: {pictures:?}");
+        let picture = pictures[0];
         assert!(
-            tip.x < x,
-            "the marker stands in front of the line: {} against {x}",
-            tip.x
-        );
-        assert_eq!(
-            colour, tone,
-            "it wears the same blue as the chosen surface chip — \"die gleiche Farbe … wie das blau der \
-             Untergrundwahl\""
+            picture.right() < x,
+            "the picture stands in front of the line: {} against {x}",
+            picture.right()
         );
         assert!(
-            height < BODY_PT * 1.6,
-            "and stays smaller than the line it points at: {height} px against {}",
-            BODY_PT * 1.6
+            picture.height() < 40.0,
+            "a mini picture, not a control: {} px tall",
+            picture.height()
+        );
+        // The triangle is not drawn any more: a route's shape says more than an arrow in the selection tone.
+        assert!(
+            markers(&output, tone).is_empty(),
+            "no marker in front of the picked route"
         );
     }
 
@@ -3373,7 +3564,12 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect) if rect.fill == crate::ui::profile::PREVIEW_BG => {
+                // The rows' own thumbnails: the page also draws one big picture of the selected route,
+                // and that one is not a row.
+                egui::Shape::Rect(rect)
+                    if rect.fill == crate::ui::profile::PREVIEW_BG
+                        && rect.rect.height() < crate::ui::profile::PREVIEW.y * 4.0 =>
+                {
                     Some(rect.rect)
                 }
                 _ => None,
@@ -3605,7 +3801,11 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect) if rect.fill == crate::ui::profile::PREVIEW_BG => {
+                // A row's thumbnail, not the big picture of the selected route below the list.
+                egui::Shape::Rect(rect)
+                    if rect.fill == crate::ui::profile::PREVIEW_BG
+                        && rect.rect.height() < crate::ui::profile::PREVIEW.y * 4.0 =>
+                {
                     Some(rect.rect)
                 }
                 _ => None,
@@ -6038,6 +6238,343 @@ mod tests {
             ),
             "the answer is news"
         );
+    }
+
+    /// The picked route stands on the home screen as **its own shape** — the little picture of the route, in
+    /// front of its name where the marker used to stand — and there is room under the line before the buttons
+    /// that change it.
+    #[test]
+    fn the_picked_route_shows_its_own_picture() {
+        let (config, config_path, _library, _shelf) = scratch("home-picture");
+        let scale = config.ui.text_scale.clamp(0.6, 4.0);
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let pick = |screen: &mut StartScreen, name: &str| {
+            let route = screen
+                .profiles
+                .iter()
+                .find(|route| route.name == name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .clone();
+            screen.choice = Some(Choice::Profile(route.session().expect("a session").clone()));
+        };
+        pick(&mut screen, "Ramp 10 km");
+
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let frame = |screen: &mut StartScreen| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        };
+        let picture_of = |shapes: &[egui::epaint::ClippedShape]| -> egui::Rect {
+            let plates: Vec<egui::Rect> = shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(plate) if plate.fill == crate::ui::profile::PREVIEW_BG => {
+                        Some(plate.rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                plates.len(),
+                1,
+                "one picture on the home screen: {plates:?}"
+            );
+            plates[0]
+        };
+        let peak_of = |shapes: &[egui::epaint::ClippedShape], picture: egui::Rect| -> f32 {
+            shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(column)
+                        if column.rect.width() < 20.0
+                            && column.rect.height() < picture.height()
+                            && picture.contains(column.rect.center()) =>
+                    {
+                        Some(column.rect.height())
+                    }
+                    _ => None,
+                })
+                .fold(0.0_f32, f32::max)
+        };
+
+        let shapes = frame(&mut screen);
+        let picture = picture_of(&shapes);
+        let expected = egui::vec2(
+            crate::ui::profile::PREVIEW.x * scale,
+            crate::ui::profile::PREVIEW.y * scale,
+        );
+        assert!(
+            (picture.size() - expected).length() < 1.5,
+            "the picture is {:?}, expected {expected:?}",
+            picture.size()
+        );
+        // The ramp's 10 % climb reaches up the picture; a 1 % line would barely leave the base.
+        let ramp_peak = peak_of(&shapes, picture);
+        assert!(
+            ramp_peak > picture.height() * 0.6,
+            "the climb is drawn: {ramp_peak:.1} of {:.1}",
+            picture.height()
+        );
+
+        // The and the flat route's own picture is a low band: the line is the route's, not the app's.
+        pick(&mut screen, "Flat 20 km");
+        let shapes = frame(&mut screen);
+        let flat_peak = peak_of(&shapes, picture_of(&shapes));
+        assert!(
+            flat_peak < ramp_peak / 2.0,
+            "a flat route is a low band: {flat_peak:.1} against the ramp's {ramp_peak:.1}"
+        );
+
+        // Room under the route line: the buttons that change the route stand a gap below the words.
+        pick(&mut screen, "Ramp 10 km");
+        let shapes = frame(&mut screen);
+        let line = shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().contains("Ramp 10 km") => {
+                    Some(text.pos.y + text.galley.size().y)
+                }
+                _ => None,
+            })
+            .expect("the route's own line");
+        let next_button = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(plate)
+                    if plate.fill == crate::ui::style::INK
+                        && plate.rect.height() > 30.0
+                        && plate.rect.min.y > line =>
+                {
+                    Some(plate.rect.min.y)
+                }
+                _ => None,
+            })
+            .fold(f32::MAX, f32::min);
+        assert!(
+            next_button - line >= 10.0 * scale,
+            "room under the route line: text ends {line:.1}, button starts {next_button:.1}"
+        );
+    }
+
+    /// The route the marker stands on is drawn **big** above the foot: the row's thumbnail is a hint, the page
+    /// says what the rider is about to ride. Moving the marker moves the picture.
+    #[test]
+    fn the_selected_route_is_drawn_big_above_the_foot() {
+        let (config, config_path, _library, _shelf) = scratch("picker-strip");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_picker(Kind::Virtual);
+        screen.set_cursor(Kind::Virtual, 0);
+
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        };
+
+        // The big picture: the plate the app draws a route's shape on, at the height a page-wide picture has —
+        // a row's thumbnail is 20 px tall, this is 110.
+        let big = |shapes: &[egui::epaint::ClippedShape]| -> Vec<egui::Rect> {
+            shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(plate)
+                        if plate.fill == crate::ui::profile::PREVIEW_BG
+                            && plate.rect.height() > 100.0 =>
+                    {
+                        Some(plate.rect)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        // The columns drawn inside it, as (x, height) — the shape itself.
+        let columns =
+            |shapes: &[egui::epaint::ClippedShape], picture: egui::Rect| -> Vec<(f32, f32)> {
+                shapes
+                    .iter()
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::Shape::Rect(plate)
+                            if plate.rect.width() < 20.0
+                                && plate.rect.height() < picture.height()
+                                && picture.contains(plate.rect.center()) =>
+                        {
+                            Some((plate.rect.min.x, plate.rect.height()))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            };
+
+        let shapes = frame(&mut screen, Vec::new());
+        let pictures = big(&shapes);
+        assert_eq!(pictures.len(), 1, "one big picture: {pictures:?}");
+        let picture = pictures[0];
+        assert!(picture.width() > 1000.0, "it spans the page: {picture:?}");
+        // Above the foot, which owns the bottom strip of the page.
+        assert!(
+            picture.bottom() < 840.0,
+            "the picture stands above the foot: {picture:?}"
+        );
+        // Its name and its numbers stand under it.
+        let texts: Vec<String> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|text| text.contains("Flat 20 km")
+                && text.contains("20.00 km")
+                && text.contains("up")),
+            "the line under the picture names the route and its numbers: {texts:?}"
+        );
+
+        // A flat route: every column the same height. A ramp: a tall middle. The picture follows the marker.
+        let flat = columns(&shapes, picture);
+        assert!(!flat.is_empty(), "a 1 % route has columns");
+        let flat_peak = flat.iter().map(|(_, h)| *h).fold(0.0_f32, f32::max);
+
+        screen.set_cursor(Kind::Virtual, 7);
+        let shapes = frame(&mut screen, Vec::new());
+        let pictures = big(&shapes);
+        assert_eq!(pictures.len(), 1, "still one picture");
+        let ramp = columns(&shapes, pictures[0]);
+        assert!(!ramp.is_empty(), "the ramp has columns");
+        let ramp_peak = ramp.iter().map(|(_, h)| *h).fold(0.0_f32, f32::max);
+        assert!(
+            ramp_peak > flat_peak + 20.0,
+            "the ramp's climb is drawn taller than the flat route's: {ramp_peak:.1} vs {flat_peak:.1}"
+        );
+        let texts: Vec<String> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|text| text.contains("Ramp 10 km")),
+            "and the line under it followed: {texts:?}"
+        );
+    }
+
+    /// The strip under the list carries the same kilometre lines the editor's picture does: a shape without a
+    /// scale is a shape a rider cannot measure a stretch on.
+    #[test]
+    fn the_strip_marks_every_kilometre() {
+        let (config, config_path, _library, _shelf) = scratch("picker-kilometres");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_picker(Kind::Virtual);
+        // The 20 km route: nineteen lines, and the plate's own edge is the twentieth.
+        let row = screen
+            .profiles
+            .iter()
+            .position(|route| route.name == "Flat 20 km")
+            .expect("the flat 20 km route");
+        screen.set_cursor(Kind::Virtual, row);
+
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        let picture = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(plate)
+                    if plate.fill == crate::ui::profile::PREVIEW_BG
+                        && plate.rect.height() > 100.0 =>
+                {
+                    Some(plate.rect)
+                }
+                _ => None,
+            })
+            .expect("the big picture");
+        let mut lines: Vec<f32> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == crate::ui::profile::KILOMETRE_LINE
+                        && picture.contains(points[0]) =>
+                {
+                    Some(points[0].x)
+                }
+                _ => None,
+            })
+            .collect();
+        lines.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(lines.len(), 19, "20 km: 19 lines: {lines:?}");
+        let step = picture.width() / 20.0;
+        for (index, x) in lines.iter().enumerate() {
+            let expected = picture.left() + (index as f32 + 1.0) * step;
+            assert!(
+                (x - expected).abs() < 1.0,
+                "line {} stands at {x:.1}, expected {expected:.1}",
+                index + 1
+            );
+        }
+    }
+
+    /// A picker with nothing in it draws no picture: there is no route to show.
+    #[test]
+    fn an_empty_picker_draws_no_big_picture() {
+        let (config, config_path, _library, _shelf) = scratch("picker-strip-empty");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_picker(Kind::Real);
+
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        let plates = output
+            .shapes
+            .iter()
+            .filter(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Rect(plate)
+                    if plate.fill == crate::ui::profile::PREVIEW_BG && plate.rect.height() > 100.0)
+            })
+            .count();
+        assert_eq!(plates, 0, "an empty library has no shape to draw");
     }
 
     /// The two squares at the right end of a route's row: the first opens **that** row in the editor, the

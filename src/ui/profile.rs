@@ -122,6 +122,25 @@ pub fn grades_over(total_m: f64, columns: usize, grade_at: impl Fn(f64) -> f64) 
         .collect()
 }
 
+/// How many columns a picture that fills a page is drawn with — the editor's picture and the picker's strip
+/// are the same picture of the same thing, so they are sampled the same way.
+pub const WIDE_COLUMNS: usize = 240;
+
+/// How tall a page-wide picture is, before the rider's scaling. One number for both pages that draw one, so
+/// the editor's shape and the picker's shape are the same size on screen.
+pub const STRIP_HEIGHT_PT: f32 = 110.0;
+
+/// Every `columns`-th sample of a finer picture: a row's thumbnail out of the picture the strip draws, so a
+/// route's shape is read once per file and shown at two sizes.
+pub fn decimate(grades: &[f64], columns: usize) -> Vec<f64> {
+    if grades.is_empty() || columns == 0 {
+        return Vec::new();
+    }
+    (0..columns)
+        .map(|column| grades[(column * grades.len() / columns).min(grades.len() - 1)])
+        .collect()
+}
+
 /// Draw a picture of those gradients: one column per gradient, grown from the flat line, on the same
 /// **fixed axis** and in the same colours as the strip — so a picture cannot promise something the ride
 /// does not deliver. A level stretch is the flat line itself, which is what a rider has to be able to
@@ -151,6 +170,30 @@ pub fn preview(painter: &egui::Painter, rect: Rect, grades: &[f64], steep_max_pc
         [pos2(rect.left(), base), pos2(rect.right(), base)],
         Stroke::new(1.0, Color32::from_gray(70)),
     );
+}
+
+/// One guide line's colour: a hairline of light over the plate, faint enough that the bars stay the picture and
+/// strong enough to count kilometres by.
+pub const KILOMETRE_LINE: Color32 = Color32::from_rgba_premultiplied(30, 30, 30, 70);
+
+/// The fine guide lines of a picture: **one at every whole kilometre**, from edge to edge, drawn over the bars
+/// because they are a scale and not a shape. No line at the very end — the plate's own edge is there.
+///
+/// A route shorter than a kilometre gets none: a single line a hair from the edge would read as a stretch
+/// boundary in the editor, which is a different thing in a different colour.
+pub fn kilometre_lines(painter: &egui::Painter, rect: Rect, total_m: f64) {
+    if total_m.is_nan() || total_m <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let mut kilometre = 1.0_f64;
+    while kilometre * 1000.0 < total_m {
+        let x = rect.left() + (kilometre * 1000.0 / total_m) as f32 * rect.width();
+        painter.line_segment(
+            [pos2(x, rect.top()), pos2(x, rect.bottom())],
+            egui::Stroke::new(1.0, KILOMETRE_LINE),
+        );
+        kilometre += 1.0;
+    }
 }
 
 /// Green (flat) → yellow → red (steep) for a 0..1 steepness.

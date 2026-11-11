@@ -222,13 +222,15 @@ impl Draft {
     }
 }
 
-/// The line a boundary is drawn as, at rest: a light hairline in the picture's plate, not a control the page
-/// screams about.
-pub const BOUNDARY_LINE: egui::Color32 = egui::Color32::from_rgba_premultiplied(38, 38, 38, 60);
+/// The colour of everything in the picture a hand can take hold of: the boundary lines, the knob on top of each
+/// of them, and the line a dragged stretch sits on. The app's amber — the colour of "this is a control", the
+/// same one the primary button wears.
+pub const HANDLE: egui::Color32 = style::AMBER;
 
-/// The line the page draws while a stretch is being dragged: the app's amber, the colour of "this is what you
-/// are holding".
-pub const BOUNDARY_DRAG: egui::Color32 = style::AMBER;
+/// The radius of a boundary's knob, before the rider's scaling: a circle the size of a fingertip's aim, not a
+/// dot. It is what says "take hold of me here" — a bare line reads as a grid line, and the picture has those
+/// now (one per kilometre).
+pub const KNOB_RADIUS_PT: f32 = 4.0;
 
 /// How far into a boundary line the pointer took hold — so the line follows the hand instead of jumping to it.
 fn boundary_offset(rect: egui::Rect, total_m: f64, draft: &Draft, pos: egui::Pos2) -> f32 {
@@ -262,7 +264,7 @@ fn draw_grade_guide(
     let y = y_of_grade(rect, stretch.pct);
     painter.line_segment(
         [egui::pos2(x0, y), egui::pos2(x1, y)],
-        egui::Stroke::new(2.0, BOUNDARY_DRAG),
+        egui::Stroke::new(2.0, HANDLE),
     );
 }
 
@@ -509,7 +511,7 @@ impl EditorScreen {
         // The rects are reserved here rather than with a nested panel: a bottom panel inside a page's `Ui`
         // sizes itself from its content, and a picture that does not fit ends up drawn over the foot.
         let full = ui.available_rect_before_wrap();
-        let picture_h = 110.0 * scale;
+        let picture_h = crate::ui::profile::STRIP_HEIGHT_PT * scale;
         let total_h = 26.0 * scale;
         let gap = 10.0 * scale;
         let bottom = full.bottom();
@@ -631,26 +633,32 @@ impl EditorScreen {
         // colours and the same fixed axis as the strip — a preview that drew its own axis would show a
         // mountain where the ride is flat.
         let total = self.draft.distance_m();
-        let grades =
-            crate::ui::profile::grades_over(total.max(1.0), ui_profile_columns(), |distance| {
-                self.draft.grade_at(distance)
-            });
+        let grades = crate::ui::profile::grades_over(
+            total.max(1.0),
+            crate::ui::profile::WIDE_COLUMNS,
+            |distance| self.draft.grade_at(distance),
+        );
         let painter = ui.painter_at(picture);
         crate::ui::profile::preview(&painter, picture, &grades, config.profile.steep_max_pct);
+        // Every whole kilometre, so a stretch's length can be read off the picture it is drawn in.
+        crate::ui::profile::kilometre_lines(&painter, picture, total);
 
         // The lines a drag can take hold of, drawn where they are: without them the picture is a picture,
         // and a rider finds a boundary by accident.
         let mut travelled_km = 0.0;
+        let knob = KNOB_RADIUS_PT * scale;
         for index in 0..self.draft.stretches.len().saturating_sub(1) {
             travelled_km += self.draft.stretches[index].km;
             let x = x_of_distance(picture, total, travelled_km * 1000.0);
+            // The line starts under the knob, so the two read as one handle instead of a line with a dot on it.
             painter.line_segment(
                 [
-                    egui::pos2(x, picture.top() + 4.0),
+                    egui::pos2(x, picture.top() + knob),
                     egui::pos2(x, picture.bottom() - 4.0),
                 ],
-                egui::Stroke::new(2.0, BOUNDARY_LINE),
+                egui::Stroke::new(2.0, HANDLE),
             );
+            painter.circle_filled(egui::pos2(x, picture.top() + knob), knob, HANDLE);
         }
 
         // Under the pointer the shape can be **designed**: a stretch up and down for its gradient, a
@@ -732,12 +740,6 @@ impl EditorScreen {
 
         action
     }
-}
-
-/// How many columns the editor's picture has: enough that a 1.5 km rise is a visible bump on a 40 km route
-/// at any window width, and few enough that the picture stays the same blocky picture the lists draw.
-fn ui_profile_columns() -> usize {
-    240
 }
 
 #[cfg(test)]
@@ -1123,6 +1125,113 @@ mod tests {
             2.0,
             "a sideways drag does not touch the gradients"
         );
+    }
+
+    /// A boundary is a **handle**: an amber line that ends in a knob at the top of the picture, so it reads as
+    /// something to take hold of and not as one more grid line.
+    #[test]
+    fn a_boundary_is_an_amber_handle_with_a_knob() {
+        let config = scratch("editor-handles");
+        let scale = config.ui.text_scale.clamp(0.6, 4.0);
+        let mut page = EditorScreen::new_route();
+        page.draft_mut().stretches = vec![
+            DraftStretch { km: 6.0, pct: 1.0 },
+            DraftStretch { km: 2.0, pct: 4.0 },
+        ];
+        let (_, shapes) = draw(&mut page, &config);
+        let picture = plates(&shapes, crate::ui::profile::PREVIEW_BG)[0];
+        let boundary = x_of_distance(picture, 8_000.0, 6_000.0);
+
+        // The line: amber, and it starts under the knob rather than at the plate's edge.
+        let lines: Vec<(f32, f32, egui::Color32)> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                // The handle's own line: the kilometre grid draws one at 6 km too, and that one is not amber.
+                egui::Shape::LineSegment { points, stroke }
+                    if (points[0].x - boundary).abs() < 1.0 && stroke.color == HANDLE =>
+                {
+                    Some((points[0].y, points[1].y, stroke.color))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.len(), 1, "one line at the boundary: {lines:?}");
+        let (top, bottom, colour) = lines[0];
+        assert_eq!(colour, HANDLE, "the handle wears the app's amber");
+        assert!(
+            (top - (picture.top() + KNOB_RADIUS_PT * scale)).abs() < 1.0,
+            "the line starts under the knob: {top:.1} against {:.1}",
+            picture.top() + KNOB_RADIUS_PT * scale
+        );
+        assert!(
+            (bottom - (picture.bottom() - 4.0)).abs() < 1.0,
+            "and runs to the foot of the picture: {bottom:.1}"
+        );
+
+        // The knob: a filled circle of the same colour, centred on the line's top.
+        let knobs: Vec<(egui::Pos2, f32, egui::Color32)> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Circle(circle) if circle.fill == HANDLE => {
+                    Some((circle.center, circle.radius, circle.fill))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(knobs.len(), 1, "one knob: {knobs:?}");
+        let (centre, radius, _) = knobs[0];
+        assert!(
+            (centre.x - boundary).abs() < 1.0,
+            "the knob sits on the line: {centre:?} against {boundary:.1}"
+        );
+        assert!(
+            (radius - KNOB_RADIUS_PT * scale).abs() < 0.5,
+            "a fingertip's aim, not a dot: {radius:.1}"
+        );
+        assert!(
+            centre.y < picture.top() + 2.0 * radius,
+            "at the top of the picture: {centre:?}"
+        );
+    }
+
+    /// The picture carries a fine line at **every whole kilometre**, so a stretch's length can be read off the
+    /// shape it is drawn in — and none at the very end, where the plate's own edge is.
+    #[test]
+    fn the_picture_marks_every_kilometre() {
+        let config = scratch("editor-kilometres");
+        let mut page = EditorScreen::new_route();
+        page.draft_mut().stretches = vec![
+            DraftStretch { km: 6.0, pct: 1.0 },
+            DraftStretch { km: 2.0, pct: 4.0 },
+        ];
+        let (_, shapes) = draw(&mut page, &config);
+        let picture = plates(&shapes, crate::ui::profile::PREVIEW_BG)[0];
+
+        let mut lines: Vec<f32> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == crate::ui::profile::KILOMETRE_LINE =>
+                {
+                    Some(points[0].x)
+                }
+                _ => None,
+            })
+            .collect();
+        lines.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(
+            lines.len(),
+            7,
+            "8 km: a line at 1..7 km, none at 8: {lines:?}"
+        );
+        for (index, x) in lines.iter().enumerate() {
+            let expected = picture.left() + (index as f32 + 1.0) / 8.0 * picture.width();
+            assert!(
+                (x - expected).abs() < 1.0,
+                "line {} stands at {x:.1}, expected {expected:.1}",
+                index + 1
+            );
+        }
     }
 
     /// The two texts are **beside each other** and each is a control tall: the room two stacked rows took is
