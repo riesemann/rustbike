@@ -285,6 +285,11 @@ pub const PAGE_PAD: f32 = 22.0;
 /// purpose — a rider looks for it once.
 pub const FOOTNOTE_PT: f32 = 10.0;
 
+/// The size of a page's **hint line**: the sentence under a row of controls that says what the choice means
+/// ("surface gravel (crr 0.012 = +1.2 % constant)"). One tier below a list row, because it is read once and
+/// then only glanced at — at a body's size it competed with the answer it explains.
+pub const HINT_PT: f32 = 12.0;
+
 /// The size of a page's own title — the heading that says which screen is up.
 ///
 /// One number for every page of the app, so the settings page, the ride list and a picker all start

@@ -1745,10 +1745,20 @@ impl StartScreen {
             self.editor_ui(ui)
         } else {
             match self.picker {
-                Some(kind) => crate::ui::style::padded(ui, |ui| self.picker_ui(ui, kind)),
+                // A picker is a page like the others: the app's own style, then the page's padding. Without
+                // it the list's controls (a scroll bar, a field, a separator) were egui's defaults while the
+                // same controls on the settings page wore the app's navy — the one page that looked foreign.
+                Some(kind) => crate::ui::style::scoped(ui, crate::ui::style::ROOT_PT, |ui| {
+                    crate::ui::style::padded(ui, |ui| self.picker_ui(ui, kind))
+                }),
                 None if self.settings.is_some() => self.settings_ui(ui),
                 None if self.history.is_some() => self.history_ui(ui),
-                None => crate::ui::style::padded(ui, |ui| self.home_ui(ui)),
+                // The home screen is a page like the others: the app's own style, then the page's padding.
+                // Its chips and buttons set their own colours, but the slider and the fields beside them
+                // were egui's defaults — the last page that looked foreign.
+                None => crate::ui::style::scoped(ui, crate::ui::style::ROOT_PT, |ui| {
+                    crate::ui::style::padded(ui, |ui| self.home_ui(ui))
+                }),
             }
         };
 
@@ -2333,7 +2343,7 @@ impl StartScreen {
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new(self.choice_line())
-                        .size(BODY_PT * scale)
+                        .size(crate::ui::style::HINT_PT * scale)
                         .weak(),
                 );
 
@@ -2425,7 +2435,7 @@ impl StartScreen {
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new(self.view_line())
-                        .size(BODY_PT * scale)
+                        .size(crate::ui::style::HINT_PT * scale)
                         .weak(),
                 );
             });
@@ -6579,6 +6589,118 @@ mod tests {
         assert_eq!(plates, 0, "an empty library has no shape to draw");
     }
 
+    /// The home screen runs under the app's own style too — its slider wears the app's radius, not egui's
+    /// default — and its hint lines are a tier below the body: a sentence that explains a choice must not
+    /// compete with the answer it explains.
+    #[test]
+    fn the_home_screen_runs_under_the_app_style_and_its_hints_are_small() {
+        let (config, config_path, _library, _shelf) = scratch("home-style");
+        let scale = config.ui.text_scale.clamp(0.6, 4.0);
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1080.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        // A chosen chip's plate: the amber one. Its corner is the app's radius, not egui's default 2 — the one
+        // thing a page that forgot the style would show.
+        let chip = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(plate)
+                    if plate.fill == crate::ui::style::AMBER && plate.rect.height() > 40.0 =>
+                {
+                    Some(plate)
+                }
+                _ => None,
+            })
+            .expect("a chosen chip's plate");
+        assert_eq!(
+            chip.corner_radius,
+            egui::CornerRadius::same(6),
+            "the app's radius — the page runs under the app style"
+        );
+
+        // The hint line, and the route line it must not compete with.
+        let height_of = |needle: &str| -> f32 {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text().contains(needle) => {
+                        Some(text.galley.size().y)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no line containing {needle}"))
+        };
+        let hint = height_of("surface gravel");
+        let body = height_of("no route picked yet");
+        assert!(
+            hint < body,
+            "the hint is smaller than the page's own line: {hint:.1} against {body:.1}"
+        );
+        assert!(
+            (hint - crate::ui::style::HINT_PT * scale * 1.2).abs() < 4.0,
+            "and it is the hint tier: {hint:.1} for {} pt",
+            crate::ui::style::HINT_PT
+        );
+    }
+
+    /// A picker is a page like the others: it runs under the app's own style. The row plate's corner is the
+    /// app's radius, not egui's default — the one thing a page that forgot the style would show.
+    #[test]
+    fn a_picker_runs_under_the_app_style() {
+        let (config, config_path, _library, _shelf) = scratch("picker-style");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_picker(Kind::Virtual);
+        screen.set_cursor(Kind::Virtual, 1);
+
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        // The picked row's plate: the amber one, one row tall.
+        let plate = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(plate)
+                    if plate.fill == crate::ui::style::AMBER
+                        && plate.rect.width() > 600.0
+                        && (20.0..60.0).contains(&plate.rect.height()) =>
+                {
+                    Some(plate)
+                }
+                _ => None,
+            })
+            .expect("the picked row is plated");
+        assert_eq!(
+            plate.corner_radius,
+            egui::CornerRadius::same(6),
+            "the app's radius, not egui's default 2 — the page runs under the app style"
+        );
+    }
+
     /// The two squares at the right end of a route's row: the first opens **that** row in the editor, the
     /// second asks before its file goes. Both are pressed in the row — the foot keeps only Choose, New route
     /// and Back — and a square is not a row: pressing one does not also pick the route.
@@ -7075,8 +7197,10 @@ mod tests {
     #[test]
     fn the_surface_and_view_rows_carry_their_icons() {
         let (config, path, _library, _shelf) = scratch("chip-icons");
+        // The app's own window (1920 × 1080): under the app style the home screen is taller than 900 px, and a
+        // row that is scrolled out of the clip is not a row that is missing.
         let screen_rect =
-            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1080.0));
         let ctx = crate::ui::style::headless_context();
         let mut screen = StartScreen::new(&config, &path, None, None);
         // The plate tone is read from the `Ui` the page is drawn in — the same place a chosen switch
