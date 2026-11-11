@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The home screen runs under the app's own style too, and its hint lines are a tier smaller.** It was the last
+  page on egui's defaults — the difficulty slider and the fields beside it now wear the app's navy and radius
+  like every other control. The sentence under a row of chips ("surface gravel (crr 0.012 = +1.2 % constant)")
+  is set at a new `HINT_PT` (12 pt) instead of the body's size: it explains a choice, it does not compete with
+  it. The page is a little taller for it, so a window shorter than about 1000 px scrolls to the view row.
+- **A picker runs under the app's own style.** It was the one page that did not: its list, its scroll bar and
+  its separators wore egui's defaults while the same controls on the settings page wore the app's navy — the
+  page looked foreign next to the others. It is wrapped in the style now, like every other page.
 - **The picked row of a list is the amber plate with dark writing on it, and the hover is a whisper.** The
   table sets the selection colours itself, so the picked row is the same amber in the ride list and in both
   pickers (a picker applies no style, and egui's own blue selection was what it showed); its writing takes the

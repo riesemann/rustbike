@@ -85,6 +85,10 @@ and the view, start**.
   the verdict — so the foot no longer has to say "waiting for the trainer" twice. A rider
   who knows what they are doing is never blocked by a missing strap: the strap is not the trainer, and
   the column says which one is missing.
+The page runs under the app's own style, like every other page, and the sentence under each row of chips is
+set a tier smaller than the page's own lines (`HINT_PT`): it says what the choice means, it does not compete
+with it.
+
 * **Surface** — which surface the ride is ridden on: **street**, **gravel** or **mtb** (`1`/`2`/`3`; the
   foot line names those keys). It is a setting, not a filter: it decides how much resistance the surface
   costs. Each choice is a **button** — the same widget the settings page's switches are — with a small

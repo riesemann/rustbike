@@ -5,6 +5,9 @@ the home screen, and it hands the route you pick straight back there — it neve
 
 <!-- screenshot: docs/views/screenshots/route-picker.png -->
 
+Both pickers run under the app's own style, like every other page — the list, its scroll bar and its
+separators wear the same navy as the settings page's controls.
+
 Both pickers are **tables**, drawn the way the ride list is drawn ([history.md](history.md)): a picture
 of the route in the first column, its name in the one column that gives way — cut with an ellipsis
 when the window is narrow — and the numbers right-aligned beside it under a heading row that stays put

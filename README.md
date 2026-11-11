@@ -910,7 +910,9 @@ advertises without offering a single GATT service — says so instead of offerin
 never work. Nothing here scans by itself, and a device that is switched off keeps its row (*not in
 range*): "is the trainer still assigned?" is the question this page gets opened to answer.
 
-This page is where the **Bootstrap-shaped style** (`src/ui/style.rs`) is being tried out: 6 px corner
+Every page runs under the **Bootstrap-shaped style** (`src/ui/style.rs`) — the home screen and the pickers
+included, so a slider, a field and a scroll bar look the same wherever they stand. This page is where it is
+being tried out: 6 px corner
 radius, a 1 px edge, flat controls that do not grow on hover, a 0.15 s colour transition, and
 Bootstrap's filled/outlined pair on the two buttons — amber for the one that acts, outlined for the
 way out. A **filled** button is one surface: its edge is drawn in its own fill colour, so nothing is traced
@@ -1112,6 +1114,14 @@ cargo run -- --check /path/to/route.gpx
 
 Prints the route summary, the smoothed elevation profile, the detected climbs
 and the distance-bin raster.
+
+## Not done yet
+
+* **A German translation, as a second language.** Every word on screen is English today, and so is the code and
+  this documentation. A second language means the strings have to leave the code: one table of keys, the
+  language in the config, and a test that every key exists in every language — otherwise a screen quietly falls
+  back to English in the middle of a sentence. Not started. It is deliberately last of the open items: a
+  translation is cheap to add and expensive to keep in sync while the screens are still moving.
 
 ## Credits
 
