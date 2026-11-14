@@ -17,3 +17,11 @@ install-path = "~/.local/bin"
 hosting = "github"
 # Whether to install an updater program
 install-updater = false
+
+# System packages the build needs, per package manager. `btleplug` reaches dbus
+# through `bluez-async`, and `libdbus-sys`' build script needs pkg-config and the
+# dbus headers to be present: the one thing a Manjaro build has and an Ubuntu
+# runner does not. (`wayland-sys` and `x11-dl` dlopen, so they need no headers.)
+[dist.dependencies.apt]
+libdbus-1-dev = "*"
+pkg-config = "*"
