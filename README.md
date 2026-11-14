@@ -80,6 +80,8 @@ for whoever reads the code.
 
 
 * [Getting started](docs/getting-started.md) — what you need, build, first ride, where the data lives.
+* [Installing](docs/installing.md) — per platform: the release's one-line installer and tarball, what the binary
+  needs, uninstalling, and building from source. Linux is the one that is built today.
 * [Routes](docs/routes.md) — GPX/TCX, the routes directory, and the virtual routes (training sessions).
 * [Configuration](docs/configuration.md) — the config file, section by section.
 * [Home Assistant](docs/home-assistant.md) — rustbike as an MQTT device, a ready-to-paste automation that
@@ -104,7 +106,8 @@ It fetches the archive for the machine it runs on, checks it against the sha256 
 `rustbike` in `~/.local/bin`. If you would rather unpack it yourself, the release also carries the plain
 `rustbike-x86_64-unknown-linux-gnu.tar.xz` (the binary plus this README, the changelog and the licence). It is
 built on Ubuntu 22.04, so it wants glibc 2.35 or newer. There is no Windows or macOS build yet — on those, and
-on any other platform, build from source (below).
+on any other platform, build from source (below). What the binary needs, the installer's environment variables,
+uninstalling and the build's own system packages are in **[Installing](docs/installing.md)**.
 
 ## Building
 

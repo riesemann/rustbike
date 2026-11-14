@@ -7,7 +7,7 @@
 * Optionally a **heart-rate strap** (any BLE `0x180D`) and a **Zwift Click v2** for shifting at
   the handlebar (the app can shift from the keyboard alone).
 * A Linux desktop with BlueZ. Windows and macOS share the code but have not had their build
-  pass yet (M6).
+  pass yet (M6) — the prebuilt route is in [Installing](installing.md).
 
 Without any of that: `cargo run -- --no-ble` opens the window and drives the ride
 synthetically, so you can look at everything except the trainer. Add `--speed 60` to
@@ -17,6 +17,9 @@ app's own and **cannot be uploaded to Strava** — the ride list wears a lock wh
 square would be (nothing on it was ridden).
 
 ## Build and start
+
+If you would rather not build it at all, [Installing](installing.md) has the release's one-line installer and
+its tarball.
 
 ```sh
 cargo build --release              # the binary is target/release/rustbike

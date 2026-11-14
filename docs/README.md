@@ -2,6 +2,9 @@
 
 What the README is too short for, in the order a new rider meets it.
 
+* **[Installing](installing.md)** — per platform: the one-line installer, the tarball, what the binary needs
+  and how to uninstall it, and the two packages a build from source wants. Linux today; Windows and macOS when
+  their builds exist.
 * **[Using the app](views/README.md)** — the app view by view, one page each: the home screen,
   the route picker, the ride, the navigation view, the compact HUD, the history, the end of a
   ride, the settings page. Screenshots to follow.

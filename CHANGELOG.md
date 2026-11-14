@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **A manual page for installing the app, per platform: [docs/installing.md](docs/installing.md).** Linux gets
+  the whole page, because it is what is built: what the binary needs (x86_64, glibc 2.35, a desktop, BlueZ, a
+  portal for the import dialog), the one-line installer and the three environment variables that change what it
+  does, the tarball for anyone who would rather unpack it by hand, how to uninstall it — and the difference
+  between removing the binary and removing the folder that is your history — plus the two system packages a
+  build from source wants, with the crate that is the reason for each. Windows and macOS have a section each
+  that says what is missing rather than pretending: the console-window line, the handlebar remote that is
+  Linux-only, the ACL the token file will need, and macOS's signing and notarizing. The README and
+  [the manual's index](docs/README.md) point at it, and *Getting started* now says where the prebuilt route is.
+
 ## [0.10.2] - 2026-11-14
 
 ### Security
