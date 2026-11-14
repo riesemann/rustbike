@@ -9,8 +9,8 @@ cargo-dist-version = "0.34.0"
 ci = "github"
 # The installers to generate for each app
 installers = ["shell", "powershell", "msi"]
-# `wix/main.wxs` is hand-maintained (the Start menu entries), so dist must neither regenerate nor
-# diff-check it. This is the documented "unmanaged" route for the MSI template.
+# `wix/main.wxs` is hand-maintained now (the Start menu entries), so dist must neither regenerate
+# nor diff-check it. This is the documented "unmanaged" route for the MSI template.
 allow-dirty = ["msi"]
 # Target platforms to build apps for (Rust target-triple syntax)
 # macOS is two targets and not the `universal2` triple: cargo-dist 0.34 answers "Unrecognized
