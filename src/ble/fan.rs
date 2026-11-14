@@ -340,7 +340,10 @@ async fn reach(
             // advertisement says what it is doing, and that cache is empty for a device this process has
             // not scanned yet. A silent one falls through to the scan below: what the fan is doing is
             // part of the answer, not a bonus.
-            if normalise(&peripheral.address().to_string()) == wanted
+            if normalise(&crate::ble::device_identity(
+                &peripheral.id().to_string(),
+                &peripheral.address().to_string(),
+            )) == wanted
                 && let Some((name, state)) = advertised(&peripheral).await
             {
                 return Ok((peripheral, Some(name), Some(state)));
@@ -366,7 +369,11 @@ async fn reach(
                 let Ok(peripheral) = adapter.peripheral(&id).await else {
                     continue;
                 };
-                if normalise(&peripheral.address().to_string()) == wanted {
+                if normalise(&crate::ble::device_identity(
+                    &id.to_string(),
+                    &peripheral.address().to_string(),
+                )) == wanted
+                {
                     found = Some(peripheral);
                     break;
                 }
@@ -396,10 +403,11 @@ async fn reach(
 /// checked here, because a fan that is not one of the two kinds this app drives must not be talked to.
 async fn advertised(peripheral: &Peripheral) -> Option<(String, State)> {
     let props = peripheral.properties().await.ok().flatten()?;
+    let id = peripheral.id().to_string();
     let info = crate::ble::DeviceInfo {
-        id: peripheral.id().to_string(),
+        id: id.clone(),
         name: props.local_name.clone().unwrap_or_default(),
-        address: props.address.to_string(),
+        address: crate::ble::device_identity(&id, &props.address.to_string()),
         rssi: props.rssi,
         services: Vec::new(),
         advertises_ftms: false,

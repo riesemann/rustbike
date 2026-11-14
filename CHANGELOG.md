@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **On a Mac the Bluetooth list came apart, and the device a rider wanted was gone before he pressed its
+  purpose.** CoreBluetooth hands out no address at all — btleplug answers `00:00:00:00:00:00` for **every**
+  peripheral — and the app keyed the settings list, the assignment it writes and every later lookup on that
+  address: each device the radio reported *replaced* the row before it, the list never held two devices at
+  once, and an assignment stored an address no device can have. The app now takes the peripheral's own
+  identity where the platform has no address (on macOS a CoreBluetooth UUID, stable for that Mac and that
+  device) and carries it through the list, the config line and the lookups; the fan's own search for the
+  address it was assigned goes through the same rule. An all-zero address left in a config by the version
+  that had the bug reads as *nothing assigned*, so the name search takes over instead of waiting for a
+  device that cannot exist. **A line written on a Mac is therefore not portable** — it names a device as
+  that Mac spells it, and means nothing on Linux or Windows.
+
 ## [0.11.0] - 2026-11-14
 
 ### Added

@@ -22,7 +22,9 @@ listed first (the radio reports them in whatever order it hears them, and the th
 the one with the strongest signal), and a device **the scan did not see** — an assignment whose device is
 asleep — sits at the bottom, because that is a row you check rather than one you assign from. Pressing a purpose
 assigns the device to it; pressing the one it already has takes the purpose away again. One device serves one purpose, and an assignment is stored as the
-device's **address**, so the app reaches it without searching for it by name.
+device's **address**, so the app reaches it without searching for it — on macOS, where CoreBluetooth has
+no addresses to hand out at all (every peripheral reports the same zeroes), it is the device's own identity
+instead, so a line written on a Mac matches that Mac's device and not another.
 
 Three habits make that safe to use: nothing on this page scans by itself (a device switched on while
 the page is open shows up on the next press), nothing scans while a ride is running (the ride owns the

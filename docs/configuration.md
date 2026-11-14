@@ -80,6 +80,12 @@ The address is the thing BlueZ needs to reach a device without searching for it 
 while a name is neither unique nor always present (a device that is switched off still has its address,
 and the settings page shows it as *not in range*).
 
+**On macOS that value is not a MAC address, because CoreBluetooth has none.** btleplug reports the same
+all-zero address for every peripheral, so the app uses the device's own CoreBluetooth identity (a UUID)
+instead — unique on that Mac, and stable for the same device there, but not portable: a line written on
+a Mac means nothing on a Linux box, and the other way round. On Linux (and Windows) the line is the
+Bluetooth address as before.
+
 ### `[fan]`, a fan that follows the watts
 
 A fan is not a device of the ride: it contributes no watts, no heart rate, and it has to be **switchable

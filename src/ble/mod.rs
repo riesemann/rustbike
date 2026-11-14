@@ -46,6 +46,8 @@ pub struct DeviceInfo {
     ///
     /// Unlike [`DeviceInfo::id`] — a D-Bus path on Linux (`hci0/dev_D7_20_...`) — this is the thing a
     /// rider can recognise and a config can hold, and it is what the settings page assigns to a role.
+    /// Where the platform has no address to hand out (macOS), the id stands in for it — see
+    /// [`device_identity`], which is the one place that rule lives.
     pub address: String,
     pub rssi: Option<i16>,
     /// Advertised service UUIDs, 16-bit ones in short form.
@@ -1623,6 +1625,31 @@ pub fn ble_config(config: &crate::config::Config) -> BleConfig {
     }
 }
 
+/// What the radio answers when it has no address to give.
+///
+/// CoreBluetooth never hands one out: btleplug's macOS backend answers `BDAddr::default()` for
+/// **every** peripheral, which reads exactly like this. Taken at face value it made every device the
+/// same device.
+pub const NO_ADDRESS: &str = "00:00:00:00:00:00";
+
+/// The identity a device is listed, assigned and looked up under.
+///
+/// On Linux that is the adapter's own address — what a rider recognises, what `[devices.roles]`
+/// holds and what BlueZ needs to reach a device without searching for it. Where the platform has
+/// none ([`NO_ADDRESS`]), the peripheral's id stands in: it is unique there (a CB UUID, stable for
+/// the same Mac and the same device), while the address is the same zeroes for everything. Without
+/// this the settings page's list collapsed to a single row — the list is keyed by address, so every
+/// device that showed up *replaced* the last one instead of standing beside it — and an assignment
+/// matched whichever device came first.
+pub fn device_identity(id: &str, address: &str) -> String {
+    let address = address.trim();
+    if address == NO_ADDRESS {
+        id.to_string()
+    } else {
+        address.to_string()
+    }
+}
+
 /// Everything a device tells the world during a scan.
 ///
 /// Shared by the session's worker and the settings page's own short-lived scan (`crate::ble::scan`):
@@ -1632,7 +1659,7 @@ pub(crate) async fn describe(key: &str, peripheral: &Peripheral) -> Option<Devic
     Some(DeviceInfo {
         id: key.to_string(),
         name: props.local_name.clone().unwrap_or_else(|| key.to_string()),
-        address: props.address.to_string(),
+        address: device_identity(key, &props.address.to_string()),
         rssi: props.rssi,
         advertises_ftms: props.services.contains(&uuids::FTMS_SERVICE),
         advertises_wahoo: props.services.contains(&uuids::WAHOO_TRAINER_SERVICE),
@@ -1737,6 +1764,11 @@ pub fn assigned_address(roles: &crate::config::Roles, role: Role) -> Option<Stri
         .get(role.as_str())
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
+        // [`NO_ADDRESS`] is not an address any device can have: it is what the settings page wrote on
+        // a platform that hands none out (macOS) before the identity fix. An assignment that can never
+        // match is worse than none — it keeps the role empty for good while the page says it is
+        // assigned — so it reads as "nothing assigned" and the name search takes over again.
+        .filter(|value| value != NO_ADDRESS)
 }
 
 /// Which device fills a role in a scan.
@@ -2124,6 +2156,65 @@ mod tests {
             advertises_ftms: ftms,
             ..Default::default()
         }
+    }
+
+    /// macOS hands out no address at all: btleplug answers `00:00:00:00:00:00` for every peripheral.
+    /// Read as an address, every device became the same device — the settings list is keyed by it, so
+    /// each device that showed up *replaced* the row before it (the list never grew past one row, and
+    /// the device a rider wanted to assign was gone by the time he clicked), and an assignment matched
+    /// whichever device came first. The id is unique there, so it is the identity.
+    #[test]
+    fn a_device_the_radio_gives_no_address_for_is_its_id() {
+        assert_eq!(
+            device_identity("hci0/dev_D7_20_12_61_93_7A", "D7:20:12:61:93:7A"),
+            "D7:20:12:61:93:7A",
+            "an address that is there is the identity"
+        );
+        assert_eq!(
+            device_identity("1E4F5A23-9C1B-4F2E-8D3A-6B7C8D9E0F11", NO_ADDRESS),
+            "1E4F5A23-9C1B-4F2E-8D3A-6B7C8D9E0F11",
+            "and where there is none, the id is"
+        );
+        // The ids have to be distinct here, so the helper is not the right fixture: on a Mac it is a
+        // UUID per peripheral. Two devices sharing an id would be one device, zero address or not.
+        let one = DeviceInfo {
+            id: "1E4F5A23-9C1B-4F2E-8D3A-6B7C8D9E0F11".to_string(),
+            name: "KICKR CORE 3684".to_string(),
+            address: NO_ADDRESS.to_string(),
+            advertises_ftms: true,
+            ..Default::default()
+        };
+        let other = DeviceInfo {
+            id: "2A7B6C44-8D2E-4A1F-9B5C-3D4E5F6A7B8C".to_string(),
+            name: "Polar H10".to_string(),
+            address: NO_ADDRESS.to_string(),
+            advertises_ftms: false,
+            ..Default::default()
+        };
+        assert_ne!(
+            device_identity(&one.id, &one.address),
+            device_identity(&other.id, &other.address),
+            "two devices that both report no address are still two devices"
+        );
+    }
+
+    /// An assignment the buggy page wrote on a Mac — the all-zero address, which no device can ever
+    /// have — is not an assignment: left standing it keeps the role empty for good (the app waits for
+    /// a trainer that cannot exist), while read as "nothing assigned" the name search takes over again.
+    #[test]
+    fn an_assignment_that_names_no_address_is_not_an_assignment() {
+        let mut roles = crate::config::Roles::new();
+        roles.insert("trainer".to_string(), NO_ADDRESS.to_string());
+        assert_eq!(assigned_address(&roles, Role::Trainer), None);
+        let devices = vec![seen("KICKR CORE 3684", "D7:20:12:61:93:7A", true)];
+        assert_eq!(
+            pick_role(&devices, &roles, Role::Trainer, || pick_trainer(
+                &devices, ""
+            ))
+            .map(|device| device.name),
+            Some("KICKR CORE 3684".to_string()),
+            "the name search decides again"
+        );
     }
 
     /// An assigned device **is** the device for that role — and the name search is what it replaces, not
