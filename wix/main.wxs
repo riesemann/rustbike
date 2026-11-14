@@ -138,9 +138,10 @@
                       installed exe by its File id, so the target is not a path typed a second
                       time. The uninstall entry calls the same `msiexec /x` the Add/remove panel
                       calls, so both go through the Windows Installer's own bookkeeping. The
-                      component's keypath is a registry value under HKLM, matching the per-machine
-                      scope of this installer: the Start menu group goes to All Users, and a
-                      keypath under HKCU would not line up with that.
+                      component's keypath is a registry value under HKCU, and that is not a choice:
+                      WiX's ICE43 wants a non-advertised shortcut's keypath in the HKCU hive even
+                      for a per-machine package; a keypath under HKLM makes `light` fail
+                      validation, and no MSI comes out at all.
                     -->
                     <Component Id='StartMenuEntries' Guid='*'>
                         <Shortcut
@@ -156,7 +157,7 @@
                             Arguments='/x [ProductCode]'/>
                         <RemoveFolder Id='RemoveApplicationProgramsFolder' On='uninstall'/>
                         <RegistryValue
-                            Root='HKLM'
+                            Root='HKCU'
                             Key='Software\Tobias Riesemann\rustbike'
                             Name='StartMenuEntries'
                             Type='integer'
