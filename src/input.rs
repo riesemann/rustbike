@@ -18,8 +18,6 @@
 //! **configured**, not guessed from the declaration, and the log says which code arrived when
 //! a configured one never does.
 
-use std::sync::mpsc;
-
 /// Where Linux lists its input devices.
 pub const PROC_DEVICES: &str = "/proc/bus/input/devices";
 
@@ -357,6 +355,32 @@ pub fn classify(err: &std::io::Error, node: &str) -> Readiness {
 /// 100 ms is short enough to be invisible in a Disconnect and long enough to cost nothing.
 const READER_POLL_MS: std::os::raw::c_int = 100;
 
+/// Start a reader on its own thread — the one place the thread is Linux's, so the three callers
+/// (the ride's remote, its re-look, and the settings page's learn button) do not each carry a
+/// `cfg` of their own.
+///
+/// Linux only, like [`follow`]: the reader polls a `/dev/input` node. Everywhere else there is no
+/// such node, nothing reaches this, and it answers `None`.
+#[cfg(target_os = "linux")]
+pub(crate) fn spawn_reader(
+    file: std::fs::File,
+    events: std::sync::mpsc::Sender<KeyEvent>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Option<std::thread::JoinHandle<()>> {
+    Some(std::thread::spawn(move || follow(file, events, stop)))
+}
+
+/// See the Linux [`spawn_reader`]: there is no `/dev/input` to poll on this platform, so there is
+/// no reader to start.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn spawn_reader(
+    _file: std::fs::File,
+    _events: std::sync::mpsc::Sender<KeyEvent>,
+    _stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Option<std::thread::JoinHandle<()>> {
+    None
+}
+
 /// Read key events off an open device until the device goes away **or the reader is told to stop**.
 ///
 /// On its own thread by design. Two ways out, and both matter: a read error means the device went
@@ -370,7 +394,7 @@ const READER_POLL_MS: std::os::raw::c_int = 100;
 #[cfg(target_os = "linux")]
 pub fn follow(
     mut file: std::fs::File,
-    events: mpsc::Sender<KeyEvent>,
+    events: std::sync::mpsc::Sender<KeyEvent>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     use std::io::Read;
@@ -550,17 +574,8 @@ impl Remote {
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (sender, events) = std::sync::mpsc::channel();
         let reader_stop = stop.clone();
-        // The reader thread is Linux's, like the reader itself — and on any other platform this line
-        // is unreachable anyway, because `locate` above has already answered `Missing`.
-        #[cfg(target_os = "linux")]
-        let reader = Some(std::thread::spawn(move || {
-            follow(file, sender, reader_stop)
-        }));
-        #[cfg(not(target_os = "linux"))]
-        let reader = {
-            let _ = (file, sender, reader_stop);
-            None
-        };
+        // The reader thread is Linux's, like the reader itself (see [`spawn_reader`]).
+        let reader = spawn_reader(file, sender, reader_stop);
         Some(Self {
             label,
             events,
@@ -603,10 +618,10 @@ impl Remote {
         };
         let (sender, events) = std::sync::mpsc::channel();
         let reader_stop = self.stop.clone();
-        let reader = std::thread::spawn(move || follow(file, sender, reader_stop));
+        let reader = spawn_reader(file, sender, reader_stop);
         // The thread this one replaces ended by itself (that is how the reader noticed the device
         // was gone), so there is nothing to wait for.
-        self.reader = Some(reader);
+        self.reader = reader;
         println!(
             "remote: {label} ({node}) is back - key {} up, key {} down",
             self.up, self.down
