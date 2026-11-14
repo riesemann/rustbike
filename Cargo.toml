@@ -5,6 +5,7 @@ edition = "2024"
 description = "Indoor cycling app: ride a GPX route on a smart trainer, record the ride, upload to Strava."
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/riesemann/rustbike"
 keywords = ["cycling", "indoor", "trainer", "ftms", "ble", "gpx"]
 categories = ["command-line-utilities"]
 
@@ -50,3 +51,8 @@ uuid = "1.27.0"
 # without an LTO-heavy build, and the debug one stays available for tests.
 lto = "thin"
 strip = true
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"

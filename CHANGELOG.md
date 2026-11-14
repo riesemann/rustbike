@@ -261,6 +261,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   activity's edit page in the browser as well, so the file and the **Media** box it goes into are on screen at
   the same moment. A ride Strava has not seen has no page of its own, and only the file manager opens.
 
+- **The Linux release is built in CI and comes as a tarball and a one-line installer.** A tag push now builds on
+  GitHub's runners instead of on the author's machine, and the release carries
+  `rustbike-x86_64-unknown-linux-gnu.tar.xz` (the binary plus README, CHANGELOG and LICENSE) and a
+  `rustbike-installer.sh`: the script fetches the tarball for the machine it runs on, checks it against the
+  sha256 embedded in itself, and puts the binary in `~/.local/bin`. Built on Ubuntu 22.04, so it wants glibc
+  2.35 or newer; Windows and macOS are not built yet.
+
 ## [0.9.1] - 2026-11-07
 
 ### Added
