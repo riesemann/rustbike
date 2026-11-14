@@ -350,7 +350,7 @@ impl SettingsScreen {
                 let (sender, events) = std::sync::mpsc::channel();
                 let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let reader_stop = stop.clone();
-                std::thread::spawn(move || crate::input::follow(file, sender, reader_stop));
+                let _ = crate::input::spawn_reader(file, sender, reader_stop);
                 self.learn = Some(Learn {
                     direction,
                     events,
