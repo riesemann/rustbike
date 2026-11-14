@@ -28,7 +28,7 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.11.1** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
+**0.12.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
 summary and end screen, the history list, the best-time comparison with the reference
 marker on the map, the home screen (route library, import, the surface **and the view**
 the ride is watched in, **training profiles** — virtual sessions that need no shifting —
@@ -57,7 +57,10 @@ four advisories against 0.23.45 are fixed. **0.11.0 builds for Windows and macOS
 first Mac run asked for**: the archive unpacks and the app opens there (unsigned, so the first launch is a
 right-click → *Open* or `xattr -d com.apple.quarantine`), and its Bluetooth list — which could only ever hold one
 device, and could not assign any of them — is fixed; a line in `[devices.roles]` on a Mac is that Mac's own name
-for the device now, and means nothing on Linux or Windows. Windows is still unstarted. What the app does *not* do — the shifting line included — is listed
+for the device now, and means nothing on Linux or Windows. **0.12.0 gives the Windows installer something to
+click**: the Start menu now holds *rustbike* and *Uninstall rustbike*, and the first Windows run — the window
+opens, and the trainer, the strap, the fan and the Zwift Click are all found — is what the install guide
+describes. What the app does *not* do — the shifting line included — is listed
 under *Known limitations* in [CHANGELOG.md](CHANGELOG.md#known-limitations), in the newest release's section.
 
 The project is assembled from three proven prototypes:
@@ -109,8 +112,9 @@ curl --proto '=https' --tlsv1.2 -LsSf \
 It fetches the archive for the machine it runs on, checks it against the sha256 it carries, and puts
 `rustbike` in `~/.local/bin`. If you would rather unpack it yourself, the release also carries the plain
 `rustbike-x86_64-unknown-linux-gnu.tar.xz` (the binary plus this README, the changelog and the licence). It is
-built on Ubuntu 22.04, so it wants glibc 2.35 or newer. There is no Windows or macOS build yet — on those, and
-on any other platform, build from source (below). What the binary needs, the installer's environment variables,
+built on Ubuntu 22.04, so it wants glibc 2.35 or newer. Windows and macOS have had their own artifacts since
+0.11.0 — a `.msi`, a `.zip` and a PowerShell installer for Windows, one `.tar.xz` per kind of Mac — so on any
+other platform build from source (below). What the binary needs, the installer's environment variables,
 uninstalling and the build's own system packages are in **[Installing](docs/installing.md)**.
 
 ## Building
