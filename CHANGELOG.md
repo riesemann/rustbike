@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The stretch editor counts its stretches.** Every row in the list is numbered, and the same number sits on
+  the handle that ends that stretch in the picture, so a route of twenty stretches can be read from the list to
+  the shape without counting boundaries. The last stretch wears no handle — its end is the plate's own edge.
+
 ### Fixed
 
 - **The window is dark on a Mac, whatever the desktop is set to.** The app's own palette is dark, but the

@@ -49,7 +49,9 @@ The picture is not decoration — it is the second way to write the same fields:
   can be squeezed below 0.05 km. Horizontally it takes hold of the *line*, never of a gradient.
 * The cursor says which of the two is under the pointer (`↔` on a line, `↕` in a stretch). A boundary is drawn
   as a **handle**: an amber line that ends in a round knob at the top of the picture — the app's colour for
-  "this is a control", so it cannot be mistaken for one of the kilometre grid lines.
+  "this is a control", so it cannot be mistaken for one of the kilometre grid lines. Beside the knob stands the
+  number of the stretch that ends there, the same number the row wears in the list, so a long route can be read
+  from one to the other without counting boundaries. The last stretch has no handle: its end is the plate's edge.
 * **`ctrl+z`** takes back the last change — one step per change, and a drag is one change however many frames
   it lasted. The page keeps the last 50. What a text field did is the field's own undo, while the caret is in
   it.

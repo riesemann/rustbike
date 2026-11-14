@@ -232,6 +232,11 @@ pub const HANDLE: egui::Color32 = style::AMBER;
 /// now (one per kilometre).
 pub const KNOB_RADIUS_PT: f32 = 4.0;
 
+/// The plate behind the number on a boundary's knob. Darker than the picture's own ground, so the digit reads
+/// over a bar of any colour the gradient ramp can produce — a route with twenty stretches is a list, and a list
+/// without numbers is a list you count with your finger.
+pub const BADGE: egui::Color32 = egui::Color32::from_rgb(18, 20, 26);
+
 /// How far into a boundary line the pointer took hold — so the line follows the hand instead of jumping to it.
 fn boundary_offset(rect: egui::Rect, total_m: f64, draft: &Draft, pos: egui::Pos2) -> f32 {
     let mut travelled_km = 0.0;
@@ -572,6 +577,18 @@ impl EditorScreen {
                     let mut remove: Option<usize> = None;
                     for index in 0..self.draft.stretches.len() {
                         ui.horizontal(|ui| {
+                            // The row's number, and the same number on the handle that ends this stretch in the
+                            // picture: the list and the shape are two views of one thing, and a route of twenty
+                            // stretches is a list you count with your finger unless the two agree.
+                            ui.add_sized(
+                                [22.0 * scale, ui.spacing().interact_size.y],
+                                egui::Label::new(
+                                    egui::RichText::new(format!("{}", index + 1))
+                                        .size(ROW_PT * scale)
+                                        .color(style::GREY),
+                                )
+                                .halign(egui::Align::RIGHT),
+                            );
                             let stretch = &mut self.draft.stretches[index];
                             ui.add(
                                 egui::DragValue::new(&mut stretch.km)
@@ -659,6 +676,32 @@ impl EditorScreen {
                 egui::Stroke::new(2.0, HANDLE),
             );
             painter.circle_filled(egui::pos2(x, picture.top() + knob), knob, HANDLE);
+            // The row's number, beside the handle that ends that stretch: the same digit in the list and in the
+            // picture, so the eye can go from one to the other without counting boundaries.
+            let galley = painter.layout_no_wrap(
+                format!("{}", index + 1),
+                egui::FontId::proportional(style::TIP_PT * scale),
+                egui::Color32::WHITE,
+            );
+            let pad = 2.0 * scale;
+            // Below the knob and to its right: the knob is what the hand aims at, and a digit over it would
+            // hide the target it belongs to.
+            let mut badge = egui::Rect::from_min_size(
+                egui::pos2(x + knob + pad, picture.top() + 2.0 * knob + pad),
+                galley.size() + egui::vec2(2.0 * pad, 2.0 * pad),
+            );
+            // A handle near the plate's edge would push its number past it — a badge half outside the picture
+            // reads as a smudge, so it slides back in.
+            badge = badge.translate(egui::vec2(
+                (picture.right() - badge.right()).min(0.0),
+                (picture.bottom() - badge.bottom()).min(0.0),
+            ));
+            painter.rect_filled(badge, 3.0 * scale, BADGE);
+            painter.galley(
+                badge.min + egui::vec2(pad, pad),
+                galley,
+                egui::Color32::WHITE,
+            );
         }
 
         // Under the pointer the shape can be **designed**: a stretch up and down for its gradient, a
@@ -1232,6 +1275,66 @@ mod tests {
                 index + 1
             );
         }
+    }
+
+    /// Every handle wears the number of the stretch it ends, and the list wears the same digits: on a route of
+    /// twenty stretches the eye goes from a row to its handle without counting boundaries. The last stretch has
+    /// no handle — its end is the plate's own edge.
+    #[test]
+    fn every_handle_wears_its_stretch_number() {
+        let config = scratch("editor-numbers");
+        let mut page = EditorScreen::new_route();
+        page.draft_mut().stretches = vec![
+            DraftStretch { km: 6.0, pct: 1.0 },
+            DraftStretch { km: 2.0, pct: 4.0 },
+            DraftStretch { km: 4.0, pct: 2.0 },
+        ];
+        let (_, shapes) = draw(&mut page, &config);
+        let picture = plates(&shapes, crate::ui::profile::PREVIEW_BG)[0];
+
+        let badges = plates(&shapes, BADGE);
+        assert_eq!(badges.len(), 2, "one badge per handle: {badges:?}");
+        for (index, badge) in badges.iter().enumerate() {
+            let ends_at = if index == 0 { 6_000.0 } else { 8_000.0 };
+            let handle = x_of_distance(picture, 12_000.0, ends_at);
+            assert!(
+                badge.left() > handle && badge.left() - handle < 20.0 * config.ui.text_scale,
+                "badge {index} stands beside its handle at {handle:.1}: {badge:?}"
+            );
+            assert!(
+                picture.contains_rect(*badge),
+                "and stays inside the plate: {badge:?}"
+            );
+        }
+
+        let numbers: Vec<String> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if badges.iter().any(|b| b.contains(text.pos)) => {
+                    Some(text.galley.job.text.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            numbers,
+            vec!["1".to_string(), "2".to_string()],
+            "the handles count the stretches they end"
+        );
+
+        // And the list wears the same digits, one per row, so the two views name the same stretch the same way.
+        let mut rows: Vec<String> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if !badges.iter().any(|b| b.contains(text.pos)) => {
+                    Some(text.galley.job.text.clone())
+                }
+                _ => None,
+            })
+            .filter(|text| text.len() == 1 && text.chars().all(|c| c.is_ascii_digit()))
+            .collect();
+        rows.sort();
+        assert_eq!(rows, vec!["1", "2", "3"], "the list numbers its rows");
     }
 
     /// The two texts are **beside each other** and each is a control tall: the room two stacked rows took is
