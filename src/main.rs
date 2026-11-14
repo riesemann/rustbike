@@ -4,6 +4,10 @@
 //! prints its profile, climbs and distance-bin raster. The egui window is
 //! added in M3.
 
+// On Windows a GUI binary is a *console* binary unless it says otherwise, and that console window
+// would sit behind the app for the whole ride. Debug builds keep it — that is where the log goes.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 

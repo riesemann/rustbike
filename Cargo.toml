@@ -6,8 +6,16 @@ description = "Indoor cycling app: ride a GPX route on a smart trainer, record t
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/riesemann/rustbike"
+# The Windows `.msi` needs one; the name is the one the licence already carries.
+authors = ["Tobias Riesemann"]
 keywords = ["cycling", "indoor", "trainer", "ftms", "ble", "gpx"]
 categories = ["command-line-utilities"]
+
+[package.metadata.wix]
+upgrade-guid = "D273DCC3-A28D-41FF-A866-7CE86D848161"
+path-guid = "C072DA3A-6D0C-4B70-AB07-F4BD3964841E"
+license = false
+eula = false
 
 [dependencies]
 # Rasterising the words on a ride's card (`card`): the glyph rasteriser egui itself uses, already in the
