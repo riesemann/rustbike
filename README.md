@@ -6,10 +6,22 @@
   <img alt="rustbike — a bike on an indoor trainer, under a radio wave" src="assets/logo-on-light.svg" width="340">
 </picture>
 
-Indoor cycling application: import a GPX route, ride it virtually on a smart
-trainer (the slope is sent to the trainer in real time), record heart rate from
-a Bluetooth chest strap, save the ride and — only after confirmation — upload it
-to Strava.
+Ride the routes you actually like — indoors, on your own trainer, without a
+subscription. Load a GPX track (last summer's ride, a route you found, or one of
+the training sessions that come with the app), and rustbike sends the gradient to
+your smart trainer in real time, so the climbs feel like climbs. The map and the
+elevation profile move with you, a Bluetooth chest strap feeds in your heart rate,
+and when you stop, the ride is on your own disk.
+
+Free, no account, no cloud: routes come from a folder you choose, rides are saved
+locally, and nothing leaves the machine unless you press the Strava button
+yourself. It talks to a trainer that speaks FTMS (a Wahoo KICKR CORE 2 here),
+records to TCX, and offers four views — Map, Distance, Arcade and Glider — plus a
+compact HUD for laying the numbers over a cycling video. Optional extras: a fan
+that follows your watts, shifting from a Zwift Click or a handlebar remote, and
+rustbike as a device in Home Assistant.
+
+Project website: **[rustbike.com](https://rustbike.com)**.
 
 Target platform for v1 is Linux (Wayland/KDE); Windows and macOS share the same
 code and only need a build/test pass.
