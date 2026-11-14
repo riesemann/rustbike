@@ -8,15 +8,18 @@ cargo-dist-version = "0.34.0"
 # CI backends to support
 ci = "github"
 # The installers to generate for each app
-installers = ["shell"]
+installers = ["shell", "powershell", "msi"]
 # Target platforms to build apps for (Rust target-triple syntax)
-targets = ["x86_64-unknown-linux-gnu"]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 # Path that installers should place binaries in
 install-path = "~/.local/bin"
 # Where to host releases
 hosting = "github"
 # Whether to install an updater program
 install-updater = false
+# A pull request builds both platforms and keeps the artifacts on the run (no release), which is
+# how a platform is brought up without cutting a version for it.
+pr-run-mode = "upload"
 
 # System packages the build needs, per package manager. `btleplug` reaches dbus
 # through `bluez-async`, and `libdbus-sys`' build script needs pkg-config and the

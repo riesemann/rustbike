@@ -797,22 +797,26 @@ B: SND=6
             refused.text()
         );
 
-        // A file this process may not read at all.
-        let secret = dir.join("secret");
-        std::fs::write(&secret, b"x").expect("write");
-        let mut perms = std::fs::metadata(&secret).expect("stat").permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o000);
-        std::fs::set_permissions(&secret, perms).expect("chmod");
-        let denied = classify(
-            &open(secret.to_str().unwrap(), false).expect_err("no read permission"),
-            "/dev/input/event20",
-        );
-        assert_eq!(denied, Readiness::Denied("/dev/input/event20".into()));
-        assert!(
-            denied.text().contains("udev"),
-            "the sentence has to name the fix: {}",
-            denied.text()
-        );
+        // A file this process may not read at all. Making it unreadable is a `chmod`, which only
+        // unix has — so this half of the test is unix's, and the rest of it still runs everywhere.
+        #[cfg(unix)]
+        {
+            let secret = dir.join("secret");
+            std::fs::write(&secret, b"x").expect("write");
+            let mut perms = std::fs::metadata(&secret).expect("stat").permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o000);
+            std::fs::set_permissions(&secret, perms).expect("chmod");
+            let denied = classify(
+                &open(secret.to_str().unwrap(), false).expect_err("no read permission"),
+                "/dev/input/event20",
+            );
+            assert_eq!(denied, Readiness::Denied("/dev/input/event20".into()));
+            assert!(
+                denied.text().contains("udev"),
+                "the sentence has to name the fix: {}",
+                denied.text()
+            );
+        }
 
         // And a device that is simply not there is not an error at all — it is the state a
         // sleeping remote is in.
