@@ -28,7 +28,7 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.10.2** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
+**0.11.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
 summary and end screen, the history list, the best-time comparison with the reference
 marker on the map, the home screen (route library, import, the surface **and the view**
 the ride is watched in, **training profiles** — virtual sessions that need no shifting —
@@ -52,9 +52,10 @@ one-line installer (see *Installing* above), and a **route editor** — a virtua
 app, in its own picture, instead of written into a file. **0.10.1 adds nothing to the app**: it writes down what
 it does *not* do — one such list per release, the newest one being the current one. **0.10.2 is a security
 patch**: the TLS stack behind the Strava upload (`rustls`, arriving through `ureq`) moves to 0.23.46, where the
-four advisories against 0.23.45 are fixed. M6 (Windows/macOS) is still ahead, and what the shifting
-line does *not* deliver — with the rest of what this app does not do — is listed under *Known limitations* in
-[CHANGELOG.md](CHANGELOG.md#known-limitations), in the newest release's section.
+four advisories against 0.23.45 are fixed. **0.11.0 builds for Windows and macOS**: the release carries an
+`.msi`, a `.zip` and a PowerShell installer for Windows, and one `.tar.xz` per kind of Mac — built, and not
+started by anyone yet (see *Installing*). What the app does *not* do — the shifting line included — is listed
+under *Known limitations* in [CHANGELOG.md](CHANGELOG.md#known-limitations), in the newest release's section.
 
 The project is assembled from three proven prototypes:
 

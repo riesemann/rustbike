@@ -1,15 +1,15 @@
 # Installing
 
-One section per platform, and only the ones that are real: **Linux is what is built today**, so it has the
-whole page; Windows and macOS have no build yet, and their sections say what is missing instead of pretending.
-Where a platform is not ready, build from source — [Getting started](getting-started.md) walks that, and it is
-the same `cargo` for all three.
+One section per platform. **Linux is the one that has been ridden**; **Windows and macOS are built for every
+tag since 0.11.0 and have not been run by anyone yet** — their sections say what to expect and what is still
+missing, instead of pretending. Where a platform is not ready, build from source — [Getting
+started](getting-started.md) walks that, and it is the same `cargo` for all three.
 
 | Platform | Status | How |
 | --- | --- | --- |
-| **Linux, x86_64** | built for every tag | the one-line installer, the tarball, or from source |
-| **Windows** | not built yet | nothing to install; the build pass (M6) comes first |
-| **macOS** | not built yet | nothing to install; signing comes first |
+| **Linux, x86_64** | built and ridden | the one-line installer, the tarball, or from source |
+| **Windows, x86_64** | built since 0.11.0, not run yet | the `.msi`, the `.zip`, or the PowerShell installer |
+| **macOS, arm64 + Intel** | built since 0.11.0, not run yet, unsigned | the archive for the machine, or the shell installer |
 
 ## Linux
 
@@ -92,23 +92,52 @@ the commented configuration file; from there, [Getting started](getting-started.
 
 ## Windows
 
-**Not built yet**, and not for a lack of code: the app is platform-neutral (eframe/egui, `btleplug` on WinRT)
-and has simply never been compiled or run on Windows. What a first build pass has to settle:
+**Built for every tag since 0.11.0 — and not run by anyone yet.** There are three ways in, and the first is
+what most people want:
 
-* `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` in `main.rs`, or every start opens a
-  console window behind the app;
-* the **handlebar media remote** reads `/dev/input` and is Linux-only — that feature would not exist;
-* the Strava token file is written with `0600` through `#[cfg(unix)]` and wants its own answer (an ACL);
-* the BLE side has been measured against BlueZ only.
+* **`rustbike-x86_64-pc-windows-msvc.msi`** — double-click it. It installs to `C:\Program Files\rustbike`
+  and adds that folder to `PATH`, so `rustbike` works in a new terminal. It is a normal Windows installer:
+  it appears in *Apps & features*, and a newer version upgrades it instead of sitting beside it.
+* **`rustbike-x86_64-pc-windows-msvc.zip`** — unpack it anywhere and run `rustbike.exe`. Nothing is
+  installed, nothing is registered; the folder *is* the app.
+* **the PowerShell installer** — `rustbike-installer.ps1` fetches the archive for the machine and puts
+  `rustbike.exe` in `%USERPROFILE%\.local\bin` (the same script logic as the shell one, with
+  `RUSTBIKE_INSTALL_DIR` and `RUSTBIKE_NO_MODIFY_PATH` to steer it).
 
-When that pass happens this section gets the `.msi` the release will carry, what it installs and what to expect
-from Bluetooth there. Until then there is nothing to install.
+What it needs: **Windows 10 or 11 on x64**, and Bluetooth for the trainer, the strap and the shifting.
+
+What to expect on a first run, and what is still open:
+
+* **No console window** — that is deliberate (`windows_subsystem`), so there is no log to read. Everything
+  the app has to say is in the window itself: the foot line of a screen and the boxes it opens.
+* **The data folder is a Linux path:** rides, routes and virtual routes go to
+  `%USERPROFILE%\.local\share\rustbike`, while the configuration lands in `%APPDATA%\rustbike\config\config.toml`.
+  Native Windows places are a thing to do.
+* **The handlebar media remote does not exist here.** It is read out of `/dev/input`, which is Linux's, and
+  the app says so instead of pretending to look for it.
+* **Not verified: that it starts at all.** Nobody has run this build on Windows yet; the first launch is the
+  test. If the window opens and the home screen lists the eight built-in sessions, the port is real.
 
 ## macOS
 
-**Not built yet**, and it is last for a reason worth writing down: an unsigned, unnotarized application is what
-makes macOS answer *"the developer cannot be verified"*, so this platform needs an Apple Developer account and
-a signing and notarizing step — and there is no Mac here to test on. cargo-dist would carry the same tarball
-and shell installer (it makes no `.dmg`), so the download itself will be easy; the trust is the work.
+**Built for every tag since 0.11.0, for both kinds of Mac, and not run by anyone yet.** The archives carry
+the minimum the linker recorded: **macOS 10.12** for the Intel build and **macOS 11.0** for Apple Silicon.
 
-Until then there is nothing to install.
+* `rustbike-aarch64-apple-darwin.tar.xz` — Apple Silicon (M1 and later)
+* `rustbike-x86_64-apple-darwin.tar.xz` — Intel
+
+Unpack, then run `./rustbike` — and expect macOS to refuse the first time, because the build is **not signed
+and not notarized**: *"rustbike cannot be opened because the developer cannot be verified."* Two ways past it,
+both of them a one-off:
+
+* right-click the binary → **Open** → **Open** again in the dialog, or
+* `xattr -d com.apple.quarantine rustbike`
+
+The shell installer works here too (`rustbike-installer.sh`, the same one Linux gets — it picks the archive
+for the machine) and installs to `~/.local/bin`. A `.dmg` is not built; the release carries tarballs.
+
+Signing and notarizing would need an Apple Developer account and a certificate in CI — that is a decision, not
+a code change, and until it is made every Mac user has to do the right-click dance once.
+
+What is still open, exactly as on Windows: the data folder is `~/.local/share/rustbike` (a Linux path), the
+handlebar remote does not exist, and **nobody has started the app on a Mac yet**.
