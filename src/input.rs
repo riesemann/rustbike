@@ -364,6 +364,10 @@ const READER_POLL_MS: std::os::raw::c_int = 100;
 /// [`Remote`] that owns this reader let go of it and the node has to be closed *now* (see
 /// [`READER_POLL_MS`]). Dropping the receiver alone is not enough: `send` only fails on the next
 /// key press, which may never come.
+///
+/// Linux only, with the rest of the reader: it polls a `/dev/input` node and reads `input_event`
+/// records off it, and a `/dev/input` node is the kernel's own interface.
+#[cfg(target_os = "linux")]
 pub fn follow(
     mut file: std::fs::File,
     events: mpsc::Sender<KeyEvent>,
@@ -406,6 +410,9 @@ enum Ready {
 }
 
 /// Wait up to `timeout_ms` for one descriptor to become readable.
+///
+/// Linux only, like [`follow`]: it is `poll(2)` on a file descriptor.
+#[cfg(target_os = "linux")]
 fn wait_readable(fd: std::os::raw::c_int, timeout_ms: std::os::raw::c_int) -> Ready {
     #[repr(C)]
     struct PollFd {
@@ -497,6 +504,19 @@ impl Remote {
     /// place for it: the ride runs (the pucks still shift), and a rider who named a device is
     /// the one who needs to know why its keys do nothing.
     pub fn start(config: &crate::config::Config) -> Option<Self> {
+        // The handlebar remote is read out of `/dev/input` — the kernel's input interface, which is
+        // Linux's. Elsewhere this says so once, instead of running a search that can only ever come
+        // back empty.
+        #[cfg(not(target_os = "linux"))]
+        {
+            if !config.devices.shifter_name.trim().is_empty() {
+                println!(
+                    "remote: {} is not read here - the handlebar remote is a Linux feature (it reads /dev/input)",
+                    config.devices.shifter_name
+                );
+                return None;
+            }
+        }
         let wanted = config.devices.shifter_name.trim().to_lowercase();
         if wanted.is_empty() {
             return None;
@@ -530,7 +550,17 @@ impl Remote {
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (sender, events) = std::sync::mpsc::channel();
         let reader_stop = stop.clone();
-        let reader = std::thread::spawn(move || follow(file, sender, reader_stop));
+        // The reader thread is Linux's, like the reader itself — and on any other platform this line
+        // is unreachable anyway, because `locate` above has already answered `Missing`.
+        #[cfg(target_os = "linux")]
+        let reader = Some(std::thread::spawn(move || {
+            follow(file, sender, reader_stop)
+        }));
+        #[cfg(not(target_os = "linux"))]
+        let reader = {
+            let _ = (file, sender, reader_stop);
+            None
+        };
         Some(Self {
             label,
             events,
@@ -541,7 +571,7 @@ impl Remote {
             lost: false,
             next_look: None,
             stop,
-            reader: Some(reader),
+            reader,
         })
     }
 
@@ -1006,6 +1036,7 @@ B: SND=6
     /// A reader that is let go must close its node **now** — otherwise its exclusive grab outlives the
     /// reader, and the next *Connect* is refused by it ("held by another process", its own). The drop
     /// waits for the thread, so this test can assert the thread really ended.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_dropped_remote_ends_its_reader_thread() {
         use std::os::fd::FromRawFd;
@@ -1051,6 +1082,7 @@ B: SND=6
 
     /// The wait a reader does, on a pipe standing in for a device: nothing yet is *not* a hangup, and
     /// a hangup is not "nothing yet" — one means keep waiting, the other means the device is gone.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_reader_waits_and_notices_a_device_that_hangs_up() {
         use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};

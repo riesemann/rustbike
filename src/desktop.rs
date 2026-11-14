@@ -76,9 +76,9 @@ pub fn open_commands(url: &str) -> Vec<Launch> {
 /// tried, so a desktop that has none of them still gets its folder opened by `xdg-open`.
 pub fn reveal_commands(path: &Path) -> Vec<Launch> {
     let file = path.to_string_lossy().into_owned();
-    let parent = folder_of(path).to_string_lossy().into_owned();
     #[cfg(target_os = "linux")]
     {
+        let parent = folder_of(path).to_string_lossy().into_owned();
         vec![
             Launch::new("dolphin", vec!["--select".into(), file.clone()]),
             Launch::new("nautilus", vec!["--select".into(), file.clone()]),
