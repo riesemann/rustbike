@@ -28,7 +28,7 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.10.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
+**0.10.1** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
 summary and end screen, the history list, the best-time comparison with the reference
 marker on the map, the home screen (route library, import, the surface **and the view**
 the ride is watched in, **training profiles** — virtual sessions that need no shifting —
@@ -49,8 +49,10 @@ answered both. **M5 is in as well** — a finished ride goes up to Strava from i
 by hand, and a ride can be handed over **without any API application at all** — see *Uploading a ride to
 Strava* below; **0.10.0 brings the delivery**: every tag is built in CI and gets a Linux release with a
 one-line installer (see *Installing* above), and a **route editor** — a virtual session is designed in the
-app, in its own picture, instead of written into a file. M6 (Windows/macOS) is still ahead, and what the shifting
-line does *not* deliver is listed under *Known limitations* in [CHANGELOG.md](CHANGELOG.md).
+app, in its own picture, instead of written into a file. **0.10.1 adds nothing to the app**: it writes down what
+it does *not* do — one such list per release, the newest one being the current one. M6 (Windows/macOS) is still ahead, and what the shifting
+line does *not* deliver — with the rest of what this app does not do — is listed under *Known limitations* in
+[CHANGELOG.md](CHANGELOG.md#known-limitations), in the newest release's section.
 
 The project is assembled from three proven prototypes:
 

@@ -1,6 +1,6 @@
 [package]
 name = "rustbike"
-version = "0.10.0"
+version = "0.10.1"
 edition = "2024"
 description = "Indoor cycling app: ride a GPX route on a smart trainer, record the ride, upload to Strava."
 license = "MIT"

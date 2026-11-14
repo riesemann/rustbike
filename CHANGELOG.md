@@ -5,6 +5,43 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1] - 2026-11-14
+
+### Changed
+
+- **The list of what this app does *not* do lives in each release's own section now, and the README points at
+  it.** The pointer in the README had been leading to the list written for **0.1.0** — the oldest section in this
+  file — where *"the window does not record yet"* had sat as fact for nine releases after the recorder was wired
+  into the ride view. Such a list describes the release it was written in and cannot be kept current where it
+  stands, so every release carries its own from here, and the README links the newest one (the first
+  *Known limitations* in this file is always the current one).
+
+### Known limitations
+
+- **Linux on x86_64, glibc 2.35 or newer.** Windows and macOS share the code and have never been built or run
+  there — the handlebar remote reads `/dev/input`, which is Linux's, and the runner that builds the release is
+  Ubuntu 22.04. There is no ARM build, and no `.deb`, `.rpm`, AppImage or Flatpak: the release carries a tarball
+  and a shell installer, and the installer puts the binary in `~/.local/bin`.
+- **A gear here is the app's own notion of effort, not a ratio.** This trainer, in its virtual-shifting mode,
+  ignores the ratios an app sends, so a shift is a step of the trainer's *resistance*
+  (`[shifting] gear_resistance_pct`, 0.4 % of gradient a gear by default) — the count the shifting hint asks for
+  is computed from that same constant, and it is the app's count, not the trainer's.
+- **Only the right Click shell is used by default.** The left one's paddles are only reliable for about a day
+  after Zwift has unlocked it, so it is treated as a bonus; `[shifting] pucks` can ask for both.
+- **The grade is capped by the trainer:** +16 % / −10 %, which is what `[difficulty] scale` exists for. A route
+  steeper than that is ridden flattened at the top of the range.
+- **Map tiles are raster, from OpenStreetMap and OpenTopoMap, with a disk cache.** PMTiles — one regional file,
+  offline, no key — is not built; OSM's tile policy forbids the bulk download that offline use would need.
+- **Measured against one device and one firmware:** KICKR CORE 2 fw 3.0.23, Zwift Click v2 fw 1.1.0, H6M chest
+  strap fw V5.0.18, on Linux/KDE Wayland. Other trainers that speak FTMS should work; they have not been tried.
+- **Strava is written to, never read from.** The upload asks for `activity:write` and nothing else, so the app
+  cannot know what is already on the account — it goes by the upload's own answer and by what it noted locally.
+  Whether Strava's live upload endpoint honours the `sport_type` the app sends shows on the next upload; if it
+  does not, the activity's type is set on its own page, which the ride list's picture square opens.
+- **Not built, and deliberately:** ERG workouts and a workout editor, a FIT encoder, the KICKR CLIMB, the
+  Wikipedia points of interest, the emoji panel, and a second language (the app, its code and this file are
+  English).
+
 ## [0.10.0] - 2026-11-14
 
 ### Added
