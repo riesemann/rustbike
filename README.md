@@ -28,7 +28,7 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.9.1** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
+**0.10.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
 summary and end screen, the history list, the best-time comparison with the reference
 marker on the map, the home screen (route library, import, the surface **and the view**
 the ride is watched in, **training profiles** — virtual sessions that need no shifting —
@@ -47,7 +47,9 @@ updates, shifting used all the way through, and a fan asked for 100 % and then 3
 answered both. **M5 is in as well** — a finished ride goes up to Strava from its own row in the archive
 (there is no read permission, by design), it can be given a **picture of itself** to hang on the activity
 by hand, and a ride can be handed over **without any API application at all** — see *Uploading a ride to
-Strava* below; M6 (Windows/macOS) is still ahead, and what the shifting
+Strava* below; **0.10.0 brings the delivery**: every tag is built in CI and gets a Linux release with a
+one-line installer (see *Installing* above), and a **route editor** — a virtual session is designed in the
+app, in its own picture, instead of written into a file. M6 (Windows/macOS) is still ahead, and what the shifting
 line does *not* deliver is listed under *Known limitations* in [CHANGELOG.md](CHANGELOG.md).
 
 The project is assembled from three proven prototypes:
@@ -84,6 +86,21 @@ for whoever reads the code.
 * [Using the app](docs/views/README.md) — the app view by view: home screen, route picker, ride, navigation,
   HUD, history, end of a ride, settings.
 * [Troubleshooting](docs/troubleshooting.md) — trainer, strap, shifting, map, HUD.
+
+## Installing
+
+Every tag gets a Linux release (x86_64) built on GitHub's runners, and with it a one-line installer:
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf \
+  https://github.com/riesemann/rustbike/releases/latest/download/rustbike-installer.sh | sh
+```
+
+It fetches the archive for the machine it runs on, checks it against the sha256 it carries, and puts
+`rustbike` in `~/.local/bin`. If you would rather unpack it yourself, the release also carries the plain
+`rustbike-x86_64-unknown-linux-gnu.tar.xz` (the binary plus this README, the changelog and the licence). It is
+built on Ubuntu 22.04, so it wants glibc 2.35 or newer. There is no Windows or macOS build yet — on those, and
+on any other platform, build from source (below).
 
 ## Building
 

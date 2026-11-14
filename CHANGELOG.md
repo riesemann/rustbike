@@ -5,42 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Changed
-
-- **The home screen runs under the app's own style too, and its hint lines are a tier smaller.** It was the last
-  page on egui's defaults — the difficulty slider and the fields beside it now wear the app's navy and radius
-  like every other control. The sentence under a row of chips ("surface gravel (crr 0.012 = +1.2 % constant)")
-  is set at a new `HINT_PT` (12 pt) instead of the body's size: it explains a choice, it does not compete with
-  it. The page is a little taller for it, so a window shorter than about 1000 px scrolls to the view row.
-- **A picker runs under the app's own style.** It was the one page that did not: its list, its scroll bar and
-  its separators wore egui's defaults while the same controls on the settings page wore the app's navy — the
-  page looked foreign next to the others. It is wrapped in the style now, like every other page.
-- **The picked row of a list is the amber plate with dark writing on it, and the hover is a whisper.** The
-  table sets the selection colours itself, so the picked row is the same amber in the ride list and in both
-  pickers (a picker applies no style, and egui's own blue selection was what it showed); its writing takes the
-  dark ink of that plate, while a row with a colour of its own — a file that cannot be read — keeps it. The
-  hover of a control is now a step lighter than the resting plate instead of a fifth of the way to white, and
-  its edge a step lighter too.
-- **A hovered or picked row of a list is one surface too.** The plate's edge is drawn in its own fill colour
-  instead of the lighter hairline the style gives a hovered control, so a row under the pointer is a plate and
-  not a plate with a line around it — the same rule the buttons follow.
-- **The chosen chip is the app's amber with dark writing on it, on every page.** It used to take its plate from
-  the page's style, and the home screen applies none — so the same chip was amber on the settings page and
-  egui's blue on the home screen. The chip now sets the colour itself, and the small triangle that stands in for
-  a missing route picture wears the same amber.
-- **A chip keeps 5 px more air on each side of its words.** The surface and view chips of the home screen stand
-  a little wider around their labels, on top of the button padding every control has — a chip is one word with a
-  mark, and without the air it read as a button squeezed around its text.
-- **A button with a mark keeps 5 px more air on its right.** The plate ends a little after the words instead of
-  exactly at them, so a label no longer looks crammed against the edge. egui's button padding is symmetric, so
-  the room goes into the label's own box (the whole of it lands on the right); both icon buttons of the app are
-  built from that one helper.
-- **A filled button is one surface.** The hairline that used to be traced around every filled button (and
-  around the small square a list row carries) is now drawn in the button's own colour, so the shape reads as a
-  single plate; the outlined button — the way out of a screen — keeps its grey edge, because an edge is all it
-  is.
+## [0.10.0] - 2026-11-14
 
 ### Added
 
@@ -65,46 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the change; [the page](docs/home-assistant.md#traps) names the message, says plainly that nothing is broken and
   nothing has to be published again, and where to clear it (**Developer tools → Statistics**).
 
-### Fixed
-
-- **The shifting hint counted gears this ride does not send.** It said "about 2 gears easier" for a road that
-  steepens by 1.5 % per step — a constant of its own (`SHIFT_PCT_PER_GEAR`) — while one gear is *sent* as 0.4 %
-  of gradient (`[shifting] gear_resistance_pct`). So it asked for two taps where the trainer needed six, and a
-  rider who turned two could not tell that anything had happened; the honest reading of that is "the gears do
-  nothing", which is not what the app does. The count now comes from the config, in the gears the ride actually
-  sends (2.5 % of change at 0.4 % per gear is six of them, at a gear worth 1 % three), and a ride with the
-  gears switched off shows the size of the change instead of inventing a number.
-- **A ground stall is no longer announced as a missed gate.** The glider view's corner wrote *MISSED* for both of
-  the two things that cost the streak: a gate flown past outside its opening, and the glider flown into the ground
-  (or the sky). So a rider who had not pedalled yet — the glider sinks when nobody pedals — was told he had missed
-  a gate that was a kilometre away and not in the picture at all. The notice now carries its reason
-  (`glider::Notice`: *MISSED* / *STALLED*), and *MISSED* can only appear once a gate has actually been missed.
-
-- **The glider view no longer drops a gate the instant it is flown through.** A gate was drawn only while it was
-  still *ahead* of the rider, so it vanished right at the glider's column — exactly where its answer was earned,
-  and that answer is the only feedback the view has. Passed gates are now drawn too, behind the glider for as long
-  as any part of them is on the picture, and they **fade out towards the picture's own left rim**: full at the
-  glider, gone once the gate's last pixel has left by the edge, so a gate leaves instead of blinking out. A gate
-  **arriving** was dropped until more than half of it was already inside the picture, so it appeared as a hard edge
-  about half its own width in; it is now drawn from the moment its leading edge crosses the right rim and comes up
-  to full strength over 40 px of road — a much shorter fade than the way out, because arriving is news. The rule at
-  both ends is one: a gate is drawn exactly while some of it is inside the picture, and its **strength** is what
-  fades. Which gates a frame draws follows from **the picture's rims** — the road it covers, one gate either side —
-  and not from a count of gates: a count is a distance, and with four gates ahead drawn by number a gate joined the
-  drawing only once the rider was within that distance of it, which on a window wider than 1 000 m was well inside
-  the picture — so it arrived at full strength, half-way up the screen, instead of at the rim.
-  The verdicts the drawn gates need are kept for a dozen of them (`VERDICTS_KEPT`, a handful of numbers), since how
-  many stand in view depends on the window's width.
-- **A glider ride starts on an empty picture.** The first gate stood one spacing out (250 m) in a picture about a
-  kilometre of road wide, so three or four gates were already hanging in the middle of it the moment a ride began
-  — a game that was already running. The first gate is now **1 250 m** out (`GATE_FIRST_M`), so every gate arrives
-  the way the others do: from the right rim, fading in. The layout is a constant rather than a share of the
-  window's width, because the flight judges a gate by the *distance* passing it — gates that moved when the window
-  did would be judged twice or not at all. The inverse of the layout (`gate_index`) moved next to it for the same
-  reason `travelled / 250` was right only by accident.
-
-### Added
-
 - **A route editor: design a virtual route instead of writing its file.** `n` in the virtual-route picker — or
   the *New route* button in its foot — opens a page with a name, an optional note and a list of stretches
   (distance in kilometres, gradient in percent), with the app's own picture of the gradient under them on the
@@ -118,49 +43,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the page's manual says so. The name and the note stand side by side and are a control tall, the picture is
   pinned above the foot while the stretches scroll under it, and *New route* in the picker's foot is the same
   size as *Choose* beside it.
+
 - **The route can be designed in its own picture.** A drag inside a stretch raises or lowers its gradient on the
   fixed axis in half-percent steps; a drag on a boundary moves the line in 100 m steps, one side giving way to
   the other so the route stays as long as it was and neither side falls below 0.05 km. The cursor says which
   one is under the pointer, boundary lines are drawn so they can be found, and an amber line follows a dragged
   stretch. `ctrl+z` takes the last change back — one step per change, a drag counting as one, the last fifty
   kept.
+
 - **A stretch boundary in the editor is a handle, not a hairline.** The line is drawn in the app's amber and
   ends in a round knob at the top of the picture, so it reads as something to take hold of — and cannot be
   confused with the kilometre grid lines, which are grey and have no knob.
+
 - **The page-wide pictures carry a fine line at every whole kilometre** — the editor's shape and the picker's
   strip, drawn from one function (`profile::kilometre_lines`), so a stretch's length can be read off the picture
   it is drawn in. No line at the very end (the plate's own edge is there) and none on a route shorter than a
   kilometre.
+
 - **The home screen shows the picked route as its own shape.** In front of the white route line stands the same
   small profile picture the route's row carries in the picker, instead of the blue triangle — a name says which
   route, the picture says what it is — and the line now stands a gap above the buttons that change the route.
   A file with no shape to draw keeps the triangle.
+
 - **The picker draws the selected route's shape, page-wide, above its foot.** The row's thumbnail is a hint;
   the picture is the answer: the same columns, colours and fixed axis as everywhere else in the app, with the
   route's name, distance and climb under it. It follows the marker (`↑`/`↓` walks the shapes), it is the same
   picture the editor draws — both are sampled at 240 columns from one read of the file — and a route that does
   not parse, or a list with nothing in it, draws none.
+
 - **Every virtual route's row carries a pencil and a bin.** The two squares at the right end of the row work
   the way the ride list's do — *edit* (`e`) opens **that** row in the editor, *delete* (`d`) **asks first**
   ("Delete \"Evening 6 km\"? The file … will be gone."), then removes the file, re-reads the folder and answers
   in a box. A square is not a row: pressing one never also picks the route. Nothing else is touched — a ride
   carries its own route name, and a route's best time and ghost hang on its shape, so they come back if the
   same shape is designed again.
+
 - **The settings can put the shipped routes back.** The eight virtual routes are written once, so one that was
   deleted stays deleted; *Restore the shipped routes* in the *Routes* group writes back the ones that are
   **missing** and says how many — a file that is there is never overwritten.
-- **The difficulty on the home screen is a slider.** It was two keys (`+`/`-`, 0.05 a press) and one small line
-  of prose that said the number — so the value could be changed without anywhere showing which value it was,
-  and it was the only choice on that screen without a control of its own. The row now carries the same slider
-  the settings page has (0.10 to 3.00, stepped by 0.05, "1.25 x"), the keys move the very same value, and the
-  bounds and the step live in **one place** (`config::DIFFICULTY_RANGE`/`DIFFICULTY_STEP`) — the keys used to
-  reach 0.1…3.0 while the settings page's slider stopped at 0.5…2.0, so a ride set up high came back lower
-  the next time that page was opened.
+
 - **A short session with a single bump in it, `One Climb 15 km`.** 10 km at 1 %, 1.5 km at 3 %, 3.5 km at 1 %
   — 180 m in all, and the rise sits where a rider who is not out to suffer wants it: in the last third, short
   enough to be got up in one go and followed by 3.5 km to roll out on. It is the gentlest thing on the list
   that still has a climb in it, and it slots in after `Rolling 40 km`, whose ten small rises are more work
   than this one.
+
 - **A longer, gentler sibling of `Two Climbs 10 km`, the `Two Climbs 20 km` session.** 5 km at 1 %, 3 km at 4 %, 4 km at 1 %, 4 km at 3 %,
   4 km at 1 % — 20 km and 370 m, and the steeper of the two climbs comes **first**. That is the one thing
   the 10 km session does the other way round (5 % and then 6 %), where it asks the most of the legs that
@@ -168,6 +95,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a ride that does not need shifting for its own sake. It sits beside `Two Climbs 10 km` in the list, and
   like every profile it is a route of its own — the id comes from its elevation profile — so it carries a
   best time and a ghost from its first ride on.
+
 - **Your own virtual routes: a folder of files, one per route — and the sessions that come with the app are
   files in it too.** A session is a name and a list of stretches, and until now the only ones that could
   exist were the ones in the code (`PROFILES` was a `const` of `&'static` strings, with `name: &'static str`
@@ -185,6 +113,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   view's own list) now takes the session **by value** from that one folder, so there is no second definition
   of a route anywhere. One test pins the **route id** of all eight, which is what a ride's best time hangs
   on: a typo in one of those files would otherwise orphan every best time on that session, in silence.
+
 - **A gate in the glider view says whether it was met.** Its edge — and, tinted, its body — is the cabinet's cyan
   while the gate is still coming, **green** for one flown through and **red** for one missed, so the last gate is
   read without reading a number. The verdict is kept for the gates that are still on the picture
@@ -205,21 +134,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and neither is a sidecar written before the field existed, where `serde(default)` means "ridden", the honest
   default for the rides that do predate it.
 
-### Fixed
-
-- **`--speed` is now the speed the ride is actually driven at.** `--no-ble --speed 60` announced "driving the
-  route at 60 km/h" and then ran at the demo's fixed 180 W: the synthetic inputs carried a speed *and* a
-  power, and the engine computes its speed from the power whenever there is any, so the flag meant nothing.
-  The inputs now name a power only in the plain `--no-ble` demo (where no speed was asked for); with
-  `--speed` the ride is driven at that speed exactly and no power is invented for it — the choice
-  `record::simulate_frames` already makes for `--simulate`, and what makes the documented comparison real
-  (plant a 60 km/h reference with `--simulate`, then ride at `--no-ble --speed 50` or `70` and watch the
-  ring). Worth knowing: with `--speed` the power readouts are empty, because nothing simulates watts.
-  The fallback inputs also existed **twice** — one copy for the frame that drives the ride, one for the
-  HUD/MQTT — so a ride could be driven by one number and drawn from another; there is one owner now.
-
-### Added
-
 - **The reference ride is on the elevation profile now, not only on the map and the distance bar.** The
   profile strip stands a **ring** in the route's own colour on its own line where the best ride on this
   route was at this moment — so "how do I stand against that ride" is readable with the map out of view, in
@@ -228,20 +142,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   who has caught the reference is never hidden by it. The shape now lives in one place (`ui::ghost::ring`),
   which the map and the distance bar draw through as well. (The view-by-view pages claimed such a marker on
   the profile all along — the code did not draw one; it does now.)
-
-### Fixed
-
-- **An uploaded ride is now a *VirtualRide* on Strava, not an outdoor ride.** The upload asks for the activity
-  type explicitly (`strava::SPORT_TYPE`, sent as the `sport_type` field) instead of leaving it to the TCX,
-  whose `Sport="Biking"` became a plain outdoor *Ride* — a wrong label on a session that was ridden on a
-  trainer. The type is one value, so it is `VirtualRide` and not `GravelRide`/`MountainBikeRide`: the surface
-  (gravel, MTB) is what the activity's name carries. The code comment and the documentation that claimed the
-  upload endpoint had no field for the activity type are corrected — with the caveat that Strava's own two
-  pages disagree about the field: *How to Upload an Activity* documents `sport_type`, the endpoint's reference
-  lists it nowhere. Whether the live endpoint honours it is therefore not verified here and shows on the next
-  upload; if it does not, the activity's type is set on its own page, which the row's picture square opens.
-
-### Added
 
 - **A ride can go up to Strava without the API application.** With `[strava] enabled = false` — the API
   upload's switch — the ride list's rows offer a **manual** square in its place, which shows the ride's own
@@ -267,6 +167,117 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rustbike-installer.sh`: the script fetches the tarball for the machine it runs on, checks it against the
   sha256 embedded in itself, and puts the binary in `~/.local/bin`. Built on Ubuntu 22.04, so it wants glibc
   2.35 or newer; Windows and macOS are not built yet.
+
+### Changed
+
+- **The home screen runs under the app's own style too, and its hint lines are a tier smaller.** It was the last
+  page on egui's defaults — the difficulty slider and the fields beside it now wear the app's navy and radius
+  like every other control. The sentence under a row of chips ("surface gravel (crr 0.012 = +1.2 % constant)")
+  is set at a new `HINT_PT` (12 pt) instead of the body's size: it explains a choice, it does not compete with
+  it. The page is a little taller for it, so a window shorter than about 1000 px scrolls to the view row.
+
+- **A picker runs under the app's own style.** It was the one page that did not: its list, its scroll bar and
+  its separators wore egui's defaults while the same controls on the settings page wore the app's navy — the
+  page looked foreign next to the others. It is wrapped in the style now, like every other page.
+
+- **The picked row of a list is the amber plate with dark writing on it, and the hover is a whisper.** The
+  table sets the selection colours itself, so the picked row is the same amber in the ride list and in both
+  pickers (a picker applies no style, and egui's own blue selection was what it showed); its writing takes the
+  dark ink of that plate, while a row with a colour of its own — a file that cannot be read — keeps it. The
+  hover of a control is now a step lighter than the resting plate instead of a fifth of the way to white, and
+  its edge a step lighter too.
+
+- **A hovered or picked row of a list is one surface too.** The plate's edge is drawn in its own fill colour
+  instead of the lighter hairline the style gives a hovered control, so a row under the pointer is a plate and
+  not a plate with a line around it — the same rule the buttons follow.
+
+- **The chosen chip is the app's amber with dark writing on it, on every page.** It used to take its plate from
+  the page's style, and the home screen applies none — so the same chip was amber on the settings page and
+  egui's blue on the home screen. The chip now sets the colour itself, and the small triangle that stands in for
+  a missing route picture wears the same amber.
+
+- **A chip keeps 5 px more air on each side of its words.** The surface and view chips of the home screen stand
+  a little wider around their labels, on top of the button padding every control has — a chip is one word with a
+  mark, and without the air it read as a button squeezed around its text.
+
+- **A button with a mark keeps 5 px more air on its right.** The plate ends a little after the words instead of
+  exactly at them, so a label no longer looks crammed against the edge. egui's button padding is symmetric, so
+  the room goes into the label's own box (the whole of it lands on the right); both icon buttons of the app are
+  built from that one helper.
+
+- **A filled button is one surface.** The hairline that used to be traced around every filled button (and
+  around the small square a list row carries) is now drawn in the button's own colour, so the shape reads as a
+  single plate; the outlined button — the way out of a screen — keeps its grey edge, because an edge is all it
+  is.
+
+- **The difficulty on the home screen is a slider.** It was two keys (`+`/`-`, 0.05 a press) and one small line
+  of prose that said the number — so the value could be changed without anywhere showing which value it was,
+  and it was the only choice on that screen without a control of its own. The row now carries the same slider
+  the settings page has (0.10 to 3.00, stepped by 0.05, "1.25 x"), the keys move the very same value, and the
+  bounds and the step live in **one place** (`config::DIFFICULTY_RANGE`/`DIFFICULTY_STEP`) — the keys used to
+  reach 0.1…3.0 while the settings page's slider stopped at 0.5…2.0, so a ride set up high came back lower
+  the next time that page was opened.
+
+### Fixed
+
+- **The shifting hint counted gears this ride does not send.** It said "about 2 gears easier" for a road that
+  steepens by 1.5 % per step — a constant of its own (`SHIFT_PCT_PER_GEAR`) — while one gear is *sent* as 0.4 %
+  of gradient (`[shifting] gear_resistance_pct`). So it asked for two taps where the trainer needed six, and a
+  rider who turned two could not tell that anything had happened; the honest reading of that is "the gears do
+  nothing", which is not what the app does. The count now comes from the config, in the gears the ride actually
+  sends (2.5 % of change at 0.4 % per gear is six of them, at a gear worth 1 % three), and a ride with the
+  gears switched off shows the size of the change instead of inventing a number.
+
+- **A ground stall is no longer announced as a missed gate.** The glider view's corner wrote *MISSED* for both of
+  the two things that cost the streak: a gate flown past outside its opening, and the glider flown into the ground
+  (or the sky). So a rider who had not pedalled yet — the glider sinks when nobody pedals — was told he had missed
+  a gate that was a kilometre away and not in the picture at all. The notice now carries its reason
+  (`glider::Notice`: *MISSED* / *STALLED*), and *MISSED* can only appear once a gate has actually been missed.
+
+- **The glider view no longer drops a gate the instant it is flown through.** A gate was drawn only while it was
+  still *ahead* of the rider, so it vanished right at the glider's column — exactly where its answer was earned,
+  and that answer is the only feedback the view has. Passed gates are now drawn too, behind the glider for as long
+  as any part of them is on the picture, and they **fade out towards the picture's own left rim**: full at the
+  glider, gone once the gate's last pixel has left by the edge, so a gate leaves instead of blinking out. A gate
+  **arriving** was dropped until more than half of it was already inside the picture, so it appeared as a hard edge
+  about half its own width in; it is now drawn from the moment its leading edge crosses the right rim and comes up
+  to full strength over 40 px of road — a much shorter fade than the way out, because arriving is news. The rule at
+  both ends is one: a gate is drawn exactly while some of it is inside the picture, and its **strength** is what
+  fades. Which gates a frame draws follows from **the picture's rims** — the road it covers, one gate either side —
+  and not from a count of gates: a count is a distance, and with four gates ahead drawn by number a gate joined the
+  drawing only once the rider was within that distance of it, which on a window wider than 1 000 m was well inside
+  the picture — so it arrived at full strength, half-way up the screen, instead of at the rim.
+  The verdicts the drawn gates need are kept for a dozen of them (`VERDICTS_KEPT`, a handful of numbers), since how
+  many stand in view depends on the window's width.
+
+- **A glider ride starts on an empty picture.** The first gate stood one spacing out (250 m) in a picture about a
+  kilometre of road wide, so three or four gates were already hanging in the middle of it the moment a ride began
+  — a game that was already running. The first gate is now **1 250 m** out (`GATE_FIRST_M`), so every gate arrives
+  the way the others do: from the right rim, fading in. The layout is a constant rather than a share of the
+  window's width, because the flight judges a gate by the *distance* passing it — gates that moved when the window
+  did would be judged twice or not at all. The inverse of the layout (`gate_index`) moved next to it for the same
+  reason `travelled / 250` was right only by accident.
+
+- **`--speed` is now the speed the ride is actually driven at.** `--no-ble --speed 60` announced "driving the
+  route at 60 km/h" and then ran at the demo's fixed 180 W: the synthetic inputs carried a speed *and* a
+  power, and the engine computes its speed from the power whenever there is any, so the flag meant nothing.
+  The inputs now name a power only in the plain `--no-ble` demo (where no speed was asked for); with
+  `--speed` the ride is driven at that speed exactly and no power is invented for it — the choice
+  `record::simulate_frames` already makes for `--simulate`, and what makes the documented comparison real
+  (plant a 60 km/h reference with `--simulate`, then ride at `--no-ble --speed 50` or `70` and watch the
+  ring). Worth knowing: with `--speed` the power readouts are empty, because nothing simulates watts.
+  The fallback inputs also existed **twice** — one copy for the frame that drives the ride, one for the
+  HUD/MQTT — so a ride could be driven by one number and drawn from another; there is one owner now.
+
+- **An uploaded ride is now a *VirtualRide* on Strava, not an outdoor ride.** The upload asks for the activity
+  type explicitly (`strava::SPORT_TYPE`, sent as the `sport_type` field) instead of leaving it to the TCX,
+  whose `Sport="Biking"` became a plain outdoor *Ride* — a wrong label on a session that was ridden on a
+  trainer. The type is one value, so it is `VirtualRide` and not `GravelRide`/`MountainBikeRide`: the surface
+  (gravel, MTB) is what the activity's name carries. The code comment and the documentation that claimed the
+  upload endpoint had no field for the activity type are corrected — with the caveat that Strava's own two
+  pages disagree about the field: *How to Upload an Activity* documents `sport_type`, the endpoint's reference
+  lists it nowhere. Whether the live endpoint honours it is therefore not verified here and shows on the next
+  upload; if it does not, the activity's type is set on its own page, which the row's picture square opens.
 
 ## [0.9.1] - 2026-11-07
 
