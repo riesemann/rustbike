@@ -138,8 +138,9 @@
                       installed exe by its File id, so the target is not a path typed a second
                       time. The uninstall entry calls the same `msiexec /x` the Add/remove panel
                       calls, so both go through the Windows Installer's own bookkeeping. The
-                      component's keypath is a registry value under HKCU, which is what a
-                      shortcut component needs (a shortcut is a per-user resource).
+                      component's keypath is a registry value under HKLM, matching the per-machine
+                      scope of this installer: the Start menu group goes to All Users, and a
+                      keypath under HKCU would not line up with that.
                     -->
                     <Component Id='StartMenuEntries' Guid='*'>
                         <Shortcut
@@ -155,7 +156,7 @@
                             Arguments='/x [ProductCode]'/>
                         <RemoveFolder Id='RemoveApplicationProgramsFolder' On='uninstall'/>
                         <RegistryValue
-                            Root='HKCU'
+                            Root='HKLM'
                             Key='Software\Tobias Riesemann\rustbike'
                             Name='StartMenuEntries'
                             Type='integer'
