@@ -131,6 +131,39 @@
                     </Directory>
                 </Directory>
             </Directory>
+            <Directory Id='ProgramMenuFolder'>
+                <Directory Id='ApplicationProgramsFolder' Name='rustbike'>
+                    <!--
+                      The Start menu group: the app, and the way back out. `[#exe0]` is the
+                      installed exe by its File id, so the target is not a path typed a second
+                      time. The uninstall entry calls the same `msiexec /x` the Add/remove panel
+                      calls, so both go through the Windows Installer's own bookkeeping. The
+                      component's keypath is a registry value under HKCU, which is what a
+                      shortcut component needs (a shortcut is a per-user resource).
+                    -->
+                    <Component Id='StartMenuEntries' Guid='*'>
+                        <Shortcut
+                            Id='StartMenuShortcut'
+                            Name='rustbike'
+                            Description='Indoor cycling app: ride a GPX route on a smart trainer, record the ride, upload to Strava.'
+                            Target='[#exe0]'/>
+                        <Shortcut
+                            Id='StartMenuUninstallShortcut'
+                            Name='Uninstall rustbike'
+                            Description='Remove rustbike and the PATH entry it added from this computer.'
+                            Target='[SystemFolder]msiexec.exe'
+                            Arguments='/x [ProductCode]'/>
+                        <RemoveFolder Id='RemoveApplicationProgramsFolder' On='uninstall'/>
+                        <RegistryValue
+                            Root='HKCU'
+                            Key='Software\Tobias Riesemann\rustbike'
+                            Name='StartMenuEntries'
+                            Type='integer'
+                            Value='1'
+                            KeyPath='yes'/>
+                    </Component>
+                </Directory>
+            </Directory>
         </Directory>
 
         <Feature
@@ -150,6 +183,7 @@
             <!--<ComponentRef Id='License'/>-->
 
             <ComponentRef Id='binary0'/>
+            <ComponentRef Id='StartMenuEntries'/>
 
             <Feature
                 Id='Environment'

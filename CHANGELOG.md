@@ -5,6 +5,32 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Windows gets a Start menu entry, and a way back out.** The `.msi` put the binary in
+  `C:\Program Files\rustbike\bin` and that folder on `PATH`, and then stopped: nothing to click in the Start
+  menu, which reads as "the installer did nothing", and no visible way to remove it. The Start menu now holds
+  *rustbike* and *Uninstall rustbike*. The second one calls the same `msiexec /x` the *Apps & features* panel
+  does, so the removal still goes through the Windows Installer's own bookkeeping — including the `PATH` entry,
+  which the installer took back on uninstall all along.
+
+### Changed
+
+- **The Windows section of the installation guide says where the binary actually lands, and how to leave again.**
+  It promised `C:\Program Files\rustbike` while the exe sits one level deeper in `bin\`, it never said how to
+  start the app from an installer that creates no shortcut, and it said nothing about removing it. All three are
+  written down now, including the one thing not to do (deleting the folder by hand leaves the registration and
+  the `PATH` entry behind).
+
+### Known limitations
+
+- **Ridden on Linux, started on macOS and Windows, and never ridden on either.** The Windows build's first run
+  (2026-11-14, the 0.11.1 installer) opens the window and finds the trainer, the strap, the fan and the Zwift
+  Click — which retires the 0.11.0/0.11.1 note that nobody had run it. Riding it there, and the Bluetooth wart
+  that run turned up, are still open.
+
 ## [0.11.1] - 2026-11-14
 
 ### Fixed

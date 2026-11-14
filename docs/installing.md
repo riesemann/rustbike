@@ -1,14 +1,13 @@
 # Installing
 
-One section per platform. **Linux is the one that has been ridden**, **macOS has been started and not yet
-ridden**, and **Windows has been built and not started at all** — their sections say what to expect and what is
-still missing, instead of pretending. Where a platform is not ready, build from source — [Getting
+One section per platform. **Linux is the one that has been ridden**, **macOS and Windows have been started and
+not yet ridden** — their sections say what to expect and what is still missing, instead of pretending. Where a platform is not ready, build from source — [Getting
 started](getting-started.md) walks that, and it is the same `cargo` for all three.
 
 | Platform | Status | How |
 | --- | --- | --- |
 | **Linux, x86_64** | built and ridden | the one-line installer, the tarball, or from source |
-| **Windows, x86_64** | built since 0.11.0, not started yet | the `.msi`, the `.zip`, or the PowerShell installer |
+| **Windows, x86_64** | started since 0.11.1, not ridden yet | the `.msi`, the `.zip`, or the PowerShell installer |
 | **macOS, arm64 + Intel** | started since 0.11.0, not ridden yet, unsigned | the archive for the machine, or the shell installer |
 
 ## Linux
@@ -92,12 +91,21 @@ the commented configuration file; from there, [Getting started](getting-started.
 
 ## Windows
 
-**Built for every tag since 0.11.0 — and not run by anyone yet.** There are three ways in, and the first is
-what most people want:
+**Built for every tag since 0.11.0, and started since 0.11.1.** There are three ways in, and the first is what
+most people want:
 
-* **`rustbike-x86_64-pc-windows-msvc.msi`** — double-click it. It installs to `C:\Program Files\rustbike`
-  and adds that folder to `PATH`, so `rustbike` works in a new terminal. It is a normal Windows installer:
-  it appears in *Apps & features*, and a newer version upgrades it instead of sitting beside it.
+* **`rustbike-x86_64-pc-windows-msvc.msi`** — double-click it. It installs `rustbike.exe` to
+  `C:\Program Files\rustbike\bin`, adds that folder to the **system** `PATH`, and puts *rustbike* and
+  *Uninstall rustbike* in the Start menu. It is a normal Windows installer: it appears in *Apps & features*, and
+  a newer version upgrades it instead of sitting beside it. It follows that `rustbike` typed in a terminal works
+  only in a terminal **started after** the install — a window that was open during it keeps the old `PATH`.
+* **Removing it again:** *Uninstall rustbike* in the Start menu, or *Settings → Apps → Installed apps →
+  rustbike → Uninstall*. Both call the same `msiexec /x`, which takes the binary **and** the `PATH` entry back
+  out (the installer added it as a non-permanent entry). Deleting `C:\Program Files\rustbike` by hand is the one
+  thing not to do: the registration and the `PATH` entry stay behind, and the next installer believes the app is
+  still there. **What an uninstall leaves alone is your riding:** routes, rides and virtual routes live in
+  `%USERPROFILE%\.local\share\rustbike`, the configuration in `%APPDATA%\rustbike\config\config.toml`, and both
+  stay where they are — they are yours, not the installer's.
 * **`rustbike-x86_64-pc-windows-msvc.zip`** — unpack it anywhere and run `rustbike.exe`. Nothing is
   installed, nothing is registered; the folder *is* the app.
 * **the PowerShell installer** — `rustbike-installer.ps1` fetches the archive for the machine and puts
@@ -115,8 +123,9 @@ What to expect on a first run, and what is still open:
   Native Windows places are a thing to do.
 * **The handlebar media remote does not exist here.** It is read out of `/dev/input`, which is Linux's, and
   the app says so instead of pretending to look for it.
-* **Not verified: that it starts at all.** Nobody has run this build on Windows yet; the first launch is the
-  test. If the window opens and the home screen lists the eight built-in sessions, the port is real.
+* **The first run was done on 2026-11-14** (the 0.11.1 installer): the window opens, and the app finds the
+  trainer, the heart-rate strap, the fan and the Zwift Click. Riding it on Windows has not been done yet, and the
+  run turned up a Bluetooth wart that is still being looked at.
 
 ## macOS
 
