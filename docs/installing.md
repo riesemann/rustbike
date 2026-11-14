@@ -1,15 +1,15 @@
 # Installing
 
-One section per platform. **Linux is the one that has been ridden**; **Windows and macOS are built for every
-tag since 0.11.0 and have not been run by anyone yet** — their sections say what to expect and what is still
-missing, instead of pretending. Where a platform is not ready, build from source — [Getting
+One section per platform. **Linux is the one that has been ridden**, **macOS has been started and not yet
+ridden**, and **Windows has been built and not started at all** — their sections say what to expect and what is
+still missing, instead of pretending. Where a platform is not ready, build from source — [Getting
 started](getting-started.md) walks that, and it is the same `cargo` for all three.
 
 | Platform | Status | How |
 | --- | --- | --- |
 | **Linux, x86_64** | built and ridden | the one-line installer, the tarball, or from source |
-| **Windows, x86_64** | built since 0.11.0, not run yet | the `.msi`, the `.zip`, or the PowerShell installer |
-| **macOS, arm64 + Intel** | built since 0.11.0, not run yet, unsigned | the archive for the machine, or the shell installer |
+| **Windows, x86_64** | built since 0.11.0, not started yet | the `.msi`, the `.zip`, or the PowerShell installer |
+| **macOS, arm64 + Intel** | started since 0.11.0, not ridden yet, unsigned | the archive for the machine, or the shell installer |
 
 ## Linux
 
@@ -120,8 +120,8 @@ What to expect on a first run, and what is still open:
 
 ## macOS
 
-**Built for every tag since 0.11.0, for both kinds of Mac, and not run by anyone yet.** The archives carry
-the minimum the linker recorded: **macOS 10.12** for the Intel build and **macOS 11.0** for Apple Silicon.
+**Built for every tag since 0.11.0, for both kinds of Mac; it has been started, and nobody has ridden it yet.**
+The archives carry the minimum the linker recorded: **macOS 10.12** for the Intel build and **macOS 11.0** for Apple Silicon.
 
 * `rustbike-aarch64-apple-darwin.tar.xz` — Apple Silicon (M1 and later)
 * `rustbike-x86_64-apple-darwin.tar.xz` — Intel
@@ -139,5 +139,7 @@ for the machine) and installs to `~/.local/bin`. A `.dmg` is not built; the rele
 Signing and notarizing would need an Apple Developer account and a certificate in CI — that is a decision, not
 a code change, and until it is made every Mac user has to do the right-click dance once.
 
-What is still open, exactly as on Windows: the data folder is `~/.local/share/rustbike` (a Linux path), the
-handlebar remote does not exist, and **nobody has started the app on a Mac yet**.
+What is still open, exactly as on Windows: the data folder is `~/.local/share/rustbike` (a Linux path) and the
+handlebar remote does not exist. What the first Mac run did show is in *Known limitations* of the newest release:
+with no Click in range the app's own hunt for a shifter tears the trainer's session down for its first three
+attempts, and a rider either waits that out or names a shifter in `[devices] shifter_name`.

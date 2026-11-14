@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.11.1] - 2026-11-14
 
 ### Fixed
 
@@ -20,6 +20,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that had the bug reads as *nothing assigned*, so the name search takes over instead of waiting for a
   device that cannot exist. **A line written on a Mac is therefore not portable** — it names a device as
   that Mac spells it, and means nothing on Linux or Windows.
+
+### Known limitations
+
+- **Linux is the platform that has been ridden.** It wants x86_64 and glibc 2.35 or newer; there is no ARM
+  build, and no `.deb`, `.rpm`, AppImage or Flatpak — the release carries a tarball and a shell installer.
+- **macOS has been started, and this release is what the first Mac run asked for.** The archive unpacks,
+  the app opens and the radio finds the trainer — after the quarantine dance the build needs because it is
+  **unsigned and unnotarized** (right-click → *Open*, or `xattr -d com.apple.quarantine`; an Apple Developer
+  account and a certificate in CI would remove that step, and that is a decision rather than a code change).
+  Riding it is still ahead: the trainer handshake, the slope, the shifting and a recorded ride have not been
+  done on a Mac by anyone.
+- **A Mac with no Click in range has the trainer's session torn down for the first half-minute.** With no
+  shifter named in the config the app hunts for pucks, and every hunt is a rescan, i.e. a disconnect: the first
+  three attempts, ten seconds apart, end the session with the log line *session ended by the app (stop or
+  rescan)* before it settles down. On Linux a rider has a Click or the handlebar remote, so the hunt is over at
+  once; on a Mac neither exists. Naming any shifter in `[devices] shifter_name` turns the hunt off (on a Mac the
+  value itself is not read — the input layer is Linux's — but the app stops looking for pucks), and a key of its
+  own is the honest fix that is still to come.
+- **Windows has not been started.** The build exists for every tag since 0.11.0 and nobody has run it; the
+  first launch is the test, and until it is done, "built" is all it is.
+- **The data folder is a Linux path on every platform:** rides, routes and virtual routes live in
+  `~/.local/share/rustbike` — on Windows that is `%USERPROFILE%\.local\share\rustbike`. Native places per
+  platform are still to do. (The configuration file already goes where each platform expects it.)
+- **Windows has no console window**, deliberately — so the log has nowhere to go, and everything the app has to
+  say is in the window itself: a screen's foot line and the boxes it opens.
+- **The handlebar media remote is Linux's** — it is read out of `/dev/input`. On another platform the app says
+  so instead of searching for a device it could never find.
+- **A gear here is the app's own notion of effort, not a ratio.** This trainer, in its virtual-shifting mode,
+  ignores the ratios an app sends, so a shift is a step of the trainer's *resistance*
+  (`[shifting] gear_resistance_pct`, 0.4 % of gradient a gear by default) — the count the shifting hint asks for
+  is computed from that same constant, and it is the app's count, not the trainer's.
+- **Only the right Click shell is used by default.** The left one's paddles are only reliable for about a day
+  after Zwift has unlocked it, so it is treated as a bonus; `[shifting] pucks` can ask for both.
+- **The grade is capped by the trainer:** +16 % / −10 %, which is what `[difficulty] scale` exists for. A route
+  steeper than that is ridden flattened at the top of the range.
+- **Map tiles are raster, from OpenStreetMap and OpenTopoMap, with a disk cache.** PMTiles — one regional file,
+  offline, no key — is not built; OSM's tile policy forbids the bulk download that offline use would need.
+- **Measured against one device and one firmware:** KICKR CORE 2 fw 3.0.23, Zwift Click v2 fw 1.1.0, H6M chest
+  strap fw V5.0.18, on Linux/KDE Wayland. Other trainers that speak FTMS should work; they have not been tried.
+  On macOS the radio has done a scan and a connect and nothing more, and **Windows' Bluetooth side is entirely
+  untried**.
+- **Strava is written to, never read from.** The upload asks for `activity:write` and nothing else, so the app
+  cannot know what is already on the account — it goes by the upload's own answer and by what it noted locally.
+  Whether Strava's live upload endpoint honours the `sport_type` the app sends shows on the next upload; if it
+  does not, the activity's type is set on its own page, which the ride list's picture square opens.
+- **Not built, and deliberately:** ERG workouts and a workout editor, a FIT encoder, the KICKR CLIMB, the
+  Wikipedia points of interest, the emoji panel, and a second language (the app, its code and this file are
+  English).
 
 ## [0.11.0] - 2026-11-14
 
