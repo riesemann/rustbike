@@ -5,6 +5,25 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.2] - 2026-11-14
+
+### Security
+
+- **`rustls` is 0.23.46, and the four advisories against 0.23.45 are what moved it.** The one that matters is a
+  medium: `rustls`'s `Debug` formatting of a session printed the TLS master secrets and the resumption PSKs, so
+  anything that logged a session — a panic message, a trace — could have carried the keys of a live connection.
+  The other three are low: ECH rejection could expose buffered application data to the authenticated outer server
+  before the `ech_required` alert; an unauthenticated `ServerHello` could poison the per-name key-exchange record
+  so that later ClientHellos carried only a classical X25519 share; and Brotli certificate decompression could
+  allocate up to 1 GiB from an attacker's certificate before authentication. All four are fixed in 0.23.46.
+
+### Changed
+
+- **The TLS stack behind the Strava upload was refreshed to the patched release** — `rustls` 0.23.45 → 0.23.46,
+  the only package that moved. It arrives through `ureq`, the HTTP client the upload uses; the manifest does not
+  name `rustls` and does not change. Dependabot reported all four of the advisories above within a minute of the
+  alerts being switched on for this repository.
+
 ## [0.10.1] - 2026-11-14
 
 ### Changed
