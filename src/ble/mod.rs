@@ -1341,6 +1341,14 @@ async fn subscribe_member(
     // BlueZ's "not now" (see `with_busy_retry`).
     let mut subscribed: Vec<Uuid> = Vec::new();
     for characteristic in &characteristics {
+        // GATT's own Service Changed is the operating system's bookkeeping, not the
+        // device's data: Windows owns that subscription and refuses ours with Access
+        // Denied (`HRESULT(0x80070005)`), which read as a connection error on the
+        // Windows build. The app discovers once, on connect, so it never needs the
+        // notice — skip it instead of reporting a fault that is not one.
+        if characteristic.uuid == uuids::SERVICE_CHANGED {
+            continue;
+        }
         if characteristic.properties.contains(CharPropFlags::NOTIFY)
             || characteristic.properties.contains(CharPropFlags::INDICATE)
         {

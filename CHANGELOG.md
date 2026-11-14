@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **The window is dark on a Mac, whatever the desktop is set to.** The app's own palette is dark, but the
+  *page* behind it is painted from `ui.visuals().panel_fill`, and egui takes that from the system theme — so a
+  Mac in light appearance put the dark navy controls on a white page. The theme is now pinned to dark before the
+  first frame, which also removes the light flash at startup.
+- **A Windows connect no longer reports a fault that is not one.** Every characteristic that notifies was
+  subscribed to, including GATT's own *Service Changed* — and Windows keeps that subscription for itself and
+  answers `Access Denied` (`HRESULT(0x80070005)`), which the connection screen showed as an error on a device
+  that had in fact connected. The notice is not the device's data and the app never acts on it, so it is left to
+  the operating system now.
+
 ## [0.12.0] - 2026-11-14
 
 ### Added

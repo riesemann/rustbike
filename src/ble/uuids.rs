@@ -39,6 +39,17 @@ pub const HRS_BODY_SENSOR_LOCATION: Uuid = sig(0x2A38);
 pub const BATTERY_SERVICE: Uuid = sig(0x180F);
 pub const BATTERY_LEVEL: Uuid = sig(0x2A19);
 
+/// Generic Attribute Service `0x1801` / Service Changed `0x2A05`.
+///
+/// This pair belongs to the GATT server itself, not to the device's data: it
+/// says "my table of services changed, rediscover me". The app discovers once,
+/// on connect, and never needs the notice — and on Windows the stack owns the
+/// subscription, so asking for it is refused with `Access Denied`
+/// (`HRESULT(0x80070005)`). Skipping it is not a workaround for a device fault;
+/// it is leaving the operating system's own bookkeeping alone.
+pub const GATT_SERVICE: Uuid = sig(0x1801);
+pub const SERVICE_CHANGED: Uuid = sig(0x2A05);
+
 // ------------------------------------------------------------------- FTMS --
 
 /// Fitness Machine Service `0x1826` – the standard control surface.

@@ -204,6 +204,12 @@ fn run_gui(config: Config, options: rustbike::app::Options) -> Result<()> {
         "rustbike",
         native,
         Box::new(move |cc| {
+            // The app's palette is dark all the way down (see `ui::style`), and the one thing the
+            // style does not reach is the window's own background: the pages paint it from
+            // `ui.visuals().panel_fill`, which egui takes from the *system* theme. On a Mac set to
+            // light mode that is white, and the dark navy controls sit on a white page — reported
+            // from the first Mac run. So the theme is pinned to dark instead of following the OS.
+            cc.egui_ctx.set_theme(egui::Theme::Dark);
             // The buttons' and the choice rows' pictograms are glyphs of this face, and it has to be in
             // the atlas before the first frame — a call during a frame is too late (see
             // [`rustbike::ui::style::register_icon_face`]).
