@@ -684,16 +684,20 @@ impl EditorScreen {
                 egui::Color32::WHITE,
             );
             let pad = 2.0 * scale;
-            // Below the knob and to its right: the knob is what the hand aims at, and a digit over it would
-            // hide the target it belongs to.
+            // Below the knob and to its **left**: the digit names the stretch that ends here, so it stands on
+            // that stretch's side of the line, and the knob itself stays a free target for the hand.
             let mut badge = egui::Rect::from_min_size(
-                egui::pos2(x + knob + pad, picture.top() + 2.0 * knob + pad),
+                egui::pos2(
+                    x - knob - pad - (galley.size().x + 2.0 * pad),
+                    picture.top() + 2.0 * knob + pad,
+                ),
                 galley.size() + egui::vec2(2.0 * pad, 2.0 * pad),
             );
             // A handle near the plate's edge would push its number past it — a badge half outside the picture
             // reads as a smudge, so it slides back in.
             badge = badge.translate(egui::vec2(
-                (picture.right() - badge.right()).min(0.0),
+                (picture.right() - badge.right()).min(0.0)
+                    + (picture.left() - badge.left()).max(0.0),
                 (picture.bottom() - badge.bottom()).min(0.0),
             ));
             painter.rect_filled(badge, 3.0 * scale, BADGE);
@@ -1298,8 +1302,8 @@ mod tests {
             let ends_at = if index == 0 { 6_000.0 } else { 8_000.0 };
             let handle = x_of_distance(picture, 12_000.0, ends_at);
             assert!(
-                badge.left() > handle && badge.left() - handle < 20.0 * config.ui.text_scale,
-                "badge {index} stands beside its handle at {handle:.1}: {badge:?}"
+                badge.right() < handle && handle - badge.right() < 20.0 * config.ui.text_scale,
+                "badge {index} stands left of its handle at {handle:.1}: {badge:?}"
             );
             assert!(
                 picture.contains_rect(*badge),
