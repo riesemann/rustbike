@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The gear closes the telemetry row.** It stood at its left end; it now stands at the right end, after the
+  gradient — it is the one value the rider changes while riding, and the row is read left to right. The row
+  itself is unchanged: time, distance, speed, power, cadence, heart rate, gradient, gear.
 - **A chip is exactly the size of a switch on the settings page.** The surface and view rows were drawn with
   numbers of their own — 15 pt × *Text size* of writing in an 18 pt × *Text size* box, with 5 px of extra air
   on each side — while the settings page's switches are the style's 16 pt in a 38 px box. The chip now takes

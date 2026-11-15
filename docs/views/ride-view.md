@@ -34,8 +34,9 @@ connected while the next route is chosen — is the normal case, not a fault.
   draws on the ground and the distance bar draws on its line. It is drawn *under* the playhead, so a
   rider who has caught the reference is never hidden by it; a route with no finished ride on it yet has
   no ring, and the side column says so.
-* **The telemetry row** — gear, time, distance, speed, power, cadence and heart rate, spread
-  across the window, driven by `[ui] text_scale`. The **speed** is computed from the rider's power, not read
+* **The telemetry row** — time, distance, speed, power, cadence, heart rate and the gradient, spread
+  across the window, driven by `[ui] text_scale`; the **gear** closes the row at its right end, because it is
+  the one value the rider changes while riding. The **speed** is computed from the rider's power, not read
   from the trainer: `m·dv/dt = P·η/v − m·g·sin α − ½·ρ·CdA·v²`, with `m` from `[rider]`, `CdA` from
   `[rider] cda_m2` and a cap on the descent (`[rider] max_descent_kmh`). The trainer's own reported speed is
   slope-blind — the same number climbing as on the flat — so it is not the one on the screen; it travels with

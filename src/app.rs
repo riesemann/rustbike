@@ -1583,14 +1583,6 @@ impl RustbikeApp {
         // A grid, so the values spread across the whole width instead of
         // huddling on the left (the canvas mock-up has them as tiles).
         let metrics: Vec<(&str, String, bool)> = vec![
-            (
-                "Gear",
-                self.session
-                    .as_ref()
-                    .map(|session| format!("{}/24", session.gear()))
-                    .unwrap_or_else(|| "-".into()),
-                true,
-            ),
             ("Time", format_duration(self.engine.elapsed_s()), false),
             (
                 "Distance",
@@ -1626,6 +1618,16 @@ impl RustbikeApp {
                 "Grade",
                 format!("{:+.1} %", self.engine.grade_sent_pct()),
                 false,
+            ),
+            // The gear stands **last**, at the right end of the row: it is the one value the rider changes
+            // while riding, and he asked for it there ("die Ganganzeige nach ganz rechts verschieben").
+            (
+                "Gear",
+                self.session
+                    .as_ref()
+                    .map(|session| format!("{}/24", session.gear()))
+                    .unwrap_or_else(|| "-".into()),
+                true,
             ),
         ];
         metrics_row(ui, scale, &metrics);
@@ -5540,6 +5542,79 @@ mod tests {
                 .contains(&egui::ViewportCommand::Fullscreen(true)),
             "and a window that was not fullscreen is not made fullscreen by us: {:?}",
             out.commands
+        );
+    }
+
+    /// The gear stands at the **right end** of the telemetry row: it is the one value the rider changes while
+    /// riding, and he asked for it there ("die Ganganzeige nach ganz rechts verschieben").
+    #[test]
+    fn the_gear_stands_at_the_right_end_of_the_telemetry_row() {
+        let mut root = Root::new(
+            test_config("telemetry-gear-right"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::profiles::shipped()[0]);
+        let app = root.ride.take().expect("the ride is up");
+        let ctx = crate::ui::style::headless_context();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1400.0, 300.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.telemetry_bar(ui),
+        );
+        output.textures_delta.clear();
+
+        let left_of = |wanted: &str| -> Option<f32> {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == wanted => Some(text.pos.x),
+                    _ => None,
+                })
+        };
+        let gear = left_of("Gear").expect("the row names the gear");
+        for other in [
+            "Time", "Distance", "Speed", "Power", "Cadence", "HR", "Grade",
+        ] {
+            let x = left_of(other).unwrap_or_else(|| panic!("'{other}' is missing from the row"));
+            assert!(
+                x < gear,
+                "'{other}' stands at {x:.1}, the gear at {gear:.1}: the gear has to be the rightmost"
+            );
+        }
+        // And the gear keeps the one value that catches the eye: the amber, drawn beside its own name.
+        let emphasised = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text)
+                    if text.galley.job.sections[0].format.color == crate::ui::style::AMBER
+                        && !text.galley.text().trim().is_empty()
+                        && text.pos.x > 1.0 =>
+                {
+                    Some(text.pos.x)
+                }
+                _ => None,
+            })
+            .collect::<Vec<f32>>();
+        assert_eq!(
+            emphasised.len(),
+            1,
+            "one value is written in the amber: {emphasised:?}"
+        );
+        // It stands in the gear's own column — the last one, which starts at the label.
+        assert!(
+            emphasised[0] + 1.0 >= gear,
+            "and it is the gear's, in the rightmost column: {} against {gear}",
+            emphasised[0]
         );
     }
 
