@@ -11,6 +11,7 @@
 use egui::{Align2, Color32, FontId, Rect, Stroke};
 
 use crate::ui::ghost::CASING;
+use crate::ui::minimap::{self, Ghost, MiniMap};
 use crate::units::Units;
 
 /// The road the ride runs along, and the ticks on it.
@@ -117,9 +118,17 @@ fn tick_label(at_m: f64, step_m: f64) -> String {
 
 /// Draw the bar into the space it is given. The rider's arrow is drawn last, so a ghost that has
 /// been overtaken never hides where the rider is.
-pub fn show(ui: &mut egui::Ui, bar: &Bar) {
+///
+/// A ride that has a **place** behind it gets the route's own shape instead of the line: a real route is not
+/// straight, and a bar that draws it as one says the wrong thing about it. `map` is the ride's
+/// [`crate::ui::minimap::MiniMap`] when there is one — the arcade view's corner picture, filling the view.
+pub fn show(ui: &mut egui::Ui, bar: &Bar, map: Option<&MiniMap>) {
     let area = ui.available_rect_before_wrap();
     let painter = ui.painter_at(area);
+    if let Some(map) = map {
+        show_map(&painter, area, bar, map);
+        return;
+    }
 
     let left = area.min.x + SIDE_M;
     let right = area.max.x - SIDE_M;
@@ -144,14 +153,7 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
     // below the kilometre captions, because on that row they crowded the ticks near the ends.
     let baseline = track.max.y + LABEL_GAP;
     let value_top = baseline + LABEL_SIZE + VALUE_GAP;
-    let ridden = bar.units.format_distance(bar.position_m);
-    let total = bar.units.format_distance(bar.total_m);
-    let left_text = format!("{ridden} / {total}");
-    // What is left, without the words: the numbers are the bar's own language, and "to go" was one
-    // more thing to read while pedalling.
-    let right_text = bar
-        .units
-        .format_distance((bar.total_m - bar.position_m).max(0.0));
+    let (left_text, right_text) = value_texts(bar);
 
     // The kilometres. The step comes from the profile's length, the captions are thinned out when the
     // ticks end up too close for their text.
@@ -233,9 +235,91 @@ pub fn show(ui: &mut egui::Ui, bar: &Bar) {
     );
 }
 
+/// The two numbers the view is read for: what is ridden of what total on the left, what is left on the right.
+///
+/// One owner for the words, because both pictures write them — the bar at its line's ends, the map under
+/// itself.
+fn value_texts(bar: &Bar) -> (String, String) {
+    let ridden = bar.units.format_distance(bar.position_m);
+    let total = bar.units.format_distance(bar.total_m);
+    // What is left, without the words: the numbers are the view's own language, and "to go" was one more
+    // thing to read while pedalling.
+    let left = format!("{ridden} / {total}");
+    let right = bar
+        .units
+        .format_distance((bar.total_m - bar.position_m).max(0.0));
+    (left, right)
+}
+
+/// The route's own shape, **filling the view**: the same picture the arcade keeps in its corner, drawn at the
+/// size of the screen because that is what a rider asked for when he chose a real route — a bar says how far,
+/// the shape says where.
+///
+/// The plate keeps the route's proportions and grows until the room is used: a ride that is longer than it is
+/// wide is a wide plate, not a squashed one. The numbers keep their row underneath, so the view still answers
+/// "how much is left" with one glance.
+fn show_map(painter: &egui::Painter, area: Rect, bar: &Bar, map: &MiniMap) {
+    let values_h = VALUE_GAP + SIDE_SIZE;
+    let room = Rect::from_min_max(
+        egui::pos2(area.min.x + SIDE_M, area.min.y),
+        egui::pos2(area.max.x - SIDE_M, area.max.y - values_h),
+    );
+    if room.width() < 40.0 || room.height() < 40.0 {
+        return; // no room for a shape, let alone the numbers
+    }
+    let extents = map.extents();
+    let (wide, tall) = (extents.x.max(0.001), extents.y.max(0.001));
+    let scale = (room.width() / wide).min(room.height() / tall);
+    let plate = Rect::from_center_size(room.center(), egui::vec2(wide * scale, tall * scale));
+    minimap::draw(
+        painter,
+        plate,
+        map,
+        &MAP_SKIN,
+        bar.ghost_m.map(|at_m| Ghost {
+            at_m,
+            colour: bar.route_color,
+        }),
+    );
+
+    let (left_text, right_text) = value_texts(bar);
+    let top = area.max.y - values_h + VALUE_GAP;
+    painter.text(
+        egui::pos2(area.min.x + SIDE_M, top),
+        Align2::LEFT_TOP,
+        left_text,
+        FontId::proportional(SIDE_SIZE),
+        Color32::from_gray(225),
+    );
+    painter.text(
+        egui::pos2(area.max.x - SIDE_M, top),
+        Align2::RIGHT_TOP,
+        right_text,
+        FontId::proportional(SIDE_SIZE),
+        Color32::from_gray(225),
+    );
+}
+
+/// How the route's shape is painted here: the app's own palette, not the arcade's neon — the part behind the
+/// rider in the rider's blue (the same signal as the bar's arrow), the part ahead in the grey the bar's line
+/// wears, on the field colour a control sits on.
+const MAP_SKIN: minimap::Skin = minimap::Skin {
+    plate: crate::ui::style::FIELD_BG,
+    edge: Color32::from_rgb(0x4A, 0x52, 0x6A),
+    ahead: TICK,
+    behind: YOU,
+    behind_width: 3.0,
+    ahead_width: 2.0,
+    dot: YOU,
+    dot_ring: CASING,
+    dot_radius: 6.0,
+    pad: 14.0,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::route::profile::ElevationProfile;
 
     /// A frame of the bar, drawn through a bare `egui::Context` — no window, no GPU.
     fn draw(bar: &Bar) -> egui::FullOutput {
@@ -248,10 +332,55 @@ mod tests {
                 )),
                 ..Default::default()
             },
-            |ui| show(ui, bar),
+            |ui| show(ui, bar, None),
         );
         output.textures_delta.clear();
         output
+    }
+
+    /// The same frame, but with a route that has a place behind it.
+    fn draw_with(bar: &Bar, map: &MiniMap) -> egui::FullOutput {
+        let ctx = crate::ui::style::headless_context();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(900.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ui| show(ui, bar, Some(map)),
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    /// A route with a place: 300 m north and then 300 m east, a sample every ten metres — a square shape, so
+    /// "keeps the route's proportions" is something a test can be wrong about.
+    fn square_route() -> ElevationProfile {
+        let metres_per_degree_lat = 111_132.0f64;
+        let metres_per_degree_lon = metres_per_degree_lat * 48.0f64.to_radians().cos();
+        let mut profile = ElevationProfile::default();
+        for step in 0..=60 {
+            let metres = f64::from(step) * 10.0;
+            let (north, east) = if metres <= 300.0 {
+                (metres, 0.0)
+            } else {
+                (300.0, metres - 300.0)
+            };
+            profile.samples.push(crate::route::profile::ProfileSample {
+                distance_m: metres,
+                elevation_m: 0.0,
+                gradient_pct: 0.0,
+                segment: 0,
+                latlon: crate::geo::LatLon {
+                    lat: 48.0 + north / metres_per_degree_lat,
+                    lon: 11.0 + east / metres_per_degree_lon,
+                },
+                elapsed_s: None,
+            });
+        }
+        profile
     }
 
     /// The road, found by its colour — the one filled band the bar paints.
@@ -290,6 +419,68 @@ mod tests {
             units: Units::Metric,
             route_color: Color32::from_rgb(230, 60, 60),
         }
+    }
+
+    /// A ride with a **place** behind it is drawn as the route's own shape, filling the view — the bar's line
+    /// would be a straight line through a route that is not straight. The numbers keep their row underneath,
+    /// and a ride without a place keeps the bar.
+    #[test]
+    fn a_route_with_a_place_is_drawn_as_its_own_shape() {
+        let profile = square_route();
+        let mut map = MiniMap::of(&profile).expect("a route with a place has a shape");
+        map.place(profile.samples[30].latlon, 300.0);
+
+        let output = draw_with(&bar(None), &map);
+        let plate = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.fill == MAP_SKIN.plate => Some(rect.rect),
+                _ => None,
+            })
+            .expect("the route is drawn on a plate of its own");
+
+        // It uses the room: the numbers' row is the only thing left under it, and it is centred.
+        let room_h = 400.0 - (VALUE_GAP + SIDE_SIZE);
+        assert!(
+            (plate.height() - room_h).abs() < 2.0,
+            "the shape fills the room's height: {} against {room_h}",
+            plate.height()
+        );
+        assert!(
+            (plate.center().x - 450.0).abs() < 2.0,
+            "and stands in the middle of the view: {:?}",
+            plate.center()
+        );
+        // 300 m north and 300 m east is a square: the plate keeps the route's proportions.
+        assert!(
+            (plate.width() - plate.height()).abs() < 2.0,
+            "the plate keeps the route's own proportions: {:?}",
+            plate.size()
+        );
+
+        // The numbers are still there, in their own row under the shape.
+        let numbers: Vec<Rect> = texts(&output)
+            .into_iter()
+            .filter(|(size, _)| (size - SIDE_SIZE).abs() < 0.5)
+            .map(|(_, rect)| rect)
+            .collect();
+        assert_eq!(numbers.len(), 2, "the two numbers: {numbers:?}");
+        for rect in &numbers {
+            assert!(
+                rect.min.y >= plate.max.y,
+                "the numbers stand under the shape: {rect:?} against {plate:?}"
+            );
+        }
+
+        // And the bar is gone: this view is the shape now, not a line through it.
+        assert!(
+            !output.shapes.iter().any(|clipped| matches!(
+                &clipped.shape,
+                egui::Shape::Rect(rect) if rect.fill == ROAD && rect.rect.width() > 200.0
+            )),
+            "no bar under a route that has a shape of its own"
+        );
     }
 
     /// The ticks are round distances, about ten of them, whatever the session's length.

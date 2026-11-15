@@ -928,6 +928,13 @@ elevation profile), so a built-in session has a best time and a ghost from its f
 elevation profile — the shape of the session — is the real part, and it stays where it was, under
 the map's place.
 
+A ride on a **real route** keeps the numbers but not the straight line: choosing *Distance* there draws the
+route's own shape, filling the view — the same picture the arcade keeps in its corner, north-up, the part
+behind the rider in the rider's blue and the part ahead in the line's grey, with the reference ride's ring
+where it was at this moment. A bar through a route that is not straight says the wrong thing about it; the
+shape says where the ride is going. The two numbers keep a row of their own underneath, because "how much is
+left" is what that view is for.
+
 ### Settings: the constants, without an editor
 
 `c` — or the **Config** button — opens a second page: the rider (weight, bike, birth date, maximum

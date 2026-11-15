@@ -15,6 +15,7 @@ pub mod history;
 pub mod icons;
 pub mod logo;
 pub mod map;
+pub mod minimap;
 pub mod overlay;
 pub mod profile;
 pub mod settings;

@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The *Distance* view draws a real route's own shape.** It was a bar with the kilometres on it — right for a
+  built-in session, whose generated track is a straight line with no place behind it, and wrong for a route
+  that came from a file: a straight line through a bend says nothing about where the ride goes. A route ride
+  now gets the picture the arcade keeps in its corner, filling the view — the whole track, north-up, the part
+  behind the rider in the rider's blue and the part ahead in the line's grey, with the reference ride's ring
+  where it was at this moment — and the two numbers keep their row underneath. The shape and its painting
+  moved out of the arcade into `src/ui/minimap.rs`, so the corner picture and the full one are one
+  implementation with two palettes.
 - **The gear closes the telemetry row.** It stood at its left end; it now stands at the right end, after the
   gradient — it is the one value the rider changes while riding, and the row is read left to right. The row
   itself is unchanged: time, distance, speed, power, cadence, heart rate, gradient, gear.

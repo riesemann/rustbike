@@ -48,6 +48,12 @@ connected while the next route is chosen — is the normal case, not a fault.
   hint with its excerpt of the profile, and the best-time comparison (a ring that shows "ahead
   of you" or "behind you", with the reference's best time and its date). Until a ride on this
   route exists, it says so.
+* **The *Distance* view** — the ride as one picture. A built-in session has no place behind it, so it is drawn
+  as a **line**: the kilometres as ticks with their captions, the finish as a heavier tick, the rider as an
+  arrow over it, the reference ride as a ring, and the two numbers (`x km / y km`, what is left) on a row of
+  their own. A ride on a **real route** is drawn as the **route's own shape**, filling the view — the same
+  picture the arcade keeps in its corner ([arcade-view.md](arcade-view.md)), north-up, the part behind the
+  rider in the rider's blue and the part ahead in the line's grey, the numbers on the same row underneath.
 
 A ride that is a built-in training profile has no place on a map, so it is drawn as a **line**
 instead: where the ride is, where the kilometres fall, where the finish is, where the reference

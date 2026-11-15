@@ -861,7 +861,7 @@ pub struct RustbikeApp {
     /// The arcade view's corner map: the route's own shape, built once, told where the rider is each frame.
     /// `None` for a ride with no place behind it — a built-in session's generated line has no shape to draw,
     /// the same rule that disables its map chip.
-    minimap: Option<crate::ui::arcade::MiniMap>,
+    minimap: Option<crate::ui::minimap::MiniMap>,
     /// The glider view's own flight: its altitude integrates over time, so it lives here where the frame's
     /// length is known, and the view paints it.
     flight: crate::ui::glider::Flight,
@@ -1059,7 +1059,7 @@ impl RustbikeApp {
         let minimap = if profile_ride {
             None
         } else {
-            crate::ui::arcade::MiniMap::of(&profile)
+            crate::ui::minimap::MiniMap::of(&profile)
         };
         // The remote comes with the session from the start screen: its reader (and with it the
         // exclusive grab) is up from the moment the rider pressed Connect, not from the moment the
@@ -3342,7 +3342,7 @@ impl RustbikeApp {
                         units: Units::from_name(&self.config.ui.units),
                         route_color: map::route_color(&self.config.map),
                     };
-                    crate::ui::distance::show(ui, &bar);
+                    crate::ui::distance::show(ui, &bar, self.minimap.as_ref());
                     return;
                 }
                 // The glider: the rider's watts are the wing. The flight itself lives beside this screen (it

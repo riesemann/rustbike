@@ -40,8 +40,9 @@
 
 use egui::{Align2, Color32, FontId, Rect, Stroke};
 
-use crate::geo::{LatLon, bearing_deg, haversine_m};
+use crate::geo::{bearing_deg, haversine_m};
 use crate::route::profile::ElevationProfile;
+use crate::ui::minimap::{self, MiniMap};
 use crate::units::Units;
 
 /// The sky above the horizon, the glow that the sun puts on it, and the ground below.
@@ -190,116 +191,6 @@ impl Horizon {
     /// How far the horizon stands from its level place, as a share of the drawing area's height.
     pub fn shift(&self) -> f32 {
         self.shift
-    }
-}
-
-/// Metres in a degree of latitude, for flattening a track into its own box. Longitude is scaled by the
-/// cosine of the route's own latitude, so the shape is the shape a map shows.
-const METRES_PER_DEGREE_LAT: f64 = 111_132.0;
-
-/// The corner map: the whole ride's track flattened into its own box, with where the rider is on it.
-///
-/// Built **once**, when the ride starts, and afterwards only told where the rider is: the shape does not
-/// change, and measuring the route again every frame would be a projection a frame for a picture nobody
-/// looks at twice.
-///
-/// The track is north-up — x west to east, y south to north — because what a corner map is read for is the
-/// shape of the ride and how much of it is left, not which way the handlebars point.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct MiniMap {
-    /// The track in its own box: the longer side spans `0…1`.
-    track: Vec<egui::Pos2>,
-    /// How far along the route each of those points is, in metres — the same coordinate the ride counts in,
-    /// so "behind" and "ahead" can be told apart by distance and not by looking for the nearest point (an
-    /// out-and-back route passes the same place twice, and the nearest point is then the wrong one).
-    distances: Vec<f64>,
-    /// How much of that box the track fills, so a corner can keep the route's proportions.
-    extents: egui::Vec2,
-    /// Where the rider stands, in the same box, and how far that is along the route.
-    position: egui::Pos2,
-    travelled_m: f64,
-    /// The corner the track was flattened from and the span it was divided by, so a later position lands in
-    /// the same box: west and south in degrees, and the span in metres.
-    west: f64,
-    south: f64,
-    metres_per_degree_lon: f64,
-    span_m: f64,
-}
-
-impl MiniMap {
-    /// Flatten a ride's track into a corner map, or `None` when there is no shape to draw.
-    ///
-    /// Whether a ride *should* have one is the caller's question — a built-in session's generated line is a
-    /// straight line across fields that mean nothing, which is why its map chip is disabled too.
-    pub fn of(profile: &ElevationProfile) -> Option<Self> {
-        if profile.samples.len() < 2 {
-            return None;
-        }
-        let (mut south, mut north) = (f64::INFINITY, f64::NEG_INFINITY);
-        let (mut west, mut east) = (f64::INFINITY, f64::NEG_INFINITY);
-        for sample in &profile.samples {
-            south = south.min(sample.latlon.lat);
-            north = north.max(sample.latlon.lat);
-            west = west.min(sample.latlon.lon);
-            east = east.max(sample.latlon.lon);
-        }
-        let metres_per_degree_lon =
-            METRES_PER_DEGREE_LAT * ((south + north) / 2.0).to_radians().cos();
-        let width_m = (east - west) * metres_per_degree_lon;
-        let height_m = (north - south) * METRES_PER_DEGREE_LAT;
-        // One span for both axes, so the proportions are the route's own — and a route that stands still (a
-        // single point, or a file with two identical ones) has no box to draw at all.
-        let span_m = width_m.max(height_m);
-        if span_m <= 1.0 {
-            // A route that stands still — a single point, or a file with two identical ones — has no box.
-            return None;
-        }
-        let mut minimap = Self {
-            track: Vec::with_capacity(profile.samples.len()),
-            distances: Vec::with_capacity(profile.samples.len()),
-            extents: egui::Vec2::ZERO,
-            position: egui::Pos2::ZERO,
-            travelled_m: 0.0,
-            west,
-            south,
-            metres_per_degree_lon,
-            span_m,
-        };
-        for sample in &profile.samples {
-            let point = minimap.project(sample.latlon);
-            minimap.extents = minimap.extents.max(egui::vec2(point.x, point.y));
-            minimap.track.push(point);
-            minimap.distances.push(sample.distance_m);
-        }
-        if let Some(first) = profile.samples.first() {
-            minimap.place(first.latlon, 0.0);
-        }
-        Some(minimap)
-    }
-
-    /// Where the rider stands now, in the same box — and how far along the route that is, so the drawn line
-    /// can tell what is behind from what is ahead.
-    pub fn place(&mut self, latlon: LatLon, travelled_m: f64) {
-        self.position = self.project(latlon);
-        self.travelled_m = travelled_m;
-    }
-
-    /// The route's own box: the width and height of the track in units of its longer side.
-    pub fn extents(&self) -> egui::Vec2 {
-        self.extents
-    }
-
-    /// How many track points lie behind the rider: the line is split there.
-    fn ridden_upto(&self) -> usize {
-        self.distances
-            .partition_point(|distance| *distance <= self.travelled_m)
-    }
-
-    fn project(&self, latlon: LatLon) -> egui::Pos2 {
-        egui::pos2(
-            (((latlon.lon - self.west) * self.metres_per_degree_lon) / self.span_m) as f32,
-            (((latlon.lat - self.south) * METRES_PER_DEGREE_LAT) / self.span_m) as f32,
-        )
     }
 }
 
@@ -881,10 +772,12 @@ fn draw_sign(
 /// The corner map: the ride's whole shape with a dot where the rider is, the way a cabinet shows the level
 /// that is coming.
 ///
+/// The **shape** and its painting are [`crate::ui::minimap`]'s — the distance view draws the same picture
+/// filling its screen — and this is the corner's own part of it: how big the plate is, where it stands, and
+/// the neon it is painted in.
+///
 /// It keeps the route's own proportions — a long straight ride is a long thin plate, not a squashed square —
-/// and it is north-up, so the same ride looks the same every time it is ridden. It says two things and no
-/// more: **where the rider is**, and **how much of the route is behind** (that part is drawn in the sign's
-/// amber, the part ahead dim). No north arrow, no scale.
+/// and it is north-up, so the same ride looks the same every time it is ridden.
 fn draw_minimap(painter: &egui::Painter, area: Rect, minimap: &MiniMap) {
     let extents = minimap.extents();
     let longest = extents.x.max(extents.y).max(0.001);
@@ -901,49 +794,19 @@ fn draw_minimap(painter: &egui::Painter, area: Rect, minimap: &MiniMap) {
         ),
         size + egui::Vec2::splat(MINIMAP_PAD_PX * 2.0),
     );
-    painter.rect_filled(plate, 3.0, MINIMAP_PLATE);
-    painter.rect_stroke(
-        plate,
-        3.0,
-        Stroke::new(1.5, EDGE.gamma_multiply(0.5)),
-        egui::StrokeKind::Inside,
-    );
-    // North is up and west is left, so a track coordinate lands directly in the plate — the y axis only has
-    // to be turned round, because the screen counts downwards.
-    let inner = plate.shrink(MINIMAP_PAD_PX);
-    let box_units = egui::vec2(extents.x.max(0.001), extents.y.max(0.001));
-    let at = |point: egui::Pos2| {
-        egui::pos2(
-            inner.min.x + (point.x / box_units.x) * inner.width(),
-            inner.max.y - (point.y / box_units.y) * inner.height(),
-        )
+    let skin = minimap::Skin {
+        plate: MINIMAP_PLATE,
+        edge: EDGE.gamma_multiply(0.5),
+        ahead: MINIMAP_TRACK,
+        behind: MINIMAP_DONE,
+        behind_width: 2.0,
+        ahead_width: 1.5,
+        dot: EDGE,
+        dot_ring: MINIMAP_PLATE,
+        dot_radius: (plate.width().min(plate.height()) * 0.035).clamp(2.5, 5.5),
+        pad: MINIMAP_PAD_PX,
     };
-    let dot = at(minimap.position);
-    // The line is split at the rider: what is behind is drawn in the sign's amber, what is ahead dim — so the
-    // plate says something even where the route leaves most of its own box empty. Both halves carry the dot's
-    // own point, so they meet exactly under it rather than a sample apart.
-    let upto = minimap.ridden_upto().min(minimap.track.len());
-    let mapped = |indices: &[egui::Pos2]| -> Vec<egui::Pos2> {
-        indices.iter().map(|point| at(*point)).collect()
-    };
-    // The dot is the end of one half and the start of the other, so they meet under the rider. A half that
-    // has no length is not drawn: at the start of a ride nothing is behind, at its end nothing is ahead, and
-    // a stroke from the dot to the dot is not a stroke.
-    let drawn = |points: &[egui::Pos2]| points.len() > 1 && points.first() != points.last();
-    let mut behind = mapped(&minimap.track[..upto]);
-    behind.push(dot);
-    let mut ahead = mapped(&minimap.track[upto..]);
-    ahead.insert(0, dot);
-    if drawn(&behind) {
-        painter.add(egui::Shape::line(behind, Stroke::new(2.0, MINIMAP_DONE)));
-    }
-    if drawn(&ahead) {
-        painter.add(egui::Shape::line(ahead, Stroke::new(1.5, MINIMAP_TRACK)));
-    }
-    // The rider: a bright dot with a dark ring, so it reads on the line it is standing on.
-    let radius = (plate.width().min(plate.height()) * 0.035).clamp(2.5, 5.5);
-    painter.circle_filled(dot, radius, EDGE);
-    painter.circle_stroke(dot, radius, Stroke::new(1.0, MINIMAP_PLATE));
+    minimap::draw(painter, plate, minimap, &skin, None);
 }
 
 /// The two lines of the television, and the warning that this is a picture and not a window: fine dark bars
@@ -1611,51 +1474,6 @@ mod tests {
         );
         let right = road_ahead(&bend, 0.0, 0.0)[55];
         assert!(right > 0.0, "a right-hand bend lies to the right: {right}");
-    }
-
-    /// The corner map is the ride's own shape: the whole track flattened into its box with the longer side
-    /// spanning the unit and the proportions kept, and the rider's dot starting where the ride does.
-    #[test]
-    fn the_corner_map_is_the_shape_of_the_route() {
-        let profile = corner_map_route();
-        let mut minimap = MiniMap::of(&profile).expect("a route gets a corner map");
-
-        let extents = minimap.extents();
-        assert!(
-            (extents.y - 1.0).abs() < 0.01,
-            "the longer side fills the box: {extents:?}"
-        );
-        // 300 m north plus 400 m at 30° is 646 m tall and 200 m wide: a fifth to a third of the box.
-        assert!(
-            (0.2..0.4).contains(&extents.x),
-            "the shorter side keeps the route's proportions: {extents:?}"
-        );
-        assert!(
-            minimap
-                .track
-                .iter()
-                .all(|point| (0.0..=1.0).contains(&point.x) && (0.0..=1.0).contains(&point.y)),
-            "every point of the track is inside the box"
-        );
-        assert!(
-            minimap.track.windows(2).any(|pair| pair[0].x < pair[1].x),
-            "and the bend eastwards is in it"
-        );
-
-        // The dot starts at the start of the track and ends at its end.
-        let start = minimap.position;
-        assert!(
-            start.x < 0.01 && start.y < 0.01,
-            "the ride starts at the corner the track was measured from: {start:?}"
-        );
-        let last = profile.samples.last().expect("a track");
-        minimap.place(last.latlon, last.distance_m);
-        assert!(
-            (minimap.position.x - extents.x).abs() < 0.01
-                && (minimap.position.y - extents.y).abs() < 0.01,
-            "and ends at the other one: {:?}",
-            minimap.position
-        );
     }
 
     /// A track that does not move has no shape, and a shape of nothing is not worth a plate.
