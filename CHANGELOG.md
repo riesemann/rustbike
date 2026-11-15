@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.13.0] - 2026-11-15
 
 ### Added
 
@@ -27,14 +27,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The *Distance* view draws a real route's own shape.** It was a bar with the kilometres on it — right for a
   built-in session, whose generated track is a straight line with no place behind it, and wrong for a route
   that came from a file: a straight line through a bend says nothing about where the ride goes. A route ride
-  now gets the picture the arcade keeps in its corner, filling the view — the whole track, north-up, the part
+  now gets the picture the arcade keeps in its corner, filling the view and standing **on the page itself** —
+  no plate, no edge, heavier lines and a bigger dot than the corner's — the whole track, north-up, the part
   behind the rider in the rider's blue and the part ahead in the line's grey, with the reference ride's ring
-  where it was at this moment — and the two numbers keep their row underneath. The shape and its painting
-  moved out of the arcade into `src/ui/minimap.rs`, so the corner picture and the full one are one
-  implementation with two palettes.
+  where it was at this moment; the two numbers keep their row underneath. The shape and its painting moved out
+  of the arcade into `src/ui/minimap.rs`, so the corner picture and the full one are one implementation with
+  two palettes.
 - **The gear closes the telemetry row.** It stood at its left end; it now stands at the right end, after the
-  gradient — it is the one value the rider changes while riding, and the row is read left to right. The row
-  itself is unchanged: time, distance, speed, power, cadence, heart rate, gradient, gear.
+  gradient — it is the one value the rider changes while riding, and the row is read left to right. The values are
+  the same, in the order time, distance, speed, power, cadence, heart rate, gradient, gear.
 - **A chip is exactly the size of a switch on the settings page.** The surface and view rows were drawn with
   numbers of their own — 15 pt × *Text size* of writing in an 18 pt × *Text size* box, with 5 px of extra air
   on each side — while the settings page's switches are the style's 16 pt in a 38 px box. The chip now takes
@@ -63,7 +64,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sun was half set, and the first thing the eye found once a descent lifted the whole disc clear of the
   horizon. Each bar is now a slice of the disc, following its curve on both sides, and drawn in the sun's own
   colour in shadow instead of the sky's near-black: a band on the sun, not a hole punched through it.
-
 - **A window bigger than the screen is made to fit it.** The full view asks for 1920×1080, and eframe clamps
   that to the monitor's own size — which still leaves the bottom edge of the window, and with it the foot of
   every page, under the title bar and the dock. On a Mac with a small monitor that is how the buttons in the
@@ -83,6 +83,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answers `Access Denied` (`HRESULT(0x80070005)`), which the connection screen showed as an error on a device
   that had in fact connected. The notice is not the device's data and the app never acts on it, so it is left to
   the operating system now.
+
+### Known limitations
+
+- **Ridden on Linux, started on macOS and Windows, and never ridden on either.** The Windows build's first run
+  opens the window and finds the trainer, the strap, the fan and the Zwift Click; riding it there, and the
+  Bluetooth wart that run turned up, are still open.
+- **That wart is the one thing the Windows run left unexplained:** the heart-rate strap and the fan occasionally
+  needed several attempts at *Connect* — across program starts, too — before they came in. Nothing was captured
+  about it (the Windows build has no console window, so there is no log), so it is a report and not a diagnosis.
+- **A Mac with no Click in range has the trainer's session torn down for the first half-minute.** With no shifter
+  named in the config the app hunts for pucks, and every hunt is a rescan, i.e. a disconnect: the first three
+  attempts, ten seconds apart, end the session with the log line *session ended by the app (stop or rescan)*
+  before it settles down. Naming any shifter in `[devices] shifter_name` turns the hunt off; a key of its own is
+  the honest fix that is still to come.
+- **Linux is the platform that has been ridden.** It wants x86_64 and glibc 2.35 or newer; there is no ARM build,
+  and no `.deb`, `.rpm`, AppImage or Flatpak — the release carries a tarball and a shell installer. The macOS
+  build is **unsigned and unnotarized** (first launch: right-click → *Open*, or
+  `xattr -d com.apple.quarantine`; an Apple Developer account and a certificate in CI would remove that step, and
+  that is a decision rather than a code change).
+- **The data folder is a Linux path on every platform:** rides, routes and virtual routes live in
+  `~/.local/share/rustbike` — on Windows that is `%USERPROFILE%\.local\share\rustbike`. Native places per
+  platform are still to do. (The configuration file already goes where each platform expects it.)
+- **Windows has no console window**, deliberately — so the log has nowhere to go, and everything the app has to
+  say is in the window itself: a screen's foot line and the boxes it opens.
+- **The handlebar media remote is Linux's** — it is read out of `/dev/input`. On another platform the app says so
+  instead of searching for a device it could never find.
+- **A gear here is the app's own notion of effort, not a ratio.** This trainer, in its virtual-shifting mode,
+  ignores the ratios an app sends, so a shift is a step of the trainer's *resistance*
+  (`[shifting] gear_resistance_pct`, 0.4 % of gradient a gear by default) — the count the shifting hint asks for is
+  computed from that same constant, and it is the app's count, not the trainer's.
+- **Only the right Click shell is used by default.** The left one's paddles are only reliable for about a day after
+  Zwift has unlocked it, so it is treated as a bonus; `[shifting] pucks` can ask for both.
+- **The grade is capped by the trainer**: +16 % / −10 %, which is what `[difficulty] scale` exists for. A route
+  steeper than that is ridden flattened at the top of the range.
+- **Map tiles are raster, from OpenStreetMap and OpenTopoMap, with a disk cache.** PMTiles — one regional file,
+  offline, no key — is not built; OSM's tile policy forbids the bulk download that offline use would need.
+- **Measured against one device and one firmware:** KICKR CORE 2 fw 3.0.23, Zwift Click v2 fw 1.1.0, H6M chest
+  strap fw V5.0.18, on Linux/KDE Wayland. Other trainers that speak FTMS should work; they have not been tried.
+  On macOS the radio has done a scan and a connect and nothing more; on Windows it has done that once, on the
+  0.12.0 installer.
+- **Strava is written to, never read from.** The upload asks for `activity:write` and nothing else, so the app
+  cannot know what is already on the account — it goes by the upload's own answer and by what it noted locally.
+- **Not built, and deliberately:** ERG workouts and a workout editor, a FIT encoder, the KICKR CLIMB, the Wikipedia
+  points of interest, the emoji panel, and a second language (the app, its code and this file are English).
 
 ## [0.12.0] - 2026-11-14
 

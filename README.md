@@ -28,7 +28,7 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.12.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
+**0.13.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
 summary and end screen, the history list, the best-time comparison with the reference
 marker on the map, the home screen (route library, import, the surface **and the view**
 the ride is watched in, **training profiles** — virtual sessions that need no shifting —
@@ -60,7 +60,16 @@ device, and could not assign any of them — is fixed; a line in `[devices.roles
 for the device now, and means nothing on Linux or Windows. **0.12.0 gives the Windows installer something to
 click**: the Start menu now holds *rustbike* and *Uninstall rustbike*, and the first Windows run — the window
 opens, and the trainer, the strap, the fan and the Zwift Click are all found — is what the install guide
-describes. What the app does *not* do — the shifting line included — is listed
+describes. **0.13.0 is the round his own eyes asked for**: the stretch editor counts its stretches — the number
+sits on the handle that ends each one — and its two number fields keep their width instead of moving under the
+hand that drags them; a chip is exactly the size of a switch on the settings page, and the difficulty slider
+beside it is that page's slider; the gear closes the telemetry row at its right end; the mark heads the
+connection column, which is 50 points wider; the chosen yellow is `#FBBA00` from one place instead of five
+copies, a window bigger than the screen is made to fit it (that is what hid the foot on a small Mac), and the
+*Distance* view draws a real route's own shape instead of a bar through it — a route with a place behind it is
+not a straight line. In the arcade the sun sets on a climb and rises on a descent, its sunset bars are cut to the
+disc instead of hanging in the sky, and a triangle now stands on **both** sides of the road as a gate the rider
+rides through. What the app does *not* do — the shifting line included — is listed
 under *Known limitations* in [CHANGELOG.md](CHANGELOG.md#known-limitations), in the newest release's section.
 
 The project is assembled from three proven prototypes:
