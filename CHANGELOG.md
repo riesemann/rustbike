@@ -53,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The arcade's sunset bars no longer stick out of the sun.** They were bands of the sun's full diameter, so on
+  the disc's lower half they reached past its curve and hung in the sky as black blocks — invisible while the
+  sun was half set, and the first thing the eye found once a descent lifted the whole disc clear of the
+  horizon. Each bar is now a slice of the disc, following its curve on both sides, and drawn in the sun's own
+  colour in shadow instead of the sky's near-black: a band on the sun, not a hole punched through it.
+
 - **A window bigger than the screen is made to fit it.** The full view asks for 1920×1080, and eframe clamps
   that to the monitor's own size — which still leaves the bottom edge of the window, and with it the foot of
   every page, under the title bar and the dock. On a Mac with a small monitor that is how the buttons in the

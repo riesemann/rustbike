@@ -80,6 +80,11 @@ constant), so the two can never disagree — on a climb the picture loses sky, a
 down in it. Below the line the sun is drawn as it is and the ground is painted over it: it is cut by the road's
 own horizon, not by a clip of its own.
 
+**The sunset's bars are bands on the sun, not holes through it.** They are drawn in the sun's own colour in
+shadow, and every one of them is cut to the disc's **own curve** — a band of the full diameter stuck out of the
+circle on its lower half, which was invisible while the sun was half set and became black blocks in the sky the
+moment a descent lifted the whole disc clear of the line.
+
 ## The corner map
 
 Top left, an arcade cabinet's little map of the level: **the whole ride's route** with a dot where you are on

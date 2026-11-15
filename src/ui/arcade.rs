@@ -49,6 +49,11 @@ use crate::units::Units;
 const SKY: Color32 = Color32::from_rgb(10, 3, 22);
 const SKY_GLOW: Color32 = Color32::from_rgb(46, 8, 52);
 const SUN: Color32 = Color32::from_rgb(255, 88, 152);
+/// The bars that cut the sun: **its own colour in shadow**, not the sky's near-black. A slat drawn in the sky
+/// colour reads as a hole punched through the disc — visible as black stripes the moment a descent lifts the
+/// whole sun clear of the horizon (his screenshot). At a third of the light it is a band on the sun and not a
+/// gap in it.
+const SUN_SLAT: Color32 = Color32::from_rgb(82, 28, 49);
 /// The floor between the grid lines, and the grid itself.
 const GROUND: Color32 = Color32::from_rgb(7, 3, 14);
 const GRID: Color32 = Color32::from_rgb(96, 32, 132);
@@ -504,7 +509,8 @@ pub fn show(ui: &mut egui::Ui, arcade: &Arcade) {
 }
 
 /// The sky: a dark violet that glows towards the horizon, with the sun half sunk behind it and cut by the
-/// horizontal bars every arcade picture of a sunset has.
+/// horizontal bars every arcade picture of a sunset has — the bars in the sun's own shadow, and cut to the
+/// disc's own curve.
 /// `sun_lift` is how many of the sun's own radii its centre stands above the horizon — negative when the
 /// gradient has pulled it down behind it.
 fn draw_sky(painter: &egui::Painter, area: Rect, horizon: f32, sun_x: f32, sun_lift: f32) {
@@ -537,18 +543,40 @@ fn draw_sky(painter: &egui::Painter, area: Rect, horizon: f32, sun_x: f32, sun_l
     let radius = area.height() * SUN_RADIUS_OF_AREA;
     let sun = egui::pos2(sun_x, horizon - radius * sun_lift);
     painter.circle_filled(sun, radius, SUN);
-    // The bars that make it a sunset and not a ball: they cut the lower half, wider apart towards the top.
+    // The bars that make it a sunset and not a ball: they cut the disc, wider apart towards the top. Each one
+    // is a **slice of the sun**, not a band across the picture: the sun's width at a bar's own height is the
+    // chord of its circle, so a bar ends exactly at the edge of the disc. Bands of the full diameter stuck out
+    // of the circle's own curve on its lower half — invisible while the sun was half set (the ground covered
+    // them), and black blocks hanging in the sky the moment a descent lifted the whole disc clear of the
+    // horizon. His screenshot: the first thing the eye found on that sun.
     for bar in 0..5 {
-        let y = sun.y + radius * (0.02 + 0.22 * bar as f32);
+        let top = sun.y + radius * (0.02 + 0.22 * bar as f32);
         let thickness = radius * (0.05 + 0.02 * bar as f32);
-        painter.rect_filled(
-            Rect::from_min_max(
-                egui::pos2(sun.x - radius, y),
-                egui::pos2(sun.x + radius, y + thickness),
-            ),
-            0.0,
-            SKY,
-        );
+        let chord = |y: f32| {
+            let down = (y - sun.y).abs();
+            (radius * radius - down * down).max(0.0).sqrt()
+        };
+        let bottom = (top + thickness).min(sun.y + radius);
+        let wide = chord(top);
+        if wide <= 0.0 {
+            continue; // this bar has fallen past the sun's own curve and cuts nothing
+        }
+        // The band **follows the disc's curve on both sides** — a straight edge there is what stuck out of the
+        // circle in the first place, and a straight edge at the narrower width leaves a fringe instead.
+        const SIDES: usize = 6;
+        let mut points = Vec::with_capacity(2 * SIDES + 2);
+        points.push(egui::pos2(sun.x - wide, top));
+        points.push(egui::pos2(sun.x + wide, top));
+        for step in 1..=SIDES {
+            let y = top + (bottom - top) * (step as f32 / SIDES as f32);
+            points.push(egui::pos2(sun.x + chord(y), y));
+        }
+        for step in (0..SIDES).rev() {
+            let y = top + (bottom - top) * (step as f32 / SIDES as f32);
+            points.push(egui::pos2(sun.x - chord(y), y));
+        }
+        // A band of a disc is convex (a circle cut by two horizontal lines), so the polygon is safe to fill.
+        painter.add(egui::Shape::convex_polygon(points, SUN_SLAT, Stroke::NONE));
     }
     // The horizon itself: the one bright line the whole picture hangs from.
     painter.line_segment(
@@ -1417,6 +1445,61 @@ mod tests {
 
         // And the horizon is where it always was: the sun moves in the sky, the road does not.
         assert!(climb_horizon < flat_horizon && flat_horizon < descent_horizon);
+    }
+
+    /// The sunset's bars are **slices of the disc**: not one of them reaches past the sun's own edge, so a
+    /// descent — which lifts the whole disc clear of the horizon — cannot show them hanging in the sky.
+    #[test]
+    fn the_bars_cut_the_sun_and_never_stick_out_of_it() {
+        let descent = paint(&straight(1_000.0, 25.0, -HORIZON_FULL_PCT, HORIZON_SHIFT));
+        let sun = descent
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Circle(circle) if circle.fill == SUN => {
+                    Some((circle.center, circle.radius))
+                }
+                _ => None,
+            })
+            .expect("the sun is drawn");
+        let (centre, radius) = sun;
+        // The bars are the closed shapes filled with the sky's own colour, drawn over the disc.
+        let bars: Vec<Vec<egui::Pos2>> = descent
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Path(path) if path.closed && path.fill == SUN_SLAT => {
+                    Some(path.points.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bars.len(), 5, "five bars cut the sun");
+        for (index, bar) in bars.iter().enumerate() {
+            for point in bar {
+                assert!(
+                    (*point - centre).length() <= radius + 0.5,
+                    "bar {index} reaches outside the sun: {point:?} is {:.1} from the centre, the disc is {radius:.1}",
+                    (*point - centre).length()
+                );
+            }
+        }
+        // And they are inside it, not somewhere else on the picture: every bar crosses the sun's own axis.
+        for (index, bar) in bars.iter().enumerate() {
+            let left = bar
+                .iter()
+                .map(|point| point.x)
+                .fold(f32::INFINITY, f32::min);
+            let right = bar
+                .iter()
+                .map(|point| point.x)
+                .fold(f32::NEG_INFINITY, f32::max);
+            assert!(
+                left < centre.x && right > centre.x,
+                "bar {index} does not cross the disc: {left:.1} .. {right:.1} against {:.1}",
+                centre.x
+            );
+        }
     }
 
     /// The turn the sun is drawn with is the short way round, and that is what brings it back on the other
