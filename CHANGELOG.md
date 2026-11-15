@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A stretch's two number fields keep their width.** egui sizes a drag value to the text it holds, so the
+  length was one width at `9.5 km` and another at `10.5 km` — and everything beside it moved under the hand that
+  was dragging it. Both fields now stand in a slot as wide as the widest value they can hold (`200.00 km`,
+  `-10.0 %`), measured from the font, so the slot follows `text_scale` like every other size on the page.
 - **The window is dark on a Mac, whatever the desktop is set to.** The app's own palette is dark, but the
   *page* behind it is painted from `ui.visuals().panel_fill`, and egui takes that from the system theme — so a
   Mac in light appearance put the dark navy controls on a white page. The theme is now pinned to dark before the

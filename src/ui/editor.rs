@@ -237,6 +237,36 @@ pub const KNOB_RADIUS_PT: f32 = 4.0;
 /// without numbers is a list you count with your finger.
 pub const BADGE: egui::Color32 = egui::Color32::from_rgb(18, 20, 26);
 
+/// The widest a stretch's length can read: [`egui::DragValue`] holds 0.05–200 km with two decimals, so
+/// `200.00 km` is the longest string the field can ever show.
+pub const WIDEST_KM: &str = "200.00 km";
+
+/// The widest a gradient can read: the limits are -10 % and +15 % with one decimal, so `-10.0 %` is the
+/// longest string that field can ever show.
+pub const WIDEST_PCT: &str = "-10.0 %";
+
+/// A number field in a slot as wide as the widest value it can hold, instead of as wide as the value it holds
+/// now: egui sizes a [`egui::DragValue`] to its text, so a field that shows `9.5` and then `10.5` changes width
+/// — and everything to its right moves while the hand is still on the drag.
+///
+/// The slot is measured from the widest *string* in the field's own font, not from a number of pixels, so it
+/// follows `text_scale` the way every other size on the page does.
+fn fixed_width(ui: &mut egui::Ui, widest: &str, value: impl egui::Widget) -> egui::Response {
+    let font = ui.style().drag_value_text_style.resolve(ui.style());
+    let text = ui
+        .painter()
+        .layout_no_wrap(widest.to_owned(), font, egui::Color32::PLACEHOLDER)
+        .size()
+        .x;
+    // The button's frame is the padding, and the padding is what makes the text not touch the edge.
+    let slot = egui::vec2(
+        text + 2.0 * ui.spacing().button_padding.x,
+        ui.spacing().interact_size.y,
+    );
+    let (rect, _) = ui.allocate_exact_size(slot, egui::Sense::hover());
+    ui.put(rect, value)
+}
+
 /// How far into a boundary line the pointer took hold — so the line follows the hand instead of jumping to it.
 fn boundary_offset(rect: egui::Rect, total_m: f64, draft: &Draft, pos: egui::Pos2) -> f32 {
     let mut travelled_km = 0.0;
@@ -590,7 +620,9 @@ impl EditorScreen {
                                 .halign(egui::Align::RIGHT),
                             );
                             let stretch = &mut self.draft.stretches[index];
-                            ui.add(
+                            fixed_width(
+                                ui,
+                                WIDEST_KM,
                                 egui::DragValue::new(&mut stretch.km)
                                     .range(0.05..=200.0)
                                     .speed(0.05)
@@ -598,7 +630,9 @@ impl EditorScreen {
                                     .suffix(" km"),
                             );
                             ui.label(RichText::new("at").size(BODY_PT * scale).color(style::GREY));
-                            ui.add(
+                            fixed_width(
+                                ui,
+                                WIDEST_PCT,
                                 egui::DragValue::new(&mut stretch.pct)
                                     .range(least_pct..=most_pct)
                                     .speed(0.1)
@@ -1339,6 +1373,74 @@ mod tests {
             .collect();
         rows.sort();
         assert_eq!(rows, vec!["1", "2", "3"], "the list numbers its rows");
+    }
+
+    /// A number field is as wide as the widest value it can hold, not as wide as the value it holds right now:
+    /// the length that read `9.5 km` and then `10.5 km` changed width under the hand, and pushed the `at` and the
+    /// gradient beside it sideways with it. So the slot is the same for `1.00 km` as for `200.00 km`.
+    #[test]
+    fn a_number_field_keeps_its_width_when_the_value_grows_a_digit() {
+        let config = scratch("editor-field-width");
+        // The field the length is written in, and where the word between the two fields stands.
+        let row = |km: f64, pct: f64| -> (egui::Rect, f32, f32) {
+            let mut page = EditorScreen::new_route();
+            page.draft_mut().stretches = vec![DraftStretch { km, pct }];
+            let (_, shapes) = draw(&mut page, &config);
+            let number = shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text)
+                        if text.galley.job.text.trim() == format!("{km:.2}") =>
+                    {
+                        Some(text.pos)
+                    }
+                    _ => None,
+                })
+                .expect("the length is written in the row");
+            let field = plates(&shapes, crate::ui::style::INK)
+                .into_iter()
+                .find(|plate| plate.contains(number))
+                .expect("and it is written on a field");
+            let at = shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == "at" => Some(text.pos.x),
+                    _ => None,
+                })
+                .expect("the word between the two fields");
+            // The two texts on the field — the number and its unit — as the font draws them.
+            let written: f32 = shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if field.contains(text.pos) => {
+                        Some(text.galley.size().x)
+                    }
+                    _ => None,
+                })
+                .sum();
+            (field, at, written)
+        };
+
+        let (short, short_at, _) = row(1.0, 1.0);
+        let (long, long_at, _) = row(12.5, -9.5);
+        let (widest, widest_at, widest_written) = row(200.0, -10.0);
+        for (other, other_at) in [(&long, long_at), (&widest, widest_at)] {
+            assert!(
+                (short.width() - other.width()).abs() < 0.5,
+                "the field is one width whatever it holds: {short:?} vs {other:?}"
+            );
+            assert!(
+                (short_at - other_at).abs() < 0.5,
+                "and the row does not move: {short_at:.1} vs {other_at:.1}"
+            );
+        }
+        // The widest value fits, so the slot is the widest string's and not a guess: the field is at least as
+        // wide as `200.00 km` as the font draws it.
+        assert!(
+            widest.width() >= widest_written,
+            "the widest value fits its field: {widest_written:.1} into {:.1}",
+            widest.width()
+        );
     }
 
     /// The two texts are **beside each other** and each is a control tall: the room two stacked rows took is
