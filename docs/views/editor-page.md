@@ -36,6 +36,8 @@ stretches to show — picking `e` on it says what is wrong with it instead of op
   page's foot, and the stretches scroll in the room above it: the shape stays where the eye left it while rows
   are added.
 * **The total** under the picture: distance, metres climbed, how many stretches.
+* **Numbers.** Every row wears its number, and the handle that ends that stretch in the picture wears the same
+  one, so a long route can be read from the list to the shape without counting boundaries.
 
 **Designing with the mouse**
 
