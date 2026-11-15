@@ -494,15 +494,6 @@ fn icon_label(
 /// control.
 const CHOICE_GAP_OF_MEASURE: f32 = 0.35;
 
-/// The **measure a choice keeps**: the floor under its box, and the height the difficulty slider's knob is
-/// taken from.
-///
-/// A control's size ([`CONTROL_PT`]), and the one number about a choice that is *not* read from the style:
-/// egui takes a slider's handle from `interact_size.y`, and the style's whole control height makes a knob he
-/// called too big. Everything else about a choice — its writing, its box, its padding — comes from the style,
-/// so a chip and a switch on the settings page cannot disagree (see [`choice`]).
-pub const CHOICE_MEASURE_PT: f32 = CONTROL_PT;
-
 /// Register the **icon face** on a context — **before its first frame**.
 ///
 /// epaint does not draw a hole for a family it does not know, it **panics** (`"FontFamily::Name(…) is not

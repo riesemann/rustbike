@@ -2363,17 +2363,10 @@ impl StartScreen {
                 crate::ui::style::section_label(ui, "DIFFICULTY", scale);
                 let mut difficulty = self.difficulty;
                 let (least, most) = crate::config::DIFFICULTY_RANGE;
-                // Drawn under the **same style** as the chips above it: the writing at the size of a control's
-                // (16 pt, the same the settings page gives its sliders), and the knob from a control's measure
-                // — egui takes a slider's handle from `interact_size.y`, and the style's whole control height
-                // is the knob he called too big.
+                // Drawn as the **settings page draws its slider** — the same body size, the same control height
+                // for the rail and the same padding on the value beside it — because that is the row he said
+                // fits ("siehe config ... dort passt es"). Only the width is this page's own.
                 crate::ui::style::scoped(ui, crate::ui::style::ROOT_PT, |ui| {
-                    ui.spacing_mut().interact_size.y = crate::ui::style::CHOICE_MEASURE_PT;
-                    // No padding around the value: with it, egui draws the number in a plate **taller** than
-                    // the rail's row, and the rail (centred in `interact_size.y`) ends up above the middle of
-                    // that plate — 9 px off, which is what "move it to the middle of the input field" is. Take
-                    // the plate away and both are the same line: the number sits beside the rail, centred.
-                    ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
                     // Wider than egui's default 100 px: the row has nothing else in it, and 0.10…3.00 in
                     // steps of 0.05 is 58 positions — on a hundred pixels a step is under two, and a slider
                     // the rider cannot land on a step with is a slider that changes the value by accident.
@@ -3088,6 +3081,72 @@ mod tests {
             ..Config::default()
         };
         (config, root.join("config.toml"), library, shelf)
+    }
+
+    /// The difficulty slider is **the settings page's slider**, one control tall with the value in a padded
+    /// field beside the rail — only the rail is wider here, because the row has nothing else in it.
+    ///
+    /// His finding: it had been shrunk to the height of its own writing ("no padding around the value"), and
+    /// the config's row is the one that fits ("siehe config ... dort passt es").
+    #[test]
+    fn the_difficulty_slider_is_a_control_tall() {
+        let (config, path, _library, _shelf) = scratch("slider-size");
+        let mut screen = StartScreen::new(&config, &path, None, None);
+        screen.with_ble(None, None);
+        let ctx = crate::ui::style::headless_context();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1440.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+
+        // The value the slider writes: "1.00" is what a fresh screen shows.
+        let value = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.job.text == "1.00" => Some(text.pos),
+                _ => None,
+            })
+            .expect("the slider's value is written beside it");
+        let plates: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.fill == crate::ui::style::INK => Some(rect.rect),
+                _ => None,
+            })
+            .collect();
+        let field = plates
+            .iter()
+            .find(|plate| plate.contains(value))
+            .expect("the value stands in a field");
+
+        // A control's height, as the settings page's slider has it — not the height of the writing.
+        let control = crate::ui::style::CONTROL_HEIGHT_EM * crate::ui::style::ROOT_PT;
+        assert!(
+            (field.height() - control).abs() < 1.0,
+            "the value's field is a control tall: {} against {control}",
+            field.height()
+        );
+        // And the rail is this page's own: 220 px, so 58 steps are steps.
+        let rail = plates
+            .iter()
+            .find(|plate| plate.height() < 12.0 && plate.width() > 150.0)
+            .expect("the rail");
+        assert!(
+            (rail.width() - 220.0).abs() < 1.0,
+            "the rail keeps the page's own width: {}",
+            rail.width()
+        );
     }
 
     /// The foot's controls stay **inside** the window, even when it is smaller than the app asks for.
