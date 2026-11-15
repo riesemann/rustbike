@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The arcade's sun sinks on a climb and rises on a descent.** It used to sit at a fixed height against the
+  horizon, so a climb tilted the whole sky with it and nothing ever set. It now moves on the same eased value
+  the horizon moves on: at a climb the horizon cuts it down to a sliver, on a descent the whole disc stands
+  clear of the line. Small numbers, large effect — the tone of the picture follows the hill.
 - **The *Distance* view draws a real route's own shape.** It was a bar with the kilometres on it — right for a
   built-in session, whose generated track is a straight line with no place behind it, and wrong for a route
   that came from a file: a straight line through a bend says nothing about where the ride goes. A route ride

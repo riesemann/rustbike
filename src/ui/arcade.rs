@@ -110,6 +110,17 @@ const LANE_W_M: f32 = 2.4;
 /// It is also the widest arc that keeps the fold invisible: the sun's centre reaches the edge at half of it
 /// (150°), and it changes sides at 180°, so it is always off the picture when it does.
 const SUN_SPAN_DEG: f32 = 300.0;
+/// How high the sun's centre stands **above the horizon** on level ground, as a share of its own radius: its
+/// lower half is behind the horizon and cut by the bars, which is the sunset the picture is made of.
+const SUN_OF_RADIUS: f32 = 0.35;
+/// How far the **gradient** moves it, in the same share — the one thing about the sun that is not a place in
+/// the sky but a mood of the road. A climb sinks it: at the steepest gradient the view draws, its centre is as
+/// far below the horizon as it used to be above it, so one thin sliver of it is left over the line. A descent
+/// lifts it clear of the horizon altogether. His finding: "bei Steigungen soll die Sonne etwas unter den
+/// Horizont rutschen ... bei Abfahrten wieder mehr über den Horizont steigen".
+const SUN_SHIFT_OF_GRADIENT: f32 = 0.9;
+/// How many radii the rider's dot of sky is drawn at, as a share of the picture's height.
+const SUN_RADIUS_OF_AREA: f32 = 0.16;
 /// The line at the very bottom of the ground would be a smear; the view starts a little further out.
 const FIRST_M: f32 = 1.0;
 /// The gaps between the cells across the floor: how many lanes either side of the road are drawn.
@@ -439,8 +450,14 @@ pub fn show(ui: &mut egui::Ui, arcade: &Arcade) {
     // other way from the camera.
     let sun_deg = sun_offset_deg(arcade.heading_deg, arcade.sun_azimuth_deg) as f32;
     let sun_x = cx + (sun_deg / SUN_SPAN_DEG) * area.width();
+    // And it sinks with a climb and rises on a descent — the *same* eased shift the horizon walks with, so the
+    // two can never disagree: on a climb the picture loses sky, and losing sky means the sun going down in it.
+    // Below the horizon it is drawn as it is: the ground is painted over the sky a line later, so a sun that
+    // has sunk is cut by the road's own horizon and not by a clip of its own.
+    let climb = (-tilt / HORIZON_SHIFT).clamp(-1.0, 1.0);
+    let sun_lift = SUN_OF_RADIUS - SUN_SHIFT_OF_GRADIENT * climb;
 
-    draw_sky(&painter, area, horizon, sun_x);
+    draw_sky(&painter, area, horizon, sun_x, sun_lift);
     // The floor, and the grid on it, in one pass: the grid is the thing that reads as speed.
     painter.rect_filled(
         Rect::from_min_max(egui::pos2(area.min.x, horizon), area.max),
@@ -488,7 +505,9 @@ pub fn show(ui: &mut egui::Ui, arcade: &Arcade) {
 
 /// The sky: a dark violet that glows towards the horizon, with the sun half sunk behind it and cut by the
 /// horizontal bars every arcade picture of a sunset has.
-fn draw_sky(painter: &egui::Painter, area: Rect, horizon: f32, sun_x: f32) {
+/// `sun_lift` is how many of the sun's own radii its centre stands above the horizon — negative when the
+/// gradient has pulled it down behind it.
+fn draw_sky(painter: &egui::Painter, area: Rect, horizon: f32, sun_x: f32, sun_lift: f32) {
     painter.rect_filled(
         Rect::from_min_max(area.min, egui::pos2(area.max.x, horizon)),
         0.0,
@@ -515,8 +534,8 @@ fn draw_sky(painter: &egui::Painter, area: Rect, horizon: f32, sun_x: f32) {
             *colour,
         );
     }
-    let radius = area.height() * 0.16;
-    let sun = egui::pos2(sun_x, horizon - radius * 0.35);
+    let radius = area.height() * SUN_RADIUS_OF_AREA;
+    let sun = egui::pos2(sun_x, horizon - radius * sun_lift);
     painter.circle_filled(sun, radius, SUN);
     // The bars that make it a sunset and not a ball: they cut the lower half, wider apart towards the top.
     for bar in 0..5 {
@@ -1327,6 +1346,77 @@ mod tests {
             tail.windows(2).all(|pair| pair[0] == pair[1]),
             "past the end the road keeps the direction it had: {tail:?}"
         );
+    }
+
+    /// The sun answers the **gradient**, which is the one thing about it that is not a place in the sky: a
+    /// climb pulls it down behind the horizon until a sliver of it is left over the line, a descent lifts it
+    /// clear of it. His finding: "bei Steigungen soll die Sonne etwas unter den Horizont rutschen ... passend
+    /// dazu soll die Sonne bei Abfahrten wieder mehr über den Horizont steigen".
+    #[test]
+    fn a_climb_sinks_the_sun_and_a_descent_lifts_it() {
+        let horizon_of = |output: &egui::FullOutput| -> f32 {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    // The one line across the whole width is the horizon.
+                    egui::Shape::LineSegment { points, .. }
+                        if (points[0].x - area().min.x).abs() < 1.0
+                            && (points[1].x - area().max.x).abs() < 1.0 =>
+                    {
+                        Some(points[0].y)
+                    }
+                    _ => None,
+                })
+                .expect("the horizon is drawn")
+        };
+        let sun_of = |output: &egui::FullOutput| -> egui::Pos2 {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Circle(circle) if circle.fill == SUN => Some(circle.center),
+                    _ => None,
+                })
+                .expect("the sun is drawn")
+        };
+        let radius = area().height() * SUN_RADIUS_OF_AREA;
+
+        // Level ground: the sun is set as it always was — its centre above the line, its lower half behind it.
+        let flat = paint(&straight(1_000.0, 25.0, 0.0, 0.0));
+        let (flat_sun, flat_horizon) = (sun_of(&flat), horizon_of(&flat));
+        assert!(
+            flat_sun.y < flat_horizon && flat_sun.y + radius > flat_horizon,
+            "on the flat the sun is half set: {:?} against the horizon at {flat_horizon}",
+            flat_sun
+        );
+
+        // A climb, as steep as the view draws it: the centre is *below* the horizon — the sun has gone down
+        // behind the hill, and only the top of it is left.
+        let climb = paint(&straight(1_000.0, 25.0, HORIZON_FULL_PCT, -HORIZON_SHIFT));
+        let (climb_sun, climb_horizon) = (sun_of(&climb), horizon_of(&climb));
+        assert!(
+            climb_sun.y > climb_horizon,
+            "a climb sinks the sun below the horizon: {:?} against {climb_horizon}",
+            climb_sun
+        );
+        assert!(
+            climb_sun.y - radius < climb_horizon,
+            "but one sliver of it stays over the line: {:?} against {climb_horizon}",
+            climb_sun
+        );
+
+        // And a descent lifts it clear: the whole disc above the line.
+        let descent = paint(&straight(1_000.0, 25.0, -HORIZON_FULL_PCT, HORIZON_SHIFT));
+        let (descent_sun, descent_horizon) = (sun_of(&descent), horizon_of(&descent));
+        assert!(
+            descent_sun.y + radius < descent_horizon,
+            "a descent lifts the sun clear of the horizon: {:?} against {descent_horizon}",
+            descent_sun
+        );
+
+        // And the horizon is where it always was: the sun moves in the sky, the road does not.
+        assert!(climb_horizon < flat_horizon && flat_horizon < descent_horizon);
     }
 
     /// The turn the sun is drawn with is the short way round, and that is what brings it back on the other

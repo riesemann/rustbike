@@ -73,6 +73,13 @@ Two things about how it moves:
 Nothing is smoothed here on purpose — the sun moves with the metres, so a fast bend carries it quickly and a
 gentle one lets it drift.
 
+**And it rises and sets with the gradient.** The one thing about the sun that is not a place in the sky: a
+climb pulls it down behind the horizon until only a sliver of it is left over the line, and a descent lifts it
+clear of it, with air under the disc. It moves on the **same eased value the horizon walks with** (3 s time
+constant), so the two can never disagree — on a climb the picture loses sky, and losing sky means the sun going
+down in it. Below the line the sun is drawn as it is and the ground is painted over it: it is cut by the road's
+own horizon, not by a clip of its own.
+
 ## The corner map
 
 Top left, an arcade cabinet's little map of the level: **the whole ride's route** with a dot where you are on

@@ -1106,6 +1106,9 @@ freezes when the pedals stop. That is the whole difference between a picture of 
   drew: `_ / 5 \ _`. It appears small at the horizon, grows, and flies out under the rider's feet — the
   number on it is the mark being reached, not the distance ridden. The bottom of the screen says how far
   the next one is.
+- **The sun also rises and falls with the gradient**: a climb moves it down until the horizon cuts it to a
+  sliver, a descent lifts the whole disc clear of the line. It moves on the same eased value the horizon moves
+  with, so the sky and the road cannot disagree.
 - **The corners** carry what a cabinet would: the distance and the gradient bottom left, the speed bottom
   right, the countdown to the next sign in the middle. Scanlines over the whole picture, and `PAUSED`
   across the sky when the ride is paused.
