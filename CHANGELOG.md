@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The arcade's triangles are gates.** A slot that carries a triangle now stands on **both** sides of the road
+  at the same distance, with the left-hand one mirrored about the vertical axis, so the two halves appear and
+  pass together and the rider rides between them. Before, a triangle stood on one side only and the two sides
+  leaned the same way, which read as two unrelated shapes. The diamond, the circle and the cross keep their one
+  side.
 - **The arcade's sun sinks on a climb and rises on a descent.** It used to sit at a fixed height against the
   horizon, so a climb tilted the whole sky with it and nothing ever set. It now moves on the same eased value
   the horizon moves on: at a climb the horizon cuts it down to a sliver, on a descent the whole disc stands

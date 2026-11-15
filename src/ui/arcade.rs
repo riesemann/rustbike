@@ -286,28 +286,57 @@ pub struct Prop {
 /// slot number decides whether it carries a shape and which — so the road does not turn into a picket fence,
 /// two rides over the same stretch see the same shapes, and nothing has to be remembered between frames. Move
 /// a metre and the whole set shifts by a metre, which is what makes them drive past.
+///
+/// A **[`GATE_SHAPE`] slot carries two props**, one on each side of the road at the same distance: the pair is
+/// a gate the rider rides through. The other shapes keep their one side, and empty slots keep the roadside from
+/// looking like a fence.
+/// The shape that is drawn as a **gate**: both sides of the road at the same slot, one mirrored, so the rider
+/// rides through the two halves together instead of past two triangles that lean the same way.
+const GATE_SHAPE: usize = 0;
+
 pub fn props(travelled_m: f64) -> Vec<Prop> {
     let travelled = travelled_m.max(0.0) as f32;
     let first = (travelled / PROP_EVERY_M).floor();
     let mut shapes: Vec<Prop> = (0..PROP_SLOTS)
-        .filter_map(|ahead| {
+        .flat_map(|ahead| {
             let slot = first + ahead as f32;
             let z_m = (slot + 1.0) * PROP_EVERY_M - travelled;
             if z_m > PROP_VISIBLE_M || z_m < PROP_PASS_M {
-                return None;
+                return Vec::new();
             }
             // The hash: every slot gets a number nothing else in the ride uses, and its bits decide what
             // stands there. Empty slots keep the roadside from looking like a fence.
             let tag = (slot as i64 as u32).wrapping_mul(2_654_435_761) ^ 0x9E37_79B9;
             if tag.is_multiple_of(3) {
-                return None;
+                return Vec::new();
             }
-            Some(Prop {
+            let shape = ((tag >> 5) % 4) as usize;
+            let tint = ((tag >> 13) % 3) as usize;
+            let side = if tag & 0x8000 == 0 { -1.0 } else { 1.0 };
+            if shape == GATE_SHAPE {
+                // A gate: the same outline on both sides at the same distance, so they pass the rider
+                // together and read as one thing the road runs through.
+                return vec![
+                    Prop {
+                        z_m,
+                        side: -1.0,
+                        shape,
+                        tint,
+                    },
+                    Prop {
+                        z_m,
+                        side: 1.0,
+                        shape,
+                        tint,
+                    },
+                ];
+            }
+            vec![Prop {
                 z_m,
-                side: if tag & 0x8000 == 0 { -1.0 } else { 1.0 },
-                shape: ((tag >> 5) % 4) as usize,
-                tint: ((tag >> 13) % 3) as usize,
-            })
+                side,
+                shape,
+                tint,
+            }]
         })
         .collect();
     // Nearest last: a shape close to the rider must be drawn over one further out.
@@ -698,10 +727,13 @@ fn draw_props(
         let stroke = Stroke::new((half * 0.14).clamp(1.0, 3.0), colour);
         match prop.shape {
             0 => {
-                // A triangle, standing on a point.
+                // A triangle, standing on a point — and **mirrored** on the left, so the two halves of a gate
+                // lean towards each other instead of both leaning the same way. The outline is one shape with
+                // one vertical edge; the mirror flips that edge to the outside.
+                let inner = if prop.side < 0.0 { half } else { -half };
                 let points = vec![
                     egui::pos2(centre.x, centre.y - half),
-                    egui::pos2(centre.x - half, centre.y + half),
+                    egui::pos2(centre.x + inner, centre.y + half),
                     egui::pos2(centre.x, centre.y + half),
                 ];
                 painter.add(egui::Shape::closed_line(points, stroke));
@@ -1374,6 +1406,88 @@ mod tests {
             tail.windows(2).all(|pair| pair[0] == pair[1]),
             "past the end the road keeps the direction it had: {tail:?}"
         );
+    }
+
+    /// A triangle is a **gate**: two props at the same distance, one on each side of the road, so the rider
+    /// rides through them together. The other shapes keep their one side.
+    #[test]
+    fn a_triangle_stands_on_both_sides_as_a_gate() {
+        let (mut gates, mut singles) = (0, 0);
+        for metre in 0..2_000 {
+            let shapes = props(f64::from(metre));
+            for prop in &shapes {
+                let partners = shapes
+                    .iter()
+                    .filter(|other| (other.z_m - prop.z_m).abs() < 0.01 && other.side != prop.side)
+                    .count();
+                if prop.shape == GATE_SHAPE {
+                    assert_eq!(
+                        partners, 1,
+                        "a triangle at {:.0} m has no partner across the road: {shapes:?}",
+                        prop.z_m
+                    );
+                    gates += 1;
+                } else {
+                    assert_eq!(partners, 0, "only a triangle pairs up: {shapes:?}");
+                    singles += 1;
+                }
+            }
+        }
+        assert!(gates >= 10, "the road has gates on it: {gates}");
+        assert!(singles >= 10, "and single shapes besides: {singles}");
+    }
+
+    /// The two halves of a gate are **mirror images** about the road's own centre line: each base reaches
+    /// towards the road, not both of them the same way.
+    #[test]
+    fn the_two_halves_of_a_gate_are_mirrored() {
+        // A frame that has a gate on it, found by asking the props instead of guessing a metre.
+        let metre = (0..2_000)
+            .find(|metre| {
+                props(f64::from(*metre))
+                    .iter()
+                    .any(|prop| prop.shape == GATE_SHAPE)
+            })
+            .expect("a gate stands somewhere on the road");
+        let output = paint(&straight(f64::from(metre), 25.0, 0.0, 0.0));
+        let triangles: Vec<Vec<egui::Pos2>> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Path(path) if path.closed && path.points.len() == 3 => {
+                    Some(path.points.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!triangles.is_empty(), "the gate is drawn");
+
+        // The halves of one gate stand at the same distance, so they share their own height.
+        let cx = area().center().x;
+        let mut pairs = 0;
+        for (index, first) in triangles.iter().enumerate() {
+            let partner = triangles.iter().skip(index + 1).find(|other| {
+                (first[0].y - other[0].y).abs() < 0.5 && (first[2].y - other[2].y).abs() < 0.5
+            });
+            let Some(second) = partner else {
+                continue; // a shape on its own, or the other half of a pair already counted
+            };
+            pairs += 1;
+            assert!(
+                ((first[0].x - cx) + (second[0].x - cx)).abs() < 1.0,
+                "the two peaks are mirrored about the road: {:.1} and {:.1} against {cx:.1}",
+                first[0].x,
+                second[0].x
+            );
+            for half in [first, second] {
+                let outward = (half[0].x - cx).signum();
+                assert!(
+                    (half[1].x - half[0].x) * outward < 0.0,
+                    "a half leans towards the road: {half:?}"
+                );
+            }
+        }
+        assert!(pairs >= 1, "the gate's two halves are drawn together");
     }
 
     /// The sun answers the **gradient**, which is the one thing about it that is not a place in the sky: a

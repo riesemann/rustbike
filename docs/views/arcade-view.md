@@ -142,6 +142,11 @@ every ride, and moving a metre moves all of them: that is what makes them drive 
 are drawn from the road's own far end inwards (a shape past it would stand above the road, in the sky), and
 thinned by distance, so a far one is a hint of light rather than a wire frame.
 
+**A triangle is a gate.** That one slot carries the same outline on **both** sides of the road at the same
+distance, and the left-hand one is drawn **mirrored** about the vertical axis, so its base reaches towards the
+road like the right-hand one's does. Two halves appear together, pass together, and the rider rides between
+them — where one triangle alone used to lean whichever way its side happened to fall.
+
 ## The sign every five kilometres
 
 Every five kilometres a **sign with that kilometre on it** stands on the road, in the shape the request drew

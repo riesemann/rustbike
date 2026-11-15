@@ -1116,7 +1116,8 @@ freezes when the pedals stop. That is the whole difference between a picture of 
   descent, at most a tenth of the picture and eased over a few seconds rather than snapping with the route.
 - **Shapes at the roadside**: neon wireframes (triangle, diamond, circle, cross) drive past beside the road,
   laid out on slots bolted to the distance and chosen by a hash of the slot — so the same stretch holds the
-  same shapes every ride, and they move because the rider does.
+  same shapes every ride, and they move because the rider does. **A triangle is a gate**: both sides of the
+  road at the same distance, the left one mirrored, so the rider rides between the two halves.
 - **The sign is a gantry** — twelve metres wide — because a three-metre plaque is a dot nine hundred
   metres out, and a mark nobody sees coming is not a mark anybody meets. For the first two hundred metres
   after a mark its number is also announced across the sky.
