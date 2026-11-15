@@ -96,11 +96,10 @@ with it.
 
 * **Surface** — which surface the ride is ridden on: **street**, **gravel** or **mtb** (`1`/`2`/`3`; the
   foot line names those keys). It is a setting, not a filter: it decides how much resistance the surface
-  costs. Each choice is a **button** — the same widget the settings page's switches are — with a small
-  **pictogram** in front of its name: a road, a grain scatter, a mountain profile. A chip keeps 5 px of air on
-  **each** side of its words on top of the padding every control has: one word with a mark has nothing else to
-  hold it apart from the next chip. The **chosen** chip is the app's amber with dark writing on it — the chip
-  sets that itself, so it is the same amber here as on the settings page.
+  costs. Each choice is a **button** — the same widget the settings page's switches are, and **exactly the
+  same size**: the same writing, the same box, no air of its own — with a small **pictogram** in front of its
+  name: a road, a grain scatter, a mountain profile. The **chosen** chip is the app's amber with dark writing
+  on it — the chip sets that itself, so it is the same amber here as on the settings page.
 * **View** — what the ride will *look* like: **Map** (the route's own place), **Distance** (the ride as
   one line with its kilometres), **Arcade** (a cabinet's neon floor, [arcade-view.md](arcade-view.md)) or
   **Glider** (a side-scroller flown by the watts, [glider-view.md](glider-view.md)).
@@ -148,15 +147,17 @@ same way a difficulty set with `d`/`D` in the ride is. The bounds live in one pl
 **The chips** wear a **light edge in the ink of their own label**, and a row keeps more air between two
 chips than egui gives controls that belong together — two chips are two *decisions*, and two that touch read
 as one control. The edge is drawn by the app for a reason worth knowing: egui's selectable button paints no
-frame at all while it is not selected, so an unchosen chip would be bare text on the page. The **label** is
-written a size smaller than the box it sits in, while the box itself keeps the measure of a control: the box
-is what the rider aims at, the writing is what reads.
+frame at all while it is not selected, so an unchosen chip would be bare text on the page. **Its size is the
+settings page's switch**: the writing from the style's button tier (16 pt), the box from a control's height
+(38 px), the padding from the style — a chip has no number of its own, so it cannot disagree with its twin on
+the next page. The pictogram is drawn at the label's size, and the gap between two chips is a share of a
+control's height, so none of it moves when the rider changes *Text size* while the chips stay put.
 
 **The pictograms are drawn, not loaded** (`src/ui/icons.rs`). egui's default fonts have no glyph for a road,
 a stone or a mountain — the same reason the route marker and the glider's triangle are shapes — and an SVG
 would drag a vector rasterizer into the binary to draw seven small lines. A drawing also takes its size and
-its colour from the chip it stands in, so it stays sharp at every `text_scale`, is drawn in the same ink as
-the chip's own label, and fades with a chip that cannot be pressed.
+its colour from the chip it stands in: it is drawn at the label's size, in the same ink, and fades with a chip
+that cannot be pressed.
 
 **Where its data comes from**
 

@@ -2321,7 +2321,7 @@ impl StartScreen {
                 // are in the foot line, where every other key of the screen is.
                 crate::ui::style::section_label(ui, "SURFACE", scale);
                 let mut picked_surface: Option<SurfaceKind> = None;
-                crate::ui::style::choice_row(ui, scale, |ui| {
+                crate::ui::style::choice_row(ui, |ui| {
                     for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
                         // The name alone on the button — a digit on every one is a second place to read the
                         // same thing — and the key it answers to in its tooltip, which is the one place a
@@ -2332,7 +2332,6 @@ impl StartScreen {
                             *kind == self.kind,
                             crate::ui::icons::surface(*kind),
                             kind.as_str(),
-                            scale,
                         );
                         let response = match SURFACE_KEYS.get(index) {
                             Some((_, key)) => crate::ui::style::shortcut(response, key, scale),
@@ -2364,21 +2363,21 @@ impl StartScreen {
                 crate::ui::style::section_label(ui, "DIFFICULTY", scale);
                 let mut difficulty = self.difficulty;
                 let (least, most) = crate::config::DIFFICULTY_RANGE;
-                // Drawn at the size of the chips above it: the writing at a chip's size, and the row as tall
-                // as a control's measure — egui takes a slider's handle from `interact_size.y`, and the
-                // default there (a whole control *height*) is the knob he called too big.
-                let chip = crate::ui::style::CHIP_PT * scale;
-                crate::ui::style::scoped(ui, chip, |ui| {
-                    ui.spacing_mut().interact_size.y = crate::ui::style::CHOICE_MEASURE_PT * scale;
+                // Drawn under the **same style** as the chips above it: the writing at the size of a control's
+                // (16 pt, the same the settings page gives its sliders), and the knob from a control's measure
+                // — egui takes a slider's handle from `interact_size.y`, and the style's whole control height
+                // is the knob he called too big.
+                crate::ui::style::scoped(ui, crate::ui::style::ROOT_PT, |ui| {
+                    ui.spacing_mut().interact_size.y = crate::ui::style::CHOICE_MEASURE_PT;
                     // No padding around the value: with it, egui draws the number in a plate **taller** than
                     // the rail's row, and the rail (centred in `interact_size.y`) ends up above the middle of
                     // that plate — 9 px off, which is what "move it to the middle of the input field" is. Take
                     // the plate away and both are the same line: the number sits beside the rail, centred.
-                    ui.spacing_mut().button_padding = egui::vec2(6.0 * scale, 0.0);
+                    ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
                     // Wider than egui's default 100 px: the row has nothing else in it, and 0.10…3.00 in
                     // steps of 0.05 is 58 positions — on a hundred pixels a step is under two, and a slider
                     // the rider cannot land on a step with is a slider that changes the value by accident.
-                    ui.spacing_mut().slider_width = 220.0 * scale;
+                    ui.spacing_mut().slider_width = 220.0;
                     let response = ui.add(
                         egui::Slider::new(&mut difficulty, least..=most)
                             .step_by(crate::config::DIFFICULTY_STEP)
@@ -2408,7 +2407,7 @@ impl StartScreen {
                 crate::ui::style::section_label(ui, "VIEW", scale);
                 let has_place = self.has_place();
                 let mut picked_view: Option<View> = None;
-                crate::ui::style::choice_row(ui, scale, |ui| {
+                crate::ui::style::choice_row(ui, |ui| {
                     for view in View::ALL {
                         let available = has_place || !view.needs_place();
                         let chosen = view == self.view();
@@ -2418,7 +2417,6 @@ impl StartScreen {
                                 chosen,
                                 crate::ui::icons::view(view),
                                 view.label(),
-                                scale,
                             )
                         });
                         if !available {
@@ -6700,7 +6698,7 @@ mod tests {
             .iter()
             .find_map(|clipped| match &clipped.shape {
                 egui::Shape::Rect(plate)
-                    if plate.fill == crate::ui::style::AMBER && plate.rect.height() > 40.0 =>
+                    if plate.fill == crate::ui::style::AMBER && plate.rect.height() > 30.0 =>
                 {
                     Some(plate)
                 }

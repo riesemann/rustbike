@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A chip is exactly the size of a switch on the settings page.** The surface and view rows were drawn with
+  numbers of their own — 15 pt × *Text size* of writing in an 18 pt × *Text size* box, with 5 px of extra air
+  on each side — while the settings page's switches are the style's 16 pt in a 38 px box. The chip now takes
+  its writing, its box and its padding from that style, so the two pages cannot disagree about how big a
+  control is; its pictogram is drawn at the label's size, and the air between two chips is a share of a
+  control's height, so none of it moves with *Text size*. The difficulty slider under them moved with them:
+  it is drawn under the same style now, because it was sized "at the size of the chips above it".
 - **The mark heads the connection column, and that column is wider.** The wordmark stood over the form and
   took the tallest row the form had to give; on a Mac with a small monitor that height was worth more to the
   form, so the mark now heads the hardware column on the right, with a gap above the connection. The column is
