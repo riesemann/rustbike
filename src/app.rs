@@ -527,6 +527,32 @@ const SETTLE_FRAMES: u8 = 30;
 /// stands either way: it is what the app wants, and the one backend that can honour it does.
 const FULL_VIEW_CORNER: egui::Pos2 = egui::pos2(50.0, 50.0);
 
+/// What a window has to leave of the screen it opens on: the title bar, the menu bar, and the room a panel or
+/// a dock takes.
+///
+/// eframe clamps the **initial** size to the monitor's own size, which is not enough: a window as tall as the
+/// screen has its bottom edge — and with it the foot of every page — under the title bar and the dock. His
+/// finding on a Mac with a small monitor was exactly that ("die Bedienelemente im Footer nicht mehr
+/// sichtbar"). Points, not pixels: the window's size is in points.
+const WINDOW_MARGIN: egui::Vec2 = egui::vec2(48.0, 96.0);
+
+/// The smallest the full view is allowed to be, in points: what `main` hands the window manager at creation,
+/// what a mode switch re-asserts, and the floor a window that is made to fit a small screen cannot go below.
+pub const MIN_WINDOW: egui::Vec2 = egui::vec2(1280.0, 720.0);
+
+/// The size a window of `current` should have on a screen of `monitor` — or `None` when it fits as it is.
+///
+/// The desktop takes [`WINDOW_MARGIN`] off the screen (title bar, menu bar, a panel or a dock), and the app's
+/// own [`MIN_WINDOW`] is the floor: a screen smaller than that cannot be served by a smaller window, only by a
+/// compositor that clamps what it was asked for.
+fn window_that_fits(monitor: egui::Vec2, current: egui::Vec2) -> Option<egui::Vec2> {
+    let room = (monitor - WINDOW_MARGIN).max(MIN_WINDOW);
+    if current.x <= room.x + 1.0 && current.y <= room.y + 1.0 {
+        return None;
+    }
+    Some(egui::vec2(current.x.min(room.x), current.y.min(room.y)))
+}
+
 pub(crate) fn state_word(state: RideState) -> &'static str {
     match state {
         RideState::Idle => "idle",
@@ -2715,7 +2741,7 @@ impl RustbikeApp {
         if self.overlay {
             egui::vec2(crate::ui::overlay::MIN_W, crate::ui::overlay::MIN_H)
         } else {
-            egui::vec2(1280.0, 720.0)
+            MIN_WINDOW
         }
     }
 
@@ -3447,9 +3473,48 @@ pub struct Root {
     /// as Strava has answered. Held because the rider's intent was the upload, and the missing token was
     /// only in the way.
     strava_queued: Option<crate::strava::Job>,
+    /// Whether the window has already been made to fit the screen it opened on.
+    ///
+    /// Once: a size the rider has is his, and a resize he did not ask for must not come back every frame.
+    window_fitted: bool,
 }
 
 impl Root {
+    /// Make the window fit the screen it opened on, **once**.
+    ///
+    /// `main` asks for 1920x1080 because that is a good size on a big screen, and eframe clamps that to the
+    /// monitor's own size — but a window as tall as the monitor still has its bottom edge under the title bar
+    /// and the dock, and the foot of every page is at that edge. So the window gives up what the desktop
+    /// takes ([`WINDOW_MARGIN`]), and never goes below the app's own minimum.
+    ///
+    /// Once, because a size the rider has is his: a resize he did not ask for must not come back every frame.
+    /// The HUD needs no case of its own — it is 660x120 and fits every screen this app runs on.
+    fn fit_window_to_screen(&mut self, ctx: &egui::Context) {
+        if self.window_fitted {
+            return;
+        }
+        // What the compositor reports. On the first frames of a session it can still be empty, so a frame
+        // without it is simply tried again.
+        let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) else {
+            return;
+        };
+        self.window_fitted = true;
+        // The area egui draws into is always there; `ViewportInfo::inner_rect` is not (eframe leaves it empty
+        // on Wayland), which is the same reason `window_size_now` reads it this way.
+        let current = ctx.input(|input| input.viewport_rect().size());
+        if current.x <= 1.0 || current.y <= 1.0 {
+            return;
+        }
+        let Some(wanted) = window_that_fits(monitor, current) else {
+            return;
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(wanted));
+        println!(
+            "window: the screen has {:.0}x{:.0} points, so the window was made {:.0}x{:.0} - at {:.0}x{:.0} its foot would have hung off it",
+            monitor.x, monitor.y, wanted.x, wanted.y, current.x, current.y
+        );
+    }
+
     /// The fan's tick: hear what its worker said, and tell it what the watts ask for.
     ///
     /// The radio work is the worker's own thread, so nothing here waits: what was heard is drained, the
@@ -3706,6 +3771,7 @@ impl Root {
             strava: None,
             strava_job: None,
             strava_queued: None,
+            window_fitted: false,
         };
         // A route on the command line: straight into the ride, no start screen — the
         // documented behaviour of `rustbike route.gpx`, and what every script and
@@ -3814,6 +3880,9 @@ impl eframe::App for Root {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // Before anything is drawn: a window that is taller than the screen has its foot — the row of buttons
+        // every page keeps there — under the title bar and the dock.
+        self.fit_window_to_screen(ui.ctx());
         // Home Assistant hears from whichever screen is up: the ride's own numbers while there is a ride,
         // and `idle` when there is none. The publisher's own thread decides what is worth a message — the
         // interval, or a change of the ride state at once (`[mqtt]` in the config).
@@ -5471,6 +5540,38 @@ mod tests {
                 .contains(&egui::ViewportCommand::Fullscreen(true)),
             "and a window that was not fullscreen is not made fullscreen by us: {:?}",
             out.commands
+        );
+    }
+
+    /// A window taller than the screen loses its foot — and with it the row of buttons every page keeps
+    /// there. His finding on a Mac with a small monitor: the controls in the foot were not visible any more,
+    /// because the window was as big as the screen and the title bar pushed its bottom edge under the desktop.
+    #[test]
+    fn a_window_bigger_than_the_screen_is_made_to_fit() {
+        // A 1440x900 screen: the desktop's own room comes off, and 1920x1080 becomes 1392x804.
+        assert_eq!(
+            window_that_fits(egui::vec2(1440.0, 900.0), egui::vec2(1920.0, 1080.0)),
+            Some(egui::vec2(1392.0, 804.0))
+        );
+        // A screen that is exactly the window's size still costs the title bar and the dock — this is the
+        // case that eframe's own clamp to the monitor leaves broken.
+        assert_eq!(
+            window_that_fits(egui::vec2(1920.0, 1080.0), egui::vec2(1920.0, 1080.0)),
+            Some(egui::vec2(1872.0, 984.0))
+        );
+        // A big screen: nothing to do, and a window that already fits is the rider's.
+        assert_eq!(
+            window_that_fits(egui::vec2(2560.0, 1440.0), egui::vec2(1920.0, 1080.0)),
+            None
+        );
+        assert_eq!(
+            window_that_fits(egui::vec2(1440.0, 900.0), egui::vec2(1280.0, 720.0)),
+            None
+        );
+        // A screen below the app's minimum: the floor is that minimum, and the compositor clamps the rest.
+        assert_eq!(
+            window_that_fits(egui::vec2(1024.0, 600.0), egui::vec2(1920.0, 1080.0)),
+            Some(MIN_WINDOW)
         );
     }
 

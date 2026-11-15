@@ -38,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A window bigger than the screen is made to fit it.** The full view asks for 1920×1080, and eframe clamps
+  that to the monitor's own size — which still leaves the bottom edge of the window, and with it the foot of
+  every page, under the title bar and the dock. On a Mac with a small monitor that is how the buttons in the
+  foot became invisible. The window now gives up what the desktop takes (48 × 96 points) once, on the first
+  frame that knows the monitor, and never goes below the app's own minimum of 1280 × 720 — a size the rider
+  has made himself is never touched again.
 - **A stretch's two number fields keep their width.** egui sizes a drag value to the text it holds, so the
   length was one width at `9.5 km` and another at `10.5 km` — and everything beside it moved under the hand that
   was dragging it. Both fields now stand in a slot as wide as the widest value they can hold (`200.00 km`,
