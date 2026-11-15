@@ -302,17 +302,22 @@ fn show_map(painter: &egui::Painter, area: Rect, bar: &Bar, map: &MiniMap) {
 
 /// How the route's shape is painted here: the app's own palette, not the arcade's neon — the part behind the
 /// rider in the rider's blue (the same signal as the bar's arrow), the part ahead in the grey the bar's line
-/// wears, on the field colour a control sits on.
+/// wears.
+///
+/// **No plate and no edge**: the shape stands on the page itself. A plate is what a corner map needs (it sits
+/// over a picture), and here it only drew a lighter box around a route that fills the view anyway. The lines
+/// are heavier than the corner's and the rider's dot is bigger, because this is the whole screen and not a
+/// thumbnail.
 const MAP_SKIN: minimap::Skin = minimap::Skin {
-    plate: crate::ui::style::FIELD_BG,
-    edge: Color32::from_rgb(0x4A, 0x52, 0x6A),
+    plate: None,
+    edge: None,
     ahead: TICK,
     behind: YOU,
-    behind_width: 3.0,
-    ahead_width: 2.0,
+    behind_width: 5.0,
+    ahead_width: 3.5,
     dot: YOU,
     dot_ring: CASING,
-    dot_radius: 6.0,
+    dot_radius: 10.0,
     pad: 14.0,
 };
 
@@ -421,9 +426,35 @@ mod tests {
         }
     }
 
+    /// The route's track as it was drawn: every point of both halves, so a test can measure the shape
+    /// instead of the constants that placed it.
+    fn track(output: &egui::FullOutput) -> Vec<egui::Pos2> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Path(path)
+                    if matches!(path.stroke.color, egui::epaint::ColorMode::Solid(colour)
+                        if colour == MAP_SKIN.behind || colour == MAP_SKIN.ahead) =>
+                {
+                    Some(path.points.clone())
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// The shape's box on screen: what the track covers.
+    fn shape_box(output: &egui::FullOutput) -> Rect {
+        let points = track(output);
+        assert!(points.len() > 2, "the route is drawn: {points:?}");
+        Rect::from_points(&points)
+    }
+
     /// A ride with a **place** behind it is drawn as the route's own shape, filling the view — the bar's line
-    /// would be a straight line through a route that is not straight. The numbers keep their row underneath,
-    /// and a ride without a place keeps the bar.
+    /// would be a straight line through a route that is not straight. It stands **on the page**, with no plate
+    /// and no edge of its own, and the numbers keep their row underneath.
     #[test]
     fn a_route_with_a_place_is_drawn_as_its_own_shape() {
         let profile = square_route();
@@ -431,32 +462,36 @@ mod tests {
         map.place(profile.samples[30].latlon, 300.0);
 
         let output = draw_with(&bar(None), &map);
-        let plate = output
-            .shapes
-            .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Rect(rect) if rect.fill == MAP_SKIN.plate => Some(rect.rect),
-                _ => None,
-            })
-            .expect("the route is drawn on a plate of its own");
+        let shape = shape_box(&output);
 
-        // It uses the room: the numbers' row is the only thing left under it, and it is centred.
-        let room_h = 400.0 - (VALUE_GAP + SIDE_SIZE);
+        // It uses the room: the numbers' row is the only thing left under it, and it is centred. The track
+        // keeps the plate's own padding off the edges, so what is *drawn* is the inner box.
+        let room_h = 400.0 - (VALUE_GAP + SIDE_SIZE) - 2.0 * MAP_SKIN.pad;
         assert!(
-            (plate.height() - room_h).abs() < 2.0,
+            (shape.height() - room_h).abs() < 4.0,
             "the shape fills the room's height: {} against {room_h}",
-            plate.height()
+            shape.height()
         );
         assert!(
-            (plate.center().x - 450.0).abs() < 2.0,
+            (shape.center().x - 450.0).abs() < 2.0,
             "and stands in the middle of the view: {:?}",
-            plate.center()
+            shape.center()
         );
-        // 300 m north and 300 m east is a square: the plate keeps the route's proportions.
+        // 300 m north and 300 m east is a square: the shape keeps the route's proportions.
         assert!(
-            (plate.width() - plate.height()).abs() < 2.0,
-            "the plate keeps the route's own proportions: {:?}",
-            plate.size()
+            (shape.width() - shape.height()).abs() < 4.0,
+            "the shape keeps the route's own proportions: {:?}",
+            shape.size()
+        );
+
+        // No plate and no edge: the route stands on the page itself.
+        assert!(
+            !output.shapes.iter().any(|clipped| matches!(
+                &clipped.shape,
+                egui::Shape::Rect(rect)
+                    if rect.rect.intersects(shape) && rect.rect.area() > shape.area() * 0.8
+            )),
+            "no plate behind the shape"
         );
 
         // The numbers are still there, in their own row under the shape.
@@ -468,8 +503,8 @@ mod tests {
         assert_eq!(numbers.len(), 2, "the two numbers: {numbers:?}");
         for rect in &numbers {
             assert!(
-                rect.min.y >= plate.max.y,
-                "the numbers stand under the shape: {rect:?} against {plate:?}"
+                rect.min.y >= shape.max.y,
+                "the numbers stand under the shape: {rect:?} against {shape:?}"
             );
         }
 
@@ -480,6 +515,60 @@ mod tests {
                 egui::Shape::Rect(rect) if rect.fill == ROAD && rect.rect.width() > 200.0
             )),
             "no bar under a route that has a shape of its own"
+        );
+    }
+
+    /// The reference ride is drawn on the shape too — a ring in the route's own colour where that ride was
+    /// when this one is here, the same mark the bar hangs over its line. Without a reference there is no ring,
+    /// and the ring is never where the rider is.
+    #[test]
+    fn the_reference_ride_is_a_ring_on_the_shape() {
+        let profile = square_route();
+        let mut map = MiniMap::of(&profile).expect("a shape");
+        map.place(profile.samples[45].latlon, 450.0);
+
+        let rings = |output: &egui::FullOutput| -> Vec<egui::Pos2> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Circle(circle) if circle.stroke.color == bar(None).route_color => {
+                        Some(circle.center)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let without = draw_with(&bar(None), &map);
+        assert!(
+            rings(&without).is_empty(),
+            "no reference ride, no ring: {:?}",
+            rings(&without)
+        );
+
+        let with = draw_with(&bar(Some(300.0)), &map);
+        let ring = rings(&with);
+        assert_eq!(ring.len(), 1, "one ring, where the reference was: {ring:?}");
+
+        // The rider is at 450 m and the reference at 300 m — the corner of the route, not the dot.
+        let dot = with
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Circle(circle) if circle.fill == MAP_SKIN.dot => Some(circle.center),
+                _ => None,
+            })
+            .expect("the rider's dot");
+        assert!(
+            (ring[0] - dot).length() > 5.0,
+            "the ring is not the rider: {:?} against {dot:?}",
+            ring[0]
+        );
+        assert!(
+            shape_box(&with).expand(2.0).contains(ring[0]),
+            "and it stands on the route: {:?}",
+            ring[0]
         );
     }
 

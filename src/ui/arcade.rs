@@ -795,8 +795,8 @@ fn draw_minimap(painter: &egui::Painter, area: Rect, minimap: &MiniMap) {
         size + egui::Vec2::splat(MINIMAP_PAD_PX * 2.0),
     );
     let skin = minimap::Skin {
-        plate: MINIMAP_PLATE,
-        edge: EDGE.gamma_multiply(0.5),
+        plate: Some(MINIMAP_PLATE),
+        edge: Some(EDGE.gamma_multiply(0.5)),
         ahead: MINIMAP_TRACK,
         behind: MINIMAP_DONE,
         behind_width: 2.0,

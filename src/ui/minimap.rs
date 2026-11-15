@@ -147,9 +147,10 @@ pub struct Ghost {
 
 /// How a map is painted: **the colours are the view's own, the shape is not**.
 pub struct Skin {
-    /// The plate the route is drawn on, and the edge that plate wears.
-    pub plate: Color32,
-    pub edge: Color32,
+    /// The plate the route is drawn on, and the edge that plate wears — `None` for a view that draws the
+    /// route straight onto its own page (the distance view does, the arcade's corner keeps a plate).
+    pub plate: Option<Color32>,
+    pub edge: Option<Color32>,
     /// The route ahead of the rider, and the part already ridden.
     pub ahead: Color32,
     pub behind: Color32,
@@ -177,13 +178,12 @@ pub fn draw(
     skin: &Skin,
     ghost: Option<Ghost>,
 ) {
-    painter.rect_filled(plate, 3.0, skin.plate);
-    painter.rect_stroke(
-        plate,
-        3.0,
-        Stroke::new(1.5, skin.edge),
-        egui::StrokeKind::Inside,
-    );
+    if let Some(fill) = skin.plate {
+        painter.rect_filled(plate, 3.0, fill);
+    }
+    if let Some(edge) = skin.edge {
+        painter.rect_stroke(plate, 3.0, Stroke::new(1.5, edge), egui::StrokeKind::Inside);
+    }
     // A plate with **no** width is still a plate: a route that runs straight north and back is a vertical
     // line, and every point of it lands on the same x. Only a plate smaller than its own padding has nothing
     // to draw in.
