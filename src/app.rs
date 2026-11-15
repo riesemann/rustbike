@@ -114,7 +114,7 @@ struct ExcerptPoint {
 
 /// The hint's colour scale.
 const HINT_GOOD: egui::Color32 = egui::Color32::from_rgb(80, 205, 100);
-const HINT_AMBER: egui::Color32 = egui::Color32::from_rgb(240, 205, 70);
+const HINT_AMBER: egui::Color32 = crate::ui::style::AMBER;
 const HINT_BAD: egui::Color32 = egui::Color32::from_rgb(235, 80, 70);
 
 /// Which way the road ahead differs from the road under the wheels.
@@ -2019,7 +2019,7 @@ impl RustbikeApp {
                 "SIMULATION - no Bluetooth, driving the route at {speed:.0} km/h"
             ))
             .size(17.0 * scale)
-            .color(egui::Color32::from_rgb(240, 205, 70)),
+            .color(crate::ui::style::AMBER),
         );
     }
 
@@ -2044,7 +2044,7 @@ impl RustbikeApp {
             egui::RichText::new("FINISHED")
                 .size(46.0 * scale)
                 .strong()
-                .color(egui::Color32::from_rgb(240, 205, 70)),
+                .color(crate::ui::style::AMBER),
         );
         // The headline only: the numbers, the file and the comparison are on the end
         // screen that replaces the map in the same moment (and in the terminal log),
@@ -2172,7 +2172,7 @@ impl RustbikeApp {
             } else {
                 (
                     "dead level with your best".to_string(),
-                    egui::Color32::from_rgb(240, 205, 70),
+                    crate::ui::style::AMBER,
                 )
             };
             ui.vertical_centered(|ui| {
@@ -3890,7 +3890,7 @@ fn metrics_row(ui: &mut egui::Ui, scale: f32, items: &[(&str, String, bool)]) {
                         egui::RichText::new(value)
                             .strong()
                             .size(38.0 * scale)
-                            .color(egui::Color32::from_rgb(255, 205, 80)),
+                            .color(crate::ui::style::AMBER),
                     );
                 } else {
                     ui.label(egui::RichText::new(value).strong().size(26.0 * scale));

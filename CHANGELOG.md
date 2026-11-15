@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the handle that ends that stretch in the picture, so a route of twenty stretches can be read from the list to
   the shape without counting boundaries. The last stretch wears no handle — its end is the plate's own edge.
 
+### Changed
+
+- **The app's yellow is `#FBBA00`, and it is one value.** The amber was `#FBCF15` in `style::AMBER`, but five
+  places carried their own copy of it — the hint line of a ride, the `SIMULATION` and `FINISHED` banners, the
+  speed in the compact HUD, the emphasised number beside it, and the best-ride gold in the history — and every
+  copy had drifted a few steps off. They all point at `style::AMBER` now, so the buttons, a chosen chip, the
+  handles of the route editor and the HUD's speed are the same yellow. Hover and pressed are still derived from
+  it (`#FCC938`, `#DDA400`), and the dark writing on it keeps a contrast of 6.3:1.
+
 ### Fixed
 
 - **A stretch's two number fields keep their width.** egui sizes a drag value to the text it holds, so the

@@ -39,8 +39,8 @@ use crate::units::Units;
 /// the HUD paints its own dark, translucent backdrop — translucent enough that the video is still
 /// there behind it, opaque enough that the numbers win against it.
 const BACKDROP: Color32 = Color32::from_rgba_premultiplied(18, 18, 20, 165);
-/// The speed, in the amber the telemetry bar emphasises with.
-const SPEED_COLOR: Color32 = Color32::from_rgb(255, 205, 80);
+/// The speed, in the app's amber — the one yellow, not a second tone of it.
+const SPEED_COLOR: Color32 = crate::ui::style::AMBER;
 /// The label above each number. Brighter than egui's `weak()` text: that grey is meant for a window
 /// one is sitting in front of, and it disappears on a plate floating over a bright video.
 const LABEL_COLOR: Color32 = Color32::from_rgb(205, 205, 212);

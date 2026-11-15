@@ -215,9 +215,9 @@ const DELETE_COLUMN: Column = table::action("delete");
 
 /// The column the standing is written in — the one cell that carries a colour of its own.
 const GAP_COLUMN: usize = 8;
-/// The colours the standing is written in: gold for the best ride on that route, green for one that beat
-/// it, orange for one that did not.
-const BEST_COLOUR: Color32 = Color32::from_rgb(240, 205, 70);
+/// The colours the standing is written in: the app's amber for the best ride on that route, green for one
+/// that beat it, orange for one that did not.
+const BEST_COLOUR: Color32 = crate::ui::style::AMBER;
 const AHEAD_COLOUR: Color32 = Color32::from_rgb(120, 230, 140);
 const BEHIND_COLOUR: Color32 = Color32::from_rgb(235, 140, 70);
 /// The ride list's own state: what it read, what it drew with last time, and which row is picked.

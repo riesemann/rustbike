@@ -27,8 +27,10 @@ use egui::{
     Color32, CornerRadius, Margin, Response, Shadow, Stroke, Style, TextStyle, Ui, Vec2, WidgetText,
 };
 
-/// `#FBCF15` — the primary surface. The same amber the compact HUD gives the speed.
-pub const AMBER: Color32 = Color32::from_rgb(0xFB, 0xCF, 0x15);
+/// `#FBBA00` — the primary surface, and the one yellow the app has: the buttons, a chosen chip, the
+/// handles in the route editor, the speed in the compact HUD, the hint line of a ride. Anything that
+/// means "the app's amber" takes this value rather than a copy of it.
+pub const AMBER: Color32 = Color32::from_rgb(0xFB, 0xBA, 0x00);
 /// `#343C54` — the dark navy: the text that sits on the amber, and the surface of a control.
 pub const INK: Color32 = Color32::from_rgb(0x34, 0x3C, 0x54);
 /// `#FCBC8C` — the focus ring, and anything that wants attention without meaning "wrong".
