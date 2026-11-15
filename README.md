@@ -634,12 +634,14 @@ shifted for before they arrive rather than ground out a gear too hard.
 Run the window without a route and it opens on the **home screen** — the front end of a session, in the
 order a ride is set up in: pick a route, pick the surface, start.
 
-Its head is the project's **mark** and not a printed name: the wordmark is *in* the picture, so a label
-under it would say "rustbike" twice, and the line that used to sit under the name is gone with it — the
-sections below say the same thing in the order a ride is set up in. It is the dark-background artwork out of
-`assets/` (see the credits below), compiled into the binary and uploaded once per screen — egui has no SVG
-renderer, and one picture that never changes is not worth a dependency. The printed title survives only as
-the fallback for a picture that will not decode, because a headless home screen is worse than a plain one.
+Its mark heads the **connection column on the right** and not a printed name: the wordmark is *in* the
+picture, so a label under it would say "rustbike" twice, and the line that used to sit under the name is gone
+with it — the sections below say the same thing in the order a ride is set up in. It is the dark-background
+artwork out of `assets/` (see the credits below), compiled into the binary and uploaded once per screen — egui
+has no SVG renderer, and one picture that never changes is not worth a dependency. The printed title survives
+only as the fallback for a picture that will not decode, because a headless home screen is worse than a plain
+one. It used to stand over the form; on a small screen that height is worth more to the form than to the
+picture, so it moved into the column and the form starts with *Route*.
 
 Bracketed after a name is the key that does the same thing. On screen it is **not** in the label — a label
 says what a button *does* — but in that button's **tooltip**, which is one small plate the app draws the

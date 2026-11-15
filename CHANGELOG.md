@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The mark heads the connection column, and that column is wider.** The wordmark stood over the form and
+  took the tallest row the form had to give; on a Mac with a small monitor that height was worth more to the
+  form, so the mark now heads the hardware column on the right, with a gap above the connection. The column is
+  50 points wider than it was (350 before *Text size*): a row carrying a name, a state and an address wrapped
+  in 300 points, and a wrapped row is a taller column — which is what pushes a page's own controls out of
+  sight on a screen that has no room to spare.
 - **The app's yellow is `#FBBA00`, and it is one value.** The amber was `#FBCF15` in `style::AMBER`, but five
   places carried their own copy of it — the hint line of a ride, the `SIMULATION` and `FINISHED` banners, the
   speed in the compact HUD, the emphasised number beside it, and the best-ride gold in the history — and every

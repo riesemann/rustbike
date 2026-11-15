@@ -9,11 +9,13 @@ and the view, start**.
 
 **What is on it**
 
-* **The head** — the project's mark, drawn at the top **in place of a printed name**: the wordmark is *in*
-  the picture, so a label under it would say "rustbike" twice, and the line that used to sit under the name is
-  gone with it. It is the **dark-background** file out of `assets/` — its wordmark and its radio wave are
-  white, which is right on this screen's navy — and the printed title comes back only as the fallback for a
-  picture that will not decode.
+* **The mark** — the project's mark heads the **connection column on the right**, drawn there **in place of a
+  printed name**: the wordmark is *in* the picture, so a label under it would say "rustbike" twice, and the
+  line that used to sit under the name is gone with it. It is the **dark-background** file out of `assets/` —
+  its wordmark and its radio wave are white, which is right on this screen's navy — and the printed title
+  comes back only as the fallback for a picture that will not decode. It stood over the form until a Mac with
+  a small monitor showed that the form needs that height more than the picture does; a gap under it keeps the
+  connection from reading as its caption.
 * **The three ways to a route**, side by side under *Route*: **Real route** (`r`) and **Virtual
   route** (`v`), each of which opens a picker of its own ([route-picker.md](route-picker.md)), and
   **History** (`h`) — the ride list, where a row that is picked **becomes the route** you are about
@@ -26,7 +28,10 @@ and the view, start**.
   with no shape to draw falls back to the small blue triangle the line always had (the colour of the chosen
   surface chip, so "this is the one" is one colour on the whole screen). Until something is picked the line
   says so in the weak grey of a field label, and *Start ride* is not enabled.
-* **The connection column on the right** — the hardware in a panel of its own, **one row per device**:
+* **The connection column on the right** — the hardware in a panel of its own, **one row per device**, and
+  **350 points wide** before *Text size*: wide enough that a row carrying a name, a state and an address stays
+  one line, because a wrapped row is a taller column — and a taller column is what pushes the page's own
+  controls out of sight on a small screen. The mark of the app stands at its top.
   *Trainer*, *Heart-rate strap*, *Shifter* (the pucks, or your remote, by the name the kernel gives it),
   and *Fan* when one is assigned — the row says what it is doing (`WoFan2 · running at 40 %`) or, in red,
   why it cannot be reached. A fan is a row and never a step of the handshake: it cannot hold a ride up

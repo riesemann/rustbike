@@ -2104,6 +2104,9 @@ impl StartScreen {
         // stands beside the centred block instead of inside it. Reserved before the content, so the
         // content gives way rather than the column landing on it.
         let live = self.connected();
+        // The mark is taken **before** the panel borrows the screen: the texture handle is what the column
+        // draws, and `take_logo` needs the screen for the one call that uploads it.
+        let logo = self.take_logo(ui.ctx());
         // A connection that has been asked for and has not arrived yet: the column says so with a spinner
         // rather than standing still for the seconds a scan of the trainer takes.
         let busy = self.session.is_some() && !hardware.unwrap_or(false);
@@ -2114,6 +2117,30 @@ impl StartScreen {
                 .exact_size(CONNECT_W * scale)
                 .frame(egui::Frame::new())
                 .show(ui, |ui| {
+                    // The app's mark stands **over the connection column**, not over the form (his finding
+                    // on a Mac with a small monitor: the head was the tallest row the form had to give
+                    // away, and the column is where the eye already is when it asks who is connected). It
+                    // keeps the column's own padding, so the picture lines up with the rows under it.
+                    crate::ui::style::padded(ui, |ui| {
+                        ui.vertical_centered(|ui| match &logo {
+                            Some(art) => {
+                                let shape = art.size_vec2();
+                                let height = crate::ui::logo::LOGO_PT * scale;
+                                let size = egui::vec2(shape.x / shape.y * height, height);
+                                ui.add(egui::Image::new(art).fit_to_exact_size(size));
+                            }
+                            // A picture that will not decode: the printed name, as it was in the head.
+                            None => {
+                                ui.label(
+                                    RichText::new("rustbike")
+                                        .size(HOME_TITLE_PT * scale)
+                                        .strong(),
+                                );
+                            }
+                        });
+                    });
+                    // Air under it, so the connection does not read as the picture's caption.
+                    ui.add_space(LOGO_GAP_PT * scale);
                     connect.ui(ui, scale, busy);
                     // What came of it, and the button that asked: the same pair that used to stand in
                     // the foot beside *Start ride*, in the column it is about — the hardware is the
@@ -2187,33 +2214,12 @@ impl StartScreen {
         }
 
         // The content scrolls, because a window can be small: what does not fit is reachable, instead of
-        // running under the corner the lines live in.
+        // running under the corner the lines live in. The mark is **not** here any more — it heads the
+        // connection column on the right, which left this column its full height for the form.
         egui::ScrollArea::vertical()
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.add_space(20.0 * scale);
-                ui.vertical_centered(|ui| {
-                    // The head is the project's mark, not its printed name: the wordmark is in the picture,
-                    // so a label under it would say "rustbike" twice. The label survives as the fallback for
-                    // a picture that will not decode — a nameless home screen is worse than a plain one.
-                    match self.take_logo(ui.ctx()) {
-                        Some(art) => {
-                            let shape = art.size_vec2();
-                            let height = crate::ui::logo::LOGO_PT * scale;
-                            let size = egui::vec2(shape.x / shape.y * height, height);
-                            ui.add(egui::Image::new(&art).fit_to_exact_size(size));
-                        }
-                        None => {
-                            ui.label(
-                                RichText::new("rustbike")
-                                    .size(HOME_TITLE_PT * scale)
-                                    .strong(),
-                            );
-                        }
-                    }
-                });
-                ui.add_space(crate::ui::style::TITLE_GAP_PT * scale);
-                ui.separator();
 
                 // --- the route -------------------------------------------------------
                 // One button per way to a route, and what was picked from them. The two pickers are the
@@ -2951,12 +2957,18 @@ const SURFACE_KEYS: [(egui::Key, &str); 3] = [
 ];
 
 /// The hardware's column on the right, and how wide it is before the rider's scaling.
-const CONNECT_W: f32 = 300.0;
+///
+/// **350, not 300** (his finding on a Mac with a small monitor): the rows of a connection carry a name, a
+/// state and an address, and in 300 points one of them wrapped — a wrapped row is a taller column, and a
+/// taller column is what pushes the page's own controls out of sight on a screen that has no room to spare.
+const CONNECT_W: f32 = 350.0;
 const CONNECT_PANEL_ID: &str = "connection-panel";
 /// The air between the column's device rows and the line under them ("nothing connected yet - press
 /// Connect"), before the rider's scaling — on top of the page's own padding, which [`crate::ui::style::padded`]
 /// puts around that line like everything else this screen lays out.
 const CONNECT_NOTE_GAP: f32 = 8.0;
+/// The air under the app's mark, so the connection column does not read as the picture's caption.
+const LOGO_GAP_PT: f32 = 20.0;
 
 /// The one small line in the bottom-left corner of a page: what it last answered, or the fault it hit.
 ///
@@ -3080,21 +3092,76 @@ mod tests {
         (config, root.join("config.toml"), library, shelf)
     }
 
-    /// The head of the home screen is the artwork, and it is *this* artwork.
+    /// The foot's controls stay **inside** the window, even when it is smaller than the app asks for.
+    ///
+    /// His finding on a Mac with a small monitor: the buttons in the foot were not visible any more. The
+    /// layout is the one thing this test can hold on to — the foot is a bottom panel and is reserved before
+    /// the content, so what it draws must stand inside the frame it was drawn into, at the app's own minimum
+    /// size and below it.
+    #[test]
+    fn the_foot_stays_inside_a_small_window() {
+        for (w, h) in [(1280.0, 720.0), (1024.0, 640.0)] {
+            let (config, path, _library, _shelf) = scratch(&format!("foot-{w}"));
+            let mut screen = StartScreen::new(&config, &path, None, None);
+            screen.with_ble(None, None);
+            let ctx = crate::ui::style::headless_context();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(w, h),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+
+            let frame = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(w, h));
+            let mut seen = Vec::new();
+            for clipped in &output.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    let label = text.galley.text();
+                    if ["Quit", "Config", "CONNECTION"].contains(&label) {
+                        seen.push((label.to_string(), text.pos));
+                    }
+                }
+            }
+            for (label, pos) in &seen {
+                assert!(
+                    frame.contains(*pos),
+                    "{label} stands outside a {w}x{h} window, at {pos:?}"
+                );
+            }
+            assert_eq!(
+                seen.len(),
+                3,
+                "the foot's two buttons and the column are all drawn at {w}x{h}: {seen:?}"
+            );
+            output.textures_delta.clear();
+        }
+    }
+
+    /// The mark of the app heads the **connection column**, and it is *this* artwork.
     ///
     /// A picture cannot be read out of a synthetic frame the way a label can, so the assertion is the shape it
     /// is drawn as: in egui 0.36 an unrotated image is a filled **rectangle carrying a texture** (the mesh path
     /// is only taken for a rotated one), and that texture has to be the one the screen uploaded.
     ///
-    /// The rest is placement and the one rule that is easy to get wrong: nothing typed is printed on the head
-    /// any more. The printed name survives as the fallback for a picture that will not decode, and a home
-    /// screen that prints "rustbike" under a wordmark that already says it would say it twice; the line that
-    /// used to sit under the name ("pick a route, the surface and the view, start the ride") is gone with it —
-    /// the sections below say the same thing in the order a ride is set up in.
+    /// The placement is the point of the test now: the mark stood over the form until a Mac with a small
+    /// monitor showed that the form needs that height more than the picture does — so it heads the column on
+    /// the right, above the connection and a little apart from it, and the form's first section stands to its
+    /// left. The one rule that is easy to get wrong stays: nothing typed is printed on the head. The printed
+    /// name survives as the fallback for a picture that will not decode, because a home screen that prints
+    /// "rustbike" under a wordmark that already says it would say it twice.
     #[test]
-    fn the_home_screen_draws_the_mark_in_place_of_its_printed_name() {
+    fn the_mark_heads_the_connection_column_in_place_of_its_printed_name() {
         let (config, path, _library, _shelf) = scratch("logo");
         let mut screen = StartScreen::new(&config, &path, None, None);
+        // The column the mark lives in: the app gives every home screen one (`with_ble`), because it is the
+        // panel that says there is nothing connected yet.
+        screen.with_ble(None, None);
         let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -3129,7 +3196,7 @@ mod tests {
         assert_eq!(
             textured.len(),
             1,
-            "exactly one picture stands on the home screen, and it is the head"
+            "exactly one picture stands on the home screen, and it is the mark"
         );
         let mark = &textured[0];
         assert_eq!(mark.fill_texture_id(), handle.id(), "and it is the mark");
@@ -3146,28 +3213,43 @@ mod tests {
             "in the picture's own proportions: {aspect}"
         );
 
-        // A fresh screen draws no connection column, so the centred block spans the window: the middle of the
-        // frame it was drawn into is where the head has to be.
-        let middle = 1440.0 / 2.0;
+        // Centred in the **column**, not in the window: the column is CONNECT_W points of the frame, inside
+        // the page's own right padding, and the mark sits on the middle of that.
+        let column_middle = 1440.0 - crate::ui::style::PAGE_PAD - CONNECT_W * screen.scale / 2.0;
         assert!(
-            (mark.rect.center().x - middle).abs() < 2.0,
-            "centred in the screen: {} vs {middle}",
+            (mark.rect.center().x - column_middle).abs() < 2.0,
+            "centred in the connection column: {} vs {column_middle}",
             mark.rect.center().x
         );
 
-        // And it is the *head*: the first section of the form stands below it, not beside it.
+        // It heads the connection: the column's own label stands **below** the picture, with the air of
+        // LOGO_GAP_PT between them, and the form's first section stands to the left of it.
+        let connection = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "CONNECTION" => Some(text.pos.y),
+                _ => None,
+            })
+            .expect("the column still names itself");
+        assert!(
+            mark.rect.bottom() + LOGO_GAP_PT * screen.scale <= connection,
+            "the connection stands under the mark, a gap apart: {} + {} vs {connection}",
+            mark.rect.bottom(),
+            LOGO_GAP_PT * screen.scale
+        );
         let first_section = output
             .shapes
             .iter()
             .find_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) if text.galley.text() == "ROUTE" => Some(text.pos.y),
+                egui::Shape::Text(text) if text.galley.text() == "ROUTE" => Some(text.pos.x),
                 _ => None,
             })
             .expect("the first section label is still there");
         assert!(
-            mark.rect.bottom() <= first_section,
-            "the mark stands above the form: {} vs {first_section}",
-            mark.rect.bottom()
+            first_section < mark.rect.left(),
+            "the form stands beside the mark, not under it: {first_section} vs {}",
+            mark.rect.left()
         );
 
         let gone = [
