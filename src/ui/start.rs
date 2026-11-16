@@ -239,6 +239,9 @@ enum Ask {
         path: std::path::PathBuf,
         name: String,
     },
+    /// Leaving the route editor with a draft that was changed: the one way off that page which loses work, so
+    /// it is asked. Nothing travels with it — the page it is about raised it and is still open behind the box.
+    DiscardDraft,
     /// Deleting the ride whose **sidecar** is named here, and what to call it in the report — the words of
     /// the row the question named, so the deletion is about that ride and the line after it says which.
     Delete {
@@ -1804,6 +1807,7 @@ impl StartScreen {
                         client: crate::strava::Client::from_config(&self.config),
                     });
                 }
+                Ask::DiscardDraft => self.close_editor(),
                 Ask::Nothing => {}
             }
         }
@@ -1830,8 +1834,13 @@ impl StartScreen {
         let busy = self.dialog.is_some();
         let typing = ui.ctx().text_edit_focused();
         if !busy {
-            ui.input(|input| {
-                if input.key_pressed(egui::Key::Escape) {
+            // `escape` is **taken out** of the frame, not merely read: the box this key can raise is drawn in
+            // this same frame, and nothing else in it should act on a key the page has already answered. A
+            // guard, not a repair — egui decides whether a modal is topmost from the *previous* frame, so a box
+            // raised right now does not see this `escape` anyway, and that is a detail of the modal layer this
+            // page should not have to lean on.
+            ui.input_mut(|input| {
+                if input.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
                     leave = true;
                 }
                 if !typing && input.key_pressed(egui::Key::S) {
@@ -1855,7 +1864,14 @@ impl StartScreen {
             None => crate::ui::editor::EditorAction::None,
         };
         if leave || page == crate::ui::editor::EditorAction::Back {
-            self.close_editor();
+            // The page is the one place in the app where a keystroke throws work away, and `esc` sits a hand's
+            // width from the button beside it. A draft that was changed is asked about; a page that was only
+            // looked at leaves without a question.
+            if self.editor.as_ref().is_some_and(|editor| editor.changed()) {
+                self.ask_discard();
+            } else {
+                self.close_editor();
+            }
             return StartAction::None;
         }
         if save || page == crate::ui::editor::EditorAction::Save {
@@ -1869,6 +1885,29 @@ impl StartScreen {
     fn close_editor(&mut self) {
         self.editor = None;
         self.open_picker(Kind::Virtual);
+    }
+
+    /// Ask before a changed draft is dropped — the answer to the one thing on the page that cannot be taken
+    /// back.
+    ///
+    /// The words name the route when it has a name: the rider is looking at the page, so the route is not what
+    /// he needs telling, and a draft that never got a name is named as what it is. Nothing else is said — a
+    /// rider who has already decided does not want a paragraph.
+    fn ask_discard(&mut self) {
+        let name = self
+            .editor
+            .as_ref()
+            .map(|editor| editor.draft().name.trim().to_string())
+            .unwrap_or_default();
+        let message = if name.is_empty() {
+            "This route is not saved.".to_string()
+        } else {
+            format!("\"{name}\" is not saved.")
+        };
+        self.dialog = Some((
+            Dialog::question("Discard changes?", message, "Discard", "Keep editing"),
+            Ask::DiscardDraft,
+        ));
     }
 
     /// Design → file: the draft becomes a route the book writes, and the answer is the box a save earns.
@@ -7119,6 +7158,172 @@ mod tests {
         assert!(screen.editor.is_some(), "the page stays open");
         assert!(screen.dialog.is_none(), "a refusal is a line, not a box");
         assert_eq!(files(&screen), before, "nothing was written");
+    }
+
+    /// The editor is the one page in the app where a keystroke throws work away, so a draft that was changed is
+    /// asked about: `esc` and the *Back* button raise the same box, its way out keeps the draft, and only the
+    /// button that acts leaves the page.
+    #[test]
+    fn leaving_a_changed_editor_asks_first() {
+        let (config, config_path, _library, _shelf) = scratch("editor-discard");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_editor(None);
+        screen.editor.as_mut().expect("the page").draft_mut().name = "Evening 6 km".into();
+
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        };
+        let key = |key: egui::Key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let click = |screen: &mut StartScreen, pos: egui::Pos2| {
+            for pressed in [true, false] {
+                let _ = frame(
+                    screen,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::default(),
+                        },
+                    ],
+                );
+            }
+        };
+        let texts = |shapes: &[egui::epaint::ClippedShape]| -> Vec<String> {
+            shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // The key: the box, not the way out — and the page with its draft is still behind it.
+        frame(&mut screen, key(egui::Key::Escape));
+        assert!(screen.editor.is_some(), "the page stays open");
+        let (dialog, ask) = screen.dialog.as_ref().expect("the box asks");
+        assert!(matches!(ask, Ask::DiscardDraft));
+        assert_eq!(dialog.title(), "Discard changes?");
+        assert!(
+            dialog.message().contains("Evening 6 km"),
+            "the box names the route: {:?}",
+            dialog.message()
+        );
+
+        // Its own words, drawn: the box that acts and the way out, in the app's own two buttons.
+        let drawn = texts(&frame(&mut screen, vec![]));
+        for label in ["Discard changes?", "Discard", "Keep editing"] {
+            assert!(drawn.iter().any(|line| line == label), "{label:?} is drawn");
+        }
+
+        // `escape` again is the way out of the box: the page keeps the draft, and the box is gone.
+        frame(&mut screen, key(egui::Key::Escape));
+        assert!(screen.dialog.is_none(), "the way out answers the box");
+        assert!(screen.editor.is_some(), "and stays on the page");
+        assert_eq!(
+            screen.editor.as_ref().expect("the page").draft().name,
+            "Evening 6 km",
+            "the draft is untouched"
+        );
+
+        // The *Back* button raises the same question — one decision with two ways in.
+        let shapes = frame(&mut screen, vec![]);
+        let back = shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Back" => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("a Back button is drawn in the foot");
+        click(&mut screen, back);
+        let (dialog, ask) = screen.dialog.as_ref().expect("the button asks too");
+        assert!(matches!(ask, Ask::DiscardDraft));
+        assert_eq!(dialog.title(), "Discard changes?");
+        assert!(screen.editor.is_some(), "and the page is still open");
+
+        // And the button that acts is what leaves: the draft is dropped, the list is back.
+        frame(&mut screen, key(egui::Key::Enter));
+        assert!(screen.editor.is_none(), "discarding leaves the page");
+        assert!(screen.dialog.is_none());
+        assert_eq!(
+            screen.picker,
+            Some(Kind::Virtual),
+            "and goes back to the list"
+        );
+    }
+
+    /// A page that was only looked at is not worth a question — neither a fresh draft nor a route opened from
+    /// the list and left alone.
+    #[test]
+    fn leaving_an_untouched_editor_asks_nothing() {
+        let (config, config_path, _library, _shelf) = scratch("editor-looked-at");
+        let ctx = crate::ui::style::headless_context();
+        let escape = |screen: &mut StartScreen| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(1440.0, 900.0),
+                    )),
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::default(),
+                    }],
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+        };
+
+        // A fresh draft: the page opens with one stretch on it, and that is not a change.
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_editor(None);
+        escape(&mut screen);
+        assert!(screen.editor.is_none(), "a fresh page leaves at once");
+        assert!(screen.dialog.is_none(), "and asks nothing");
+        assert_eq!(screen.picker, Some(Kind::Virtual));
+
+        // A route from the list, opened and left alone: the file's own numbers are not a change either.
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        screen.open_editor(Some(1));
+        assert!(screen.editor.is_some(), "the page opens on the row");
+        escape(&mut screen);
+        assert!(
+            screen.editor.is_none(),
+            "an untouched file leaves at once too"
+        );
+        assert!(screen.dialog.is_none(), "and asks nothing");
     }
 
     /// `e` on the picker opens the row the cursor stands on — and a file that cannot be read says why

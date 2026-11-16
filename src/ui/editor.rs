@@ -361,6 +361,10 @@ pub fn grab_at(rect: egui::Rect, pos: egui::Pos2, draft: &Draft) -> Option<Grab>
 /// The page, while it is open.
 pub struct EditorScreen {
     draft: Draft,
+    /// The draft as the page was opened on: the file's own stretches, or a fresh one for a new route. What
+    /// [`EditorScreen::changed`] compares against, so "is there anything to lose?" is answered by the page's
+    /// own content instead of by a flag that a taken-back change would leave standing.
+    baseline: Draft,
     /// The file the draft came from — `None` while it is a new route.
     from: Option<PathBuf>,
     /// What did not work, in the foot: a draft that is not a route yet, or a file that could not be written.
@@ -383,8 +387,10 @@ const UNDO_STEPS: usize = 50;
 
 impl EditorScreen {
     pub fn new_route() -> Self {
+        let draft = Draft::new();
         Self {
-            draft: Draft::new(),
+            baseline: draft.clone(),
+            draft,
             from: None,
             problem: None,
             foot_height: 0.0,
@@ -396,8 +402,10 @@ impl EditorScreen {
 
     /// The page opened on a route that is already in the folder, to change it.
     pub fn edit(route: &crate::profiles::VirtualRoute) -> Self {
+        let draft = Draft::of(route).unwrap_or_default();
         Self {
-            draft: Draft::of(route).unwrap_or_default(),
+            baseline: draft.clone(),
+            draft,
             from: Some(route.path.clone()),
             problem: None,
             foot_height: 0.0,
@@ -420,6 +428,15 @@ impl EditorScreen {
     /// route": the page edits what is in here).
     pub fn draft_mut(&mut self) -> &mut Draft {
         &mut self.draft
+    }
+
+    /// Whether the page holds something the file does not — the one question a rider is asked before the page
+    /// is left, because leaving is the only thing on it that cannot be taken back.
+    ///
+    /// A comparison against the draft the page was opened on, not a flag set by every edit: `ctrl+z` back to
+    /// the file's own numbers leaves nothing to lose, and a flag would go on calling the page dirty.
+    pub fn changed(&self) -> bool {
+        self.draft != self.baseline
     }
 
     /// Keep what the draft looks like now, so the next change can be taken back. A drag calls this once, when
@@ -1073,6 +1090,26 @@ mod tests {
             taken_back += 1;
         }
         assert_eq!(taken_back, UNDO_STEPS);
+    }
+
+    /// The page knows whether there is anything to lose: a page just opened is not a change, a change is, and
+    /// taking it back leaves a page that was only looked at.
+    #[test]
+    fn the_page_knows_when_it_was_changed() {
+        let mut page = EditorScreen::new_route();
+        assert!(!page.changed(), "a page just opened has nothing to lose");
+
+        assert!(page.set_grade(0, 6.0));
+        assert!(page.changed(), "the gradient is not the file's any more");
+
+        assert!(page.undo());
+        assert!(!page.changed(), "and taking it back leaves nothing to lose");
+
+        // The fields bring their own undo, so a name typed and typed back out again is no change either.
+        page.draft_mut().name = "Evening 6 km".into();
+        assert!(page.changed(), "a name is a change");
+        page.draft_mut().name = String::new();
+        assert!(!page.changed(), "and taking the name back out is not");
     }
 
     /// A page that can be fed pointer events, frame by frame — the only way to test a drag without a window.
