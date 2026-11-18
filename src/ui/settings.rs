@@ -96,6 +96,98 @@ impl Drop for Learn {
     }
 }
 
+/// The groups the page is made of, in the order its menu lists them — **one picked at a time**.
+///
+/// The page was one long form with all ten of them under each other: a rider scrolled through it to find
+/// the one thing he came for, and the scroll bar he scrolled with is the line the form ran into. One group
+/// at a time fits the window beside the menu, so no bar is needed to reach any of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Rider,
+    Costs,
+    Display,
+    Gearing,
+    Devices,
+    Remote,
+    Fan,
+    Strava,
+    Routes,
+    Mqtt,
+}
+
+impl Group {
+    /// Every group, in the menu's own order.
+    const ALL: [Group; 10] = [
+        Group::Rider,
+        Group::Costs,
+        Group::Display,
+        Group::Gearing,
+        Group::Devices,
+        Group::Remote,
+        Group::Fan,
+        Group::Strava,
+        Group::Routes,
+        Group::Mqtt,
+    ];
+
+    /// What the menu calls it, and the heading over its rows. It is the **heading the page used before the
+    /// split**, so nothing a rider read is gone — and one owner for the words, or a menu item and a heading
+    /// could come to disagree about what an group is called.
+    fn title(self) -> &'static str {
+        match self {
+            Group::Rider => "RIDER",
+            Group::Costs => "WHAT THE RIDE COSTS",
+            Group::Display => "DISPLAY",
+            Group::Gearing => "GEARING",
+            Group::Devices => "BLUETOOTH DEVICES",
+            Group::Remote => "HANDLEBAR REMOTE",
+            Group::Fan => "FAN",
+            Group::Strava => "STRAVA",
+            Group::Routes => "ROUTES",
+            Group::Mqtt => "MQTT (HOME ASSISTANT)",
+        }
+    }
+
+    /// The group `delta` places on from this one, with the **ends kept**: a menu whose first entry follows
+    /// its last has lost the one thing a list of ten says, which is where it begins.
+    fn step(self, delta: i32) -> Group {
+        let index = Group::ALL.iter().position(|it| *it == self).unwrap_or(0) as i32;
+        let last = Group::ALL.len() as i32 - 1;
+        Group::ALL[(index + delta).clamp(0, last) as usize]
+    }
+}
+
+/// What the groups ask for while they are drawn, applied **after** the frame's form is laid out.
+///
+/// A row borrows the draft while it is built (`row(ui, label, |ui| …)`), so assigning a device or starting a
+/// scan in the middle of one would borrow it twice: the groups collect what they want and the page does it
+/// once the form is off its hands.
+#[derive(Debug)]
+struct Asked {
+    /// The *Bluetooth devices* group wants a scan.
+    start_scan: bool,
+    /// A device and the purpose that was pressed for it (`None` = take the purpose away).
+    pick: Option<(String, Option<Purpose>)>,
+    /// The action one of the rows itself asks for (import, restore the shipped routes).
+    action: SettingsAction,
+    /// The *Fan* group wants one more level of its curve.
+    add_level: bool,
+    /// The *Fan* group wants the level at this index dropped.
+    drop_level: Option<usize>,
+}
+
+impl Default for Asked {
+    fn default() -> Self {
+        Self {
+            start_scan: false,
+            pick: None,
+            action: SettingsAction::None,
+            add_level: false,
+            drop_level: None,
+        }
+    }
+}
+
 /// The page's state: the config as opened, the rider's edits, and what the last save said.
 pub struct SettingsScreen {
     /// The rider's edits. Everything the page writes comes from here.
@@ -155,6 +247,12 @@ pub struct SettingsScreen {
     /// Decided once, with the page: it is a question about the machine, not about the frame — and it is
     /// asked so that the import button can say why it cannot work here instead of doing nothing.
     portal: bool,
+    /// Which group is on show, picked in the menu on the left.
+    ///
+    /// Kept for the life of the page and **not** written to the config: which group a rider last looked at
+    /// is a fact about a moment, not a setting — and a page that opened on the last one edited would hide
+    /// the first thing the manual's *Settings* page names.
+    group: Group,
 }
 
 impl SettingsScreen {
@@ -178,6 +276,7 @@ impl SettingsScreen {
             strava: crate::strava::connection(&crate::strava::Client::from_config(config)),
             library_count: crate::library::count_routes(&config.data_dir().join("routes")),
             portal: crate::pick::portal_available(),
+            group: Group::Rider,
         }
     }
 
@@ -759,575 +858,94 @@ impl SettingsScreen {
         });
         ui.add_space(crate::ui::style::TITLE_GAP_PT * scale);
 
-        // The form is one centred block: the label column right-aligned against a fixed column
-        // width, the control after it — which is what makes the second column read as one line down
-        // the page, the way Bootstrap's horizontal form does it. Manual rows rather than an
-        // `egui::Grid`, because the block's width has to be *known* to centre it and a grid sizes
-        // itself to its widest cell.
+        // The form's geometry, before any row is laid out: the label column right-aligned against a fixed
+        // column width, the control after it — which is what makes the second column read as one line down
+        // the page, the way Bootstrap's horizontal form does it. Manual rows rather than an `egui::Grid`,
+        // because the column widths have to be *known* and a grid sizes itself to its widest cell.
         ui.spacing_mut().slider_width = FORM_SLIDER_W;
-        // The Bluetooth section's two decisions are collected and applied *after* the form is drawn:
-        // laying out a row borrows the draft, so assigning a device in the middle of one would borrow
-        // it twice.
-        let mut start_scan = false;
-        let mut pick: Option<(String, Option<Purpose>)> = None;
-        let window = self.draft.ble.scan_timeout_secs.clamp(1, 60);
+        // What the groups ask for, collected while they are drawn — see [`Asked`].
+        let mut asked = Asked::default();
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            let pad = ((ui.available_width() - FORM_W) / 2.0).max(0.0);
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                ui.vertical(|ui| {
-                    section(ui, "RIDER", scale);
-                    row(ui, "Weight", |ui| {
-                        ui.add(
-                            egui::Slider::new(&mut self.draft.rider.weight_kg, 40.0..=150.0)
-                                .suffix(" kg"),
-                        );
-                    });
-                    row(ui, "Bike", |ui| {
-                        ui.add(
-                            egui::Slider::new(&mut self.draft.rider.bike_weight_kg, 5.0..=25.0)
-                                .suffix(" kg"),
-                        );
-                    });
-                    row(ui, "Born", |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.draft.rider.birth_date)
-                                .margin(crate::ui::style::field_margin(ui))
-                                .desired_width(150.0)
-                                .hint_text("1985-01-01"),
-                        );
-                    });
-                    row(ui, "Max HR", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.rider.hr_max)
-                                .range(0..=220)
-                                .speed(1.0),
-                        );
-                        help(ui, "0 = from the birth date", scale);
-                    });
-                    // The two numbers the **speed** is computed from. They sit with the rider because that is
-                    // whose they are: how much of him the wind sees, and how fast he dares come down.
-                    row(ui, "Drag area", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.rider.cda_m2)
-                                .range(0.20..=0.80)
-                                .speed(0.01)
-                                .max_decimals(2),
-                        );
-                        help(
-                            ui,
-                            "m2 the speed is computed from: 0.40 hoods, 0.32 drops",
-                            scale,
-                        );
-                    });
-                    row(ui, "Brakes at", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.rider.max_descent_kmh)
-                                .range(0.0..=80.0)
-                                .speed(5.0)
-                                .max_decimals(0),
-                        );
-                        help(ui, "km/h downhill; 0 = roll on undisturbed", scale);
-                    });
-
-                    section(ui, "WHAT THE RIDE COSTS", scale);
-                    row(ui, "Rolling resistance", |ui| {
-                        for (label, value) in [
-                            ("street", &mut self.draft.surface.crr.street),
-                            ("gravel", &mut self.draft.surface.crr.gravel),
-                            ("mtb", &mut self.draft.surface.crr.mtb),
-                        ] {
-                            ui.label(label);
-                            ui.add(
-                                egui::DragValue::new(value)
-                                    .range(0.0..=0.050)
-                                    .speed(0.0005)
-                                    .max_decimals(4),
-                            );
-                        }
-                    });
-                    row(ui, "Difficulty", |ui| {
-                        // The same bounds the start screen's slider and keys use — one owner for the range
-                        // (`config::DIFFICULTY_RANGE`), or the two pages disagree about what a difficulty is.
-                        let (least, most) = crate::config::DIFFICULTY_RANGE;
-                        ui.add(
-                            egui::Slider::new(&mut self.draft.difficulty.scale, least..=most)
-                                .step_by(crate::config::DIFFICULTY_STEP)
-                                .fixed_decimals(2)
-                                .suffix(" x"),
-                        );
-                    });
-
-                    section(ui, "DISPLAY", scale);
-                    row(ui, "Units", |ui| {
-                        for (label, name) in [("metric", "metric"), ("imperial", "imperial")] {
-                            crate::ui::style::toggle_value(
-                                ui,
-                                &mut self.draft.ui.units,
-                                name.to_string(),
-                                label,
-                            );
-                        }
-                    });
-                    row(ui, "Text size", |ui| {
-                        ui.add(
-                            egui::Slider::new(&mut self.draft.ui.text_scale, 0.8..=3.0)
-                                .fixed_decimals(2),
-                        );
-                    });
-                    row(ui, "Compact HUD", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.ui.overlay_width)
-                                .range(260.0..=1600.0)
-                                .speed(2.0)
-                                .max_decimals(0),
-                        );
-                        ui.label("x");
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.ui.overlay_height)
-                                .range(96.0..=600.0)
-                                .speed(2.0)
-                                .max_decimals(0),
-                        );
-                    });
-
-                    section(ui, "GEARING", scale);
-                    row(ui, "Start gear", |ui| {
-                        ui.add(egui::Slider::new(
-                            &mut self.draft.shifting.default_gear,
-                            1..=24,
-                        ));
-                    });
-                    row(ui, "Trainer's wheel", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.shifting.wheel_m)
-                                .range(0.0..=4.0)
-                                .speed(0.01)
-                                .max_decimals(2),
-                        );
-                        help(ui, "m per crank turn / gear ratio", scale);
-                    });
-                    row(ui, "Gear resistance", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.shifting.gear_resistance_pct)
-                                .range(0.0..=1.5)
-                                .speed(0.05)
-                                .max_decimals(2),
-                        );
-                        help(ui, "% gradient per gear (0 = off)", scale);
-                    });
-                    row(ui, "Your bike", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.shifting.bike_m)
-                                .range(0.0..=10.0)
-                                .speed(0.05)
-                                .max_decimals(2),
-                        );
-                        help(ui, "m per crank turn, 0 = no hint", scale);
-                    });
-
-                    section(ui, "BLUETOOTH DEVICES", scale);
-                    row(ui, "Scan", |ui| {
-                        // A scan is the bounded, explicit operation a rider asked for — never a hum in the
-                        // background, and never one running while a ride is being ridden. A device that is
-                        // switched on while this page is open shows up on the next press.
-                        if ui
-                            .add_enabled(self.scan.is_none(), egui::Button::new("scan"))
-                            .clicked()
-                        {
-                            start_scan = true;
-                        }
-                        match (&self.scan, &self.scan_note) {
-                            (Some(_), _) => {
-                                ui.spinner();
-                                help(ui, &format!("listening for {} s …", window), scale);
-                            }
-                            (None, Some(note)) => help(ui, note, scale),
-                            (None, None) => help(ui, "what can the radio see?", scale),
-                        }
-                    });
-                    for listed in listed_devices(&self.found, &self.draft.devices.roles) {
-                        let current = assigned_role(&self.draft.devices.roles, &listed.address);
-                        // Two lines per device: the name over the row that assigns it, its address
-                        // under it. The address is what a config holds and what a rider checks when a
-                        // device is switched off — the name is what he recognises.
-                        row(ui, &listed.name, |ui| {
-                            let offered = PURPOSES
-                                .iter()
-                                .filter(|(role, _)| {
-                                    listed.serves.contains(role) || current == Some(*role)
-                                })
-                                .copied();
-                            let mut any = false;
-                            for (role, name) in offered {
-                                any = true;
-                                let chosen = current == Some(role);
-                                if crate::ui::style::toggle(ui, chosen, name).clicked() {
-                                    // The purpose a device already has, pressed again, takes it away:
-                                    // one control, and no second way of saying "none".
-                                    pick = Some((
-                                        listed.address.clone(),
-                                        if chosen { None } else { Some(role) },
-                                    ));
-                                }
-                            }
-                            if !any {
-                                // Honest rather than tidy: a phone, a headset and the handlebar remote
-                                // all show up in a Bluetooth scan and none of them can do a job here.
-                                help(ui, "no purpose this app can use", scale);
-                            }
-                        });
-                        row(ui, "", |ui| {
-                            let mut said = listed.address.clone();
-                            if let Some(rssi) = listed.rssi {
-                                said.push_str(&format!("   {rssi} dBm"));
-                            }
-                            if !listed.in_range {
-                                said.push_str("   not in range");
-                            }
-                            help(ui, &said, scale);
-                        });
-                    }
-
-                    section(ui, "HANDLEBAR REMOTE", scale);
-                    row(ui, "Shifter", |ui| {
-                        // The rider's own hardware, named the way the *kernel* names it: a remote
-                        // that is not a BLE peripheral (this one is a Classic-Bluetooth keyboard)
-                        // arrives as an ordinary input device, and the event node (`event20`) moves
-                        // with every reconnect while the name stays.
-                        let chosen = self.draft.devices.shifter_name.clone();
-                        egui::ComboBox::from_id_salt("devices-shifter")
-                            // Pinned, because the form's control column is a fixed width: a combo
-                            // that sizes itself to whatever its selected text happens to say makes
-                            // the row's geometry depend on the device's name.
-                            .width(250.0)
-                            .selected_text(if chosen.is_empty() {
-                                "(the Click pucks only)".to_string()
-                            } else {
-                                chosen.clone()
-                            })
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.draft.devices.shifter_name,
-                                    String::new(),
-                                    "(none)",
-                                );
-                                for device in &self.input_devices {
-                                    let label = match &device.event {
-                                        Some(event) => format!("{}  -  {event}", device.name),
-                                        None => device.name.clone(),
-                                    };
-                                    ui.selectable_value(
-                                        &mut self.draft.devices.shifter_name,
-                                        device.name.clone(),
-                                        label,
-                                    );
-                                }
-                            });
-                        if ui.button("rescan").clicked() {
-                            self.input_devices = crate::input::read();
-                            self.refresh_shifter_state();
-                        }
-                    });
-                    row(ui, "Ready?", |ui| {
-                        // The one thing a rider cannot see otherwise: whether the device they
-                        // picked is there, readable, and not held by something else. Without it,
-                        // "the buttons do nothing" has three different causes and no symptom.
-                        let state = &self.shifter_state.1;
-                        let colour = if state.usable() {
-                            crate::ui::style::GREEN
-                        } else if matches!(
-                            state,
-                            crate::input::Readiness::Off | crate::input::Readiness::Missing
-                        ) {
-                            crate::ui::style::GREY
-                        } else {
-                            crate::ui::style::FAULT
-                        };
-                        ui.label(RichText::new(state.text()).size(12.0 * scale).color(colour));
-                    });
-                    row(ui, "Its keys", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.devices.shifter_up_key)
-                                .range(0..=767)
-                                .speed(1.0),
-                        );
-                        ui.label("up /");
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.devices.shifter_down_key)
-                                .range(0..=767)
-                                .speed(1.0),
-                        );
-                        ui.label("down");
-                    });
-                    row(ui, "Learn the keys", |ui| {
-                        if ui.button("learn up").clicked() {
-                            self.start_learn(LearnDirection::Up);
-                        }
-                        if ui.button("learn down").clicked() {
-                            self.start_learn(LearnDirection::Down);
-                        }
-                        help(ui, "then press that button", scale);
-                    });
-                    row(ui, "Exclusive", |ui| {
-                        crate::ui::style::toggle_value(
-                            ui,
-                            &mut self.draft.devices.shifter_grab,
-                            false,
-                            "no",
-                        );
-                        crate::ui::style::toggle_value(
-                            ui,
-                            &mut self.draft.devices.shifter_grab,
-                            true,
-                            "yes",
-                        );
-                        help(ui, "so the desktop does not also see its keys", scale);
-                    });
-                    // Short on purpose: the form's control column is 404 px, and a help line
-                    // that runs past it takes the whole page past the window's edge (measured:
-                    // this sentence at full length reached x=1437 in a 1200 px window).
-                    row(ui, "Buttons here", |ui| {
-                        help(ui, "115/114 volume, 163/165 track; not BLE", scale);
-                    });
-
-                    let count = self.draft.fan.curve.len();
-                    let mut add_level = false;
-                    let mut drop_level: Option<usize> = None;
-                    section(ui, "FAN", scale);
-                    row(ui, "Follow the watts", |ui| {
-                        ui.checkbox(&mut self.draft.fan.enabled, "");
-                        help(ui, "drive the fan assigned under Bluetooth devices", scale);
-                    });
-                    row(ui, "Damping", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.fan.hold_secs)
-                                .range(0.0..=60.0)
-                                .speed(0.5)
-                                .max_decimals(1),
-                        );
-                        help(
-                            ui,
-                            "seconds a level has to hold before the fan follows",
-                            scale,
-                        );
-                    });
-                    row(ui, "When idle", |ui| {
-                        ui.checkbox(&mut self.draft.fan.off_when_idle, "");
-                        help(
-                            ui,
-                            "off before a ride, after one, and while nobody pedals",
-                            scale,
-                        );
-                    });
-                    // One row per level, in the page's own shape — the watts that reach it and the speed
-                    // it asks for. The highest level the watts have reached is the one the fan runs at,
-                    // which is what makes a fan's strength a rider can plan.
-                    row(ui, "Levels", |ui| {
-                        if crate::ui::style::tip(
-                            ui.button("+ level"),
-                            "one step higher, keeping the speed",
-                            crate::ui::style::TIP_PT * scale,
-                        )
-                        .clicked()
-                        {
-                            add_level = true;
-                        }
-                        help(ui, "watts to speed; the highest level reached wins", scale);
-                    });
-                    for (index, level) in self.draft.fan.curve.iter_mut().enumerate() {
-                        let label = format!("Level {}", index + 1);
-                        row(ui, &label, |ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut level[0])
-                                    .range(0.0..=2000.0)
-                                    .speed(5.0)
-                                    .max_decimals(0),
-                            );
-                            help(ui, "W at", scale);
-                            ui.add(
-                                egui::DragValue::new(&mut level[1])
-                                    .range(1.0..=100.0)
-                                    .speed(1.0)
-                                    .max_decimals(0),
-                            );
-                            help(ui, "%", scale);
-                            // The last level is not droppable: a fan with no level never runs, and that is
-                            // what the switch at the top of this group is for.
-                            if crate::ui::style::tip(
-                                ui.add_enabled(count > 1, egui::Button::new("-")),
-                                "drop this level",
-                                crate::ui::style::TIP_PT * scale,
-                            )
-                            .clicked()
-                            {
-                                drop_level = Some(index);
-                            }
-                        });
-                    }
-                    if let Some(index) = drop_level {
-                        self.remove_level(index);
-                    }
-                    if add_level {
-                        self.add_level();
-                    }
-
-                    section(ui, "STRAVA", scale);
-                    // What the group shows before its rows are drawn: the two things a rider cannot enter
-                    // here. The client id belongs in the config file (and the secret *must* stay there — a
-                    // value that reaches a screen has been shown), and the state of the token is the app's.
-                    let app = self.draft.strava.client_id.trim().to_string();
-                    let app_line = if app.is_empty() {
-                        "none yet - see [strava] in the config file".to_string()
-                    } else {
-                        format!("{app} (the secret stays in the config file)")
-                    };
-                    let connection_line = self.strava.describe();
-                    row(ui, "Upload", |ui| {
-                        crate::ui::style::toggle_value(
-                            ui,
-                            &mut self.draft.strava.enabled,
-                            false,
-                            "off",
-                        );
-                        crate::ui::style::toggle_value(
-                            ui,
-                            &mut self.draft.strava.enabled,
-                            true,
-                            "on",
-                        );
-                        help(ui, "offer the API upload square in the ride list", scale);
-                    });
-                    row(ui, "Application", |ui| {
-                        help(ui, &app_line, scale);
-                    });
-                    row(ui, "Connection", |ui| {
-                        help(ui, &connection_line, scale);
-                    });
-
-                    section(ui, "ROUTES", scale);
-                    // The library is a **directory**, so what a rider wants from this group is a way to
-                    // put files into it and how many are in it — not a path to type. The directory is
-                    // chosen in the desktop's own dialog when the button is pressed (see
-                    // [`crate::pick`]), which is why there is no field for it any more.
-                    row(ui, "Library", |ui| {
-                        help(
-                            ui,
-                            &format!(
-                                "{}{}",
-                                match self.library_count {
-                                    0 => "no routes yet".to_string(),
-                                    1 => "1 route".to_string(),
-                                    many => format!("{many} routes"),
-                                },
-                                if self.portal {
-                                    ""
-                                } else {
-                                    " - this desktop has no file dialog to import with"
-                                }
-                            ),
-                            scale,
-                        );
-                        if crate::ui::style::shortcut(
-                            crate::ui::style::plain_with_icon(
-                                ui,
-                                crate::ui::icons::IMPORT,
-                                "Import routes",
-                            ),
-                            "i",
-                            scale,
-                        )
-                        .clicked()
-                        {
-                            action = SettingsAction::Import;
-                        }
-                        // The way back for a route that came with the app and was deleted: the eight live in
-                        // the binary, so the page can be told to put the missing ones back.
-                        if crate::ui::style::plain_with_icon(
-                            ui,
-                            crate::ui::icons::RESTORE,
-                            "Restore the shipped routes",
-                        )
-                        .clicked()
-                        {
-                            action = SettingsAction::Restore;
-                        }
-                    });
-                    section(ui, "MQTT (HOME ASSISTANT)", scale);
-                    row(ui, "Publish", |ui| {
-                        crate::ui::style::toggle_value(
-                            ui,
-                            &mut self.draft.mqtt.enabled,
-                            false,
-                            "off",
-                        );
-                        crate::ui::style::toggle_value(
-                            ui,
-                            &mut self.draft.mqtt.enabled,
-                            true,
-                            "on",
-                        );
-                        help(ui, "every value also goes to the broker below", scale);
-                    });
-                    row(ui, "Broker", |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.draft.mqtt.broker)
-                                .margin(crate::ui::style::field_margin(ui))
-                                .desired_width(220.0)
-                                .hint_text("192.168.1.10"),
-                        );
-                        help(ui, "name or address, without a protocol", scale);
-                    });
-                    row(ui, "Port", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.mqtt.port)
-                                .range(1..=65535)
-                                .speed(1.0),
-                        );
-                    });
-                    row(ui, "Base topic", |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.draft.mqtt.base_topic)
-                                .margin(crate::ui::style::field_margin(ui))
-                                .desired_width(180.0),
-                        );
-                    });
-                    row(ui, "Every", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut self.draft.mqtt.interval_s)
-                                .range(0.2..=60.0)
-                                .speed(0.1)
-                                .max_decimals(1)
-                                .suffix(" s"),
-                        );
-                        help(
-                            ui,
-                            "between two state messages; a change goes at once",
-                            scale,
-                        );
-                    });
-                    // The credentials are the one thing this page does not offer. They are written into
-                    // the file by hand, and a password typed into a form is a password that ends up in a
-                    // screenshot, a log line or a commit. Saying so on the page is part of the feature:
-                    // a form that is silently missing a field reads as an unfinished form.
-                    row(ui, "Credentials", |ui| {
-                        help(
-                            ui,
-                            "username and password stay in config.toml, written by hand",
-                            scale,
-                        );
-                    });
-                    ui.add_space(10.0);
+        // The page is a **menu of its groups beside the one that is picked** ("links ein Menü der Bereiche,
+        // und bei Klick nur die Konfiguration dieses Bereichs"): all ten of them under each other was a page
+        // a rider scrolled through to find the one thing he came for — and the bar he scrolled with is
+        // painted over the scroll area's own right edge, which is the line the form then ran into.
+        //
+        // The arrow keys pick, while no field has the keyboard ([`egui::Context::text_edit_focused`]): the
+        // menu is the one control of this page a rider reaches without knowing where it is.
+        if !ui.ctx().text_edit_focused() {
+            ui.input(|input| {
+                if input.key_pressed(egui::Key::ArrowDown) {
+                    self.group = self.group.step(1);
+                }
+                if input.key_pressed(egui::Key::ArrowUp) {
+                    self.group = self.group.step(-1);
+                }
+            });
+        }
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = MENU_GAP;
+            menu(ui, &mut self.group, scale);
+            // What the menu leaves: the form is laid out in the room that is left, with the page's own inset
+            // kept free on the right, and its control column gives way before the window does — so the scroll
+            // bar, which the form used to run into, always has that air between it and the controls. **One**
+            // column, however wide the window is: two of them would be the same form twice beside itself
+            // ("Menü | Config", not "Menü | Config Config").
+            let room = (ui.available_width() - crate::ui::style::PAGE_PAD).max(0.0);
+            let control = control_column(room);
+            let column = FORM_LABEL_W + FORM_GAP + control;
+            ui.spacing_mut().slider_width = (control - VALUE_BOX_W).clamp(120.0, FORM_SLIDER_W);
+            // A line that is longer than the room it has **wraps** rather than being cut off at the space
+            // taken off: a hint that stops in the middle of a word is worse than one on two lines.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            let above = ui.available_height();
+            // The heading **and** the columns, one under the other: the page's own row is a horizontal one, so
+            // without this the heading would be laid out as a column beside the form.
+            ui.vertical(|ui| {
+                // The group's name, in the **options' own column** ("die Bereichsüberschrift ... über den Options
+                // ausgerichtet"): the labels read down a column of their own, and a heading at the page's left edge
+                // belongs to nothing on the page. It is drawn in the shape of a row — the label column, then the
+                // name — so its x *is* the x of the controls under it, and the name sits in a row of its own
+                // because [`crate::ui::style::section_label`] opens with *air*: air goes the way the layout goes,
+                // and inside this horizontal one it would push the name to the side.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = FORM_GAP;
+                    form_label(ui, "");
+                    ui.vertical(|ui| section(ui, self.group.title(), scale));
                 });
+                ui.allocate_ui_with_layout(
+                    egui::vec2(column, above),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        // One scroll area per group (`id_salt`), so a long group opens at its top and the offset
+                        // of the group before is not what a rider lands on.
+                        egui::ScrollArea::vertical()
+                            .id_salt(("settings-form", self.group as usize))
+                            .show(ui, |ui| {
+                                self.group_ui(ui, scale, &mut asked);
+                                ui.add_space(10.0);
+                            });
+                    },
+                );
             });
         });
 
-        if start_scan {
+        if asked.start_scan {
             self.start_scan();
         }
-        if let Some((address, role)) = pick {
+        if let Some((address, role)) = asked.pick {
             self.assign(&address, role);
+        }
+        if asked.add_level {
+            self.add_level();
+        }
+        if let Some(index) = asked.drop_level {
+            self.remove_level(index);
+        }
+        // A row of the form asked for something (import, restore the shipped routes) — unless the strip under
+        // the page did, whose own answer comes first.
+        if action == SettingsAction::None {
+            action = asked.action;
         }
         // The foot drew the state from before this frame's save/import, so one more frame is drawn at once
         // when it changed: the line under the buttons is the page's answer to the keystroke being handled
@@ -1336,6 +954,527 @@ impl SettingsScreen {
             ui.ctx().request_repaint();
         }
         action
+    }
+
+    /// The rows of the group that is picked, in the form beside the menu.
+    ///
+    /// One method for the ten groups, each behind its own guard: the page draws **one group at a time**, and
+    /// what is not drawn is not built — which is the point, since a row that is not on show has no widget to
+    /// write through either.
+    fn group_ui(&mut self, ui: &mut Ui, scale: f32, asked: &mut Asked) {
+        // How long a scan listens, as the scan row says it.
+        let window = self.draft.ble.scan_timeout_secs.clamp(1, 60);
+        if self.group == Group::Rider {
+            row(ui, "Weight", |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.draft.rider.weight_kg, 40.0..=150.0).suffix(" kg"),
+                );
+            });
+            row(ui, "Bike", |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.draft.rider.bike_weight_kg, 5.0..=25.0)
+                        .suffix(" kg"),
+                );
+            });
+            row(ui, "Born", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.draft.rider.birth_date)
+                        .margin(crate::ui::style::field_margin(ui))
+                        .desired_width(150.0)
+                        .hint_text("1985-01-01"),
+                );
+            });
+            row(ui, "Max HR", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.rider.hr_max)
+                        .range(0..=220)
+                        .speed(1.0),
+                );
+                help(ui, "0 = from the birth date", scale);
+            });
+            // The two numbers the **speed** is computed from. They sit with the rider because that is
+            // whose they are: how much of him the wind sees, and how fast he dares come down.
+            row(ui, "Drag area", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.rider.cda_m2)
+                        .range(0.20..=0.80)
+                        .speed(0.01)
+                        .max_decimals(2),
+                );
+                help(
+                    ui,
+                    "m2 the speed is computed from: 0.40 hoods, 0.32 drops",
+                    scale,
+                );
+            });
+            row(ui, "Brakes at", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.rider.max_descent_kmh)
+                        .range(0.0..=80.0)
+                        .speed(5.0)
+                        .max_decimals(0),
+                );
+                help(ui, "km/h downhill; 0 = roll on undisturbed", scale);
+            });
+        }
+        if self.group == Group::Costs {
+            row(ui, "Rolling resistance", |ui| {
+                for (label, value) in [
+                    ("street", &mut self.draft.surface.crr.street),
+                    ("gravel", &mut self.draft.surface.crr.gravel),
+                    ("mtb", &mut self.draft.surface.crr.mtb),
+                ] {
+                    ui.label(label);
+                    ui.add(
+                        egui::DragValue::new(value)
+                            .range(0.0..=0.050)
+                            .speed(0.0005)
+                            .max_decimals(4),
+                    );
+                }
+            });
+            row(ui, "Difficulty", |ui| {
+                // The same bounds the start screen's slider and keys use — one owner for the range
+                // (`config::DIFFICULTY_RANGE`), or the two pages disagree about what a difficulty is.
+                let (least, most) = crate::config::DIFFICULTY_RANGE;
+                ui.add(
+                    egui::Slider::new(&mut self.draft.difficulty.scale, least..=most)
+                        .step_by(crate::config::DIFFICULTY_STEP)
+                        .fixed_decimals(2)
+                        .suffix(" x"),
+                );
+            });
+        }
+        if self.group == Group::Display {
+            row(ui, "Units", |ui| {
+                for (label, name) in [("metric", "metric"), ("imperial", "imperial")] {
+                    crate::ui::style::toggle_value(
+                        ui,
+                        &mut self.draft.ui.units,
+                        name.to_string(),
+                        label,
+                    );
+                }
+            });
+            row(ui, "Text size", |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.draft.ui.text_scale, 0.8..=3.0).fixed_decimals(2),
+                );
+            });
+            row(ui, "Compact HUD", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.ui.overlay_width)
+                        .range(260.0..=1600.0)
+                        .speed(2.0)
+                        .max_decimals(0),
+                );
+                ui.label("x");
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.ui.overlay_height)
+                        .range(96.0..=600.0)
+                        .speed(2.0)
+                        .max_decimals(0),
+                );
+            });
+        }
+        if self.group == Group::Gearing {
+            row(ui, "Start gear", |ui| {
+                ui.add(egui::Slider::new(
+                    &mut self.draft.shifting.default_gear,
+                    1..=24,
+                ));
+            });
+            row(ui, "Trainer's wheel", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.shifting.wheel_m)
+                        .range(0.0..=4.0)
+                        .speed(0.01)
+                        .max_decimals(2),
+                );
+                help(ui, "m per crank turn / gear ratio", scale);
+            });
+            row(ui, "Gear resistance", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.shifting.gear_resistance_pct)
+                        .range(0.0..=1.5)
+                        .speed(0.05)
+                        .max_decimals(2),
+                );
+                help(ui, "% gradient per gear (0 = off)", scale);
+            });
+            row(ui, "Your bike", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.shifting.bike_m)
+                        .range(0.0..=10.0)
+                        .speed(0.05)
+                        .max_decimals(2),
+                );
+                help(ui, "m per crank turn, 0 = no hint", scale);
+            });
+        }
+        if self.group == Group::Devices {
+            row(ui, "Scan", |ui| {
+                // A scan is the bounded, explicit operation a rider asked for — never a hum in the
+                // background, and never one running while a ride is being ridden. A device that is
+                // switched on while this page is open shows up on the next press.
+                if ui
+                    .add_enabled(self.scan.is_none(), egui::Button::new("scan"))
+                    .clicked()
+                {
+                    asked.start_scan = true;
+                }
+                match (&self.scan, &self.scan_note) {
+                    (Some(_), _) => {
+                        ui.spinner();
+                        help(ui, &format!("listening for {} s …", window), scale);
+                    }
+                    (None, Some(note)) => help(ui, note, scale),
+                    (None, None) => help(ui, "what can the radio see?", scale),
+                }
+            });
+            for listed in listed_devices(&self.found, &self.draft.devices.roles) {
+                let current = assigned_role(&self.draft.devices.roles, &listed.address);
+                // Two lines per device: the name over the row that assigns it, its address
+                // under it. The address is what a config holds and what a rider checks when a
+                // device is switched off — the name is what he recognises.
+                row(ui, &listed.name, |ui| {
+                    let offered = PURPOSES
+                        .iter()
+                        .filter(|(role, _)| listed.serves.contains(role) || current == Some(*role))
+                        .copied();
+                    let mut any = false;
+                    for (role, name) in offered {
+                        any = true;
+                        let chosen = current == Some(role);
+                        if crate::ui::style::toggle(ui, chosen, name).clicked() {
+                            // The purpose a device already has, pressed again, takes it away:
+                            // one control, and no second way of saying "none".
+                            asked.pick = Some((
+                                listed.address.clone(),
+                                if chosen { None } else { Some(role) },
+                            ));
+                        }
+                    }
+                    if !any {
+                        // Honest rather than tidy: a phone, a headset and the handlebar remote
+                        // all show up in a Bluetooth scan and none of them can do a job here.
+                        help(ui, "no purpose this app can use", scale);
+                    }
+                });
+                row(ui, "", |ui| {
+                    let mut said = listed.address.clone();
+                    if let Some(rssi) = listed.rssi {
+                        said.push_str(&format!("   {rssi} dBm"));
+                    }
+                    if !listed.in_range {
+                        said.push_str("   not in range");
+                    }
+                    help(ui, &said, scale);
+                });
+            }
+        }
+        if self.group == Group::Remote {
+            row(ui, "Shifter", |ui| {
+                // The rider's own hardware, named the way the *kernel* names it: a remote
+                // that is not a BLE peripheral (this one is a Classic-Bluetooth keyboard)
+                // arrives as an ordinary input device, and the event node (`event20`) moves
+                // with every reconnect while the name stays.
+                let chosen = self.draft.devices.shifter_name.clone();
+                egui::ComboBox::from_id_salt("devices-shifter")
+                    // Pinned, because the form's control column is a fixed width: a combo
+                    // that sizes itself to whatever its selected text happens to say makes
+                    // the row's geometry depend on the device's name.
+                    .width(250.0)
+                    .selected_text(if chosen.is_empty() {
+                        "(the Click pucks only)".to_string()
+                    } else {
+                        chosen.clone()
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.draft.devices.shifter_name,
+                            String::new(),
+                            "(none)",
+                        );
+                        for device in &self.input_devices {
+                            let label = match &device.event {
+                                Some(event) => format!("{}  -  {event}", device.name),
+                                None => device.name.clone(),
+                            };
+                            ui.selectable_value(
+                                &mut self.draft.devices.shifter_name,
+                                device.name.clone(),
+                                label,
+                            );
+                        }
+                    });
+                if ui.button("rescan").clicked() {
+                    self.input_devices = crate::input::read();
+                    self.refresh_shifter_state();
+                }
+            });
+            row(ui, "Ready?", |ui| {
+                // The one thing a rider cannot see otherwise: whether the device they
+                // picked is there, readable, and not held by something else. Without it,
+                // "the buttons do nothing" has three different causes and no symptom.
+                let state = &self.shifter_state.1;
+                let colour = if state.usable() {
+                    crate::ui::style::GREEN
+                } else if matches!(
+                    state,
+                    crate::input::Readiness::Off | crate::input::Readiness::Missing
+                ) {
+                    crate::ui::style::GREY
+                } else {
+                    crate::ui::style::FAULT
+                };
+                ui.label(RichText::new(state.text()).size(12.0 * scale).color(colour));
+            });
+            row(ui, "Its keys", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.devices.shifter_up_key)
+                        .range(0..=767)
+                        .speed(1.0),
+                );
+                ui.label("up /");
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.devices.shifter_down_key)
+                        .range(0..=767)
+                        .speed(1.0),
+                );
+                ui.label("down");
+            });
+            row(ui, "Learn the keys", |ui| {
+                if ui.button("learn up").clicked() {
+                    self.start_learn(LearnDirection::Up);
+                }
+                if ui.button("learn down").clicked() {
+                    self.start_learn(LearnDirection::Down);
+                }
+                help(ui, "then press that button", scale);
+            });
+            row(ui, "Exclusive", |ui| {
+                crate::ui::style::toggle_value(
+                    ui,
+                    &mut self.draft.devices.shifter_grab,
+                    false,
+                    "no",
+                );
+                crate::ui::style::toggle_value(
+                    ui,
+                    &mut self.draft.devices.shifter_grab,
+                    true,
+                    "yes",
+                );
+                help(ui, "so the desktop does not also see its keys", scale);
+            });
+            // Short on purpose: the form's control column is 404 px, and a help line
+            // that runs past it takes the whole page past the window's edge (measured:
+            // this sentence at full length reached x=1437 in a 1200 px window).
+            row(ui, "Buttons here", |ui| {
+                help(ui, "115/114 volume, 163/165 track; not BLE", scale);
+            });
+        }
+        if self.group == Group::Fan {
+            let count = self.draft.fan.curve.len();
+            row(ui, "Follow the watts", |ui| {
+                ui.checkbox(&mut self.draft.fan.enabled, "");
+                help(ui, "drive the fan assigned under Bluetooth devices", scale);
+            });
+            row(ui, "Damping", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.fan.hold_secs)
+                        .range(0.0..=60.0)
+                        .speed(0.5)
+                        .max_decimals(1),
+                );
+                help(
+                    ui,
+                    "seconds a level has to hold before the fan follows",
+                    scale,
+                );
+            });
+            row(ui, "When idle", |ui| {
+                ui.checkbox(&mut self.draft.fan.off_when_idle, "");
+                help(
+                    ui,
+                    "off before a ride, after one, and while nobody pedals",
+                    scale,
+                );
+            });
+            // One row per level, in the page's own shape — the watts that reach it and the speed
+            // it asks for. The highest level the watts have reached is the one the fan runs at,
+            // which is what makes a fan's strength a rider can plan.
+            row(ui, "Levels", |ui| {
+                if crate::ui::style::tip(
+                    ui.button("+ level"),
+                    "one step higher, keeping the speed",
+                    crate::ui::style::TIP_PT * scale,
+                )
+                .clicked()
+                {
+                    asked.add_level = true;
+                }
+                help(ui, "watts to speed; the highest level reached wins", scale);
+            });
+            for (index, level) in self.draft.fan.curve.iter_mut().enumerate() {
+                let label = format!("Level {}", index + 1);
+                row(ui, &label, |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut level[0])
+                            .range(0.0..=2000.0)
+                            .speed(5.0)
+                            .max_decimals(0),
+                    );
+                    help(ui, "W at", scale);
+                    ui.add(
+                        egui::DragValue::new(&mut level[1])
+                            .range(1.0..=100.0)
+                            .speed(1.0)
+                            .max_decimals(0),
+                    );
+                    help(ui, "%", scale);
+                    // The last level is not droppable: a fan with no level never runs, and that is
+                    // what the switch at the top of this group is for.
+                    if crate::ui::style::tip(
+                        ui.add_enabled(count > 1, egui::Button::new("-")),
+                        "drop this level",
+                        crate::ui::style::TIP_PT * scale,
+                    )
+                    .clicked()
+                    {
+                        asked.drop_level = Some(index);
+                    }
+                });
+            }
+        }
+        if self.group == Group::Strava {
+            // What the group shows before its rows are drawn: the two things a rider cannot enter
+            // here. The client id belongs in the config file (and the secret *must* stay there — a
+            // value that reaches a screen has been shown), and the state of the token is the app's.
+            let app = self.draft.strava.client_id.trim().to_string();
+            let app_line = if app.is_empty() {
+                "none yet - see [strava] in the config file".to_string()
+            } else {
+                format!("{app} (the secret stays in the config file)")
+            };
+            let connection_line = self.strava.describe();
+            row(ui, "Upload", |ui| {
+                crate::ui::style::toggle_value(ui, &mut self.draft.strava.enabled, false, "off");
+                crate::ui::style::toggle_value(ui, &mut self.draft.strava.enabled, true, "on");
+                help(ui, "offer the API upload square in the ride list", scale);
+            });
+            row(ui, "Application", |ui| {
+                help(ui, &app_line, scale);
+            });
+            row(ui, "Connection", |ui| {
+                help(ui, &connection_line, scale);
+            });
+        }
+        if self.group == Group::Routes {
+            // The library is a **directory**, so what a rider wants from this group is a way to
+            // put files into it and how many are in it — not a path to type. The directory is
+            // chosen in the desktop's own dialog when the button is pressed (see
+            // [`crate::pick`]), which is why there is no field for it any more.
+            row(ui, "Library", |ui| {
+                help(
+                    ui,
+                    &format!(
+                        "{}{}",
+                        match self.library_count {
+                            0 => "no routes yet".to_string(),
+                            1 => "1 route".to_string(),
+                            many => format!("{many} routes"),
+                        },
+                        if self.portal {
+                            ""
+                        } else {
+                            " - this desktop has no file dialog to import with"
+                        }
+                    ),
+                    scale,
+                );
+                if crate::ui::style::shortcut(
+                    crate::ui::style::plain_with_icon(
+                        ui,
+                        crate::ui::icons::IMPORT,
+                        "Import routes",
+                    ),
+                    "i",
+                    scale,
+                )
+                .clicked()
+                {
+                    asked.action = SettingsAction::Import;
+                }
+                // The way back for a route that came with the app and was deleted: the eight live in
+                // the binary, so the page can be told to put the missing ones back.
+                if crate::ui::style::plain_with_icon(
+                    ui,
+                    crate::ui::icons::RESTORE,
+                    "Restore the shipped routes",
+                )
+                .clicked()
+                {
+                    asked.action = SettingsAction::Restore;
+                }
+            });
+        }
+        if self.group == Group::Mqtt {
+            row(ui, "Publish", |ui| {
+                crate::ui::style::toggle_value(ui, &mut self.draft.mqtt.enabled, false, "off");
+                crate::ui::style::toggle_value(ui, &mut self.draft.mqtt.enabled, true, "on");
+                help(ui, "every value also goes to the broker below", scale);
+            });
+            row(ui, "Broker", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.draft.mqtt.broker)
+                        .margin(crate::ui::style::field_margin(ui))
+                        .desired_width(220.0)
+                        .hint_text("192.168.1.10"),
+                );
+                help(ui, "name or address, without a protocol", scale);
+            });
+            row(ui, "Port", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.mqtt.port)
+                        .range(1..=65535)
+                        .speed(1.0),
+                );
+            });
+            row(ui, "Base topic", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.draft.mqtt.base_topic)
+                        .margin(crate::ui::style::field_margin(ui))
+                        .desired_width(180.0),
+                );
+            });
+            row(ui, "Every", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.mqtt.interval_s)
+                        .range(0.2..=60.0)
+                        .speed(0.1)
+                        .max_decimals(1)
+                        .suffix(" s"),
+                );
+                help(
+                    ui,
+                    "between two state messages; a change goes at once",
+                    scale,
+                );
+            });
+            // The credentials are the one thing this page does not offer. They are written into
+            // the file by hand, and a password typed into a form is a password that ends up in a
+            // screenshot, a log line or a commit. Saying so on the page is part of the feature:
+            // a form that is silently missing a field reads as an unfinished form.
+            row(ui, "Credentials", |ui| {
+                help(
+                    ui,
+                    "username and password stay in config.toml, written by hand",
+                    scale,
+                );
+            });
+        }
     }
 }
 
@@ -1356,24 +1495,23 @@ fn foot(ui: &mut Ui, scale: f32, note: Option<&str>) -> (bool, bool) {
     let mut save = false;
     let mut back = false;
     ui.horizontal(|ui| {
-        // The page's own action on the left, where the eye starts reading and where the home screen keeps
-        // its ride; the way out at the right end — the same two ends as
-        // on the home screen ("auf der Config-Seite die buttons auch links und rechts aufteilen"). In a
-        // right-to-left layout the first widget is the rightmost, so the way out goes in first.
-        save = crate::ui::style::shortcut(
-            crate::ui::style::action_button_with_icon(
-                ui,
-                true,
-                crate::ui::icons::SAVE,
-                "Save",
-                scale,
-            ),
-            "s",
-            scale,
-        )
-        .clicked();
+        // The way out on the left, the page's own action at the right end — the two ends swapped
+        // ("Save und Back tauschen"), which is where the home screen keeps them too: leaving is what a
+        // rider reaches for first, and what writes the file stands where the hand lands after the form.
+        back = crate::ui::style::back_button(ui, "esc", scale);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            back = crate::ui::style::back_button(ui, "esc", scale);
+            save = crate::ui::style::shortcut(
+                crate::ui::style::action_button_with_icon(
+                    ui,
+                    true,
+                    crate::ui::icons::SAVE,
+                    "Save",
+                    scale,
+                ),
+                "s",
+                scale,
+            )
+            .clicked();
         });
     });
     ui.add_space(4.0);
@@ -1540,16 +1678,66 @@ fn section(ui: &mut Ui, title: &str, scale: f32) {
 }
 
 /// The form's geometry. The label column, the gap and the control column make up a block of a *known*
-/// width, because a centred block cannot be built out of an unknown one — an `egui::Grid` sizes itself
-/// to its widest cell, and a row is placed by its own label column here instead.
+/// width, because a block of aligned rows cannot be built out of an unknown one — an `egui::Grid` sizes
+/// itself to its widest cell, and a row is placed by its own label column here instead.
 const FORM_LABEL_W: f32 = 220.0;
 const FORM_GAP: f32 = 16.0;
+/// The widest the control column gets: the form asks for this much and no more, so a wide window gives the
+/// space to the air beside it rather than stretching a slider across it.
 const FORM_CONTROL_W: f32 = 404.0;
-const FORM_W: f32 = FORM_LABEL_W + FORM_GAP + FORM_CONTROL_W;
 /// How wide a slider may get: the control column minus the room its own value box needs.
 const FORM_SLIDER_W: f32 = 300.0;
 /// The air between two rows.
 const ROW_GAP: f32 = 6.0;
+/// The menu's own column on the left: the groups of the page, one picked at a time.
+const MENU_W: f32 = 240.0;
+/// The air between the menu and the form that belongs to the group it picked.
+const MENU_GAP: f32 = 28.0;
+/// The air between two menu items: more than egui's own spacing for two controls of one column, because each
+/// item is a **group of the page** rather than a chip beside its sibling ("zwischen den Menüpunkten mehr
+/// Abstand").
+const MENU_ITEM_GAP: f32 = 9.0;
+/// The narrowest the control column may get: a slider, its value box and the hint beside it need this much
+/// before they start running into each other.
+const FORM_CONTROL_MIN: f32 = 200.0;
+/// What an egui slider asks for on the right of its rail at the style's own size (its value box and the air
+/// around it): the rail gets what the control column leaves.
+const VALUE_BOX_W: f32 = 90.0;
+
+/// The control column of a form laid out in `room` points: as wide as the form asks for
+/// ([`FORM_CONTROL_W`]), and what is left of the room when there is less — a slider that runs past the
+/// window is a control nobody can read.
+fn control_column(room: f32) -> f32 {
+    (room - FORM_LABEL_W - FORM_GAP).clamp(FORM_CONTROL_MIN, FORM_CONTROL_W)
+}
+
+/// The menu of the page's groups, on the left of the form.
+///
+/// One item per group, in the app's own **chosen** look — the plate and the amber of a switch
+/// ([`crate::ui::style::toggle_sized`]) — so the thing a rider picked reads the same here as a chip on the
+/// home screen. The arrow keys move the pick as well (see the page's body), and the picked item says so in
+/// its tooltip: a menu of ten is the one control of this page a rider reaches without knowing where it is.
+fn menu(ui: &mut Ui, picked: &mut Group, scale: f32) {
+    ui.vertical(|ui| {
+        for group in Group::ALL {
+            let chosen = *picked == group;
+            let item = crate::ui::style::toggle_sized(ui, chosen, group.title(), MENU_W);
+            let item = if chosen {
+                crate::ui::style::tip(
+                    item,
+                    "up / down walks the groups",
+                    crate::ui::style::TIP_PT * scale,
+                )
+            } else {
+                item
+            };
+            if item.clicked() {
+                *picked = group;
+            }
+            ui.add_space(MENU_ITEM_GAP * scale);
+        }
+    });
+}
 
 /// One line of the form: the label right-aligned in its own fixed column, then the control.
 fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
@@ -1734,19 +1922,19 @@ mod tests {
         );
     }
 
-    /// The page's foot is split the way the home screen's is — "auf der Config-Seite die buttons auch
-    /// links und rechts aufteilen": what the page itself does (*Save*) on the left, and what belongs to the
-    /// library or to leaving (*Import routes*, *Back*) at the right end. Read off the drawn text, so a
-    /// button that wanders back to the left fails here.
+    /// The page's foot is split — "Save und Back tauschen": the way out (*Back*) on the left and what the
+    /// page itself does (*Save*) at the right end, the two ends the home screen keeps them at too. Read
+    /// off the drawn text, so a button that wanders back to the other end fails here.
     #[test]
     fn the_foot_is_split_left_and_right() {
         let (config, path) = scratch("foot-split");
         let mut page = SettingsScreen::new(&config, &path);
+        // The *Routes* group is the one the import button lives in: the page shows one group at a time, and
+        // this test is about what stands in the strip under it.
+        page.group = Group::Routes;
         let ctx = crate::ui::style::headless_context();
         let width = 1200.0;
-        // Tall enough that the whole form is drawn: the *Routes* group sits far down the page, and what is
-        // below the fold in a scrolling form is not drawn at all.
-        let height = 4000.0;
+        let height = 1400.0;
         let mut frame = || {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -1782,14 +1970,14 @@ mod tests {
         };
         let foot_line = height * 0.95;
         assert!(
-            drawn("Save").0 < width * 0.3,
-            "Save is the page's own action, on the left: {}",
-            drawn("Save").0
+            drawn("Back").0 < width * 0.3,
+            "Back is the way out, on the left: {}",
+            drawn("Back").0
         );
         assert!(
-            drawn("Back").0 > width * 0.6,
-            "and the way out at the right end, as on the home screen: {}",
-            drawn("Back").0
+            drawn("Save").0 > width * 0.6,
+            "and the page's own action at the right end, as on the home screen: {}",
+            drawn("Save").0
         );
         assert!(
             drawn("Save").1 > foot_line,
@@ -1825,6 +2013,7 @@ mod tests {
         assert_eq!(page.library_count, 0, "a fresh library holds nothing");
         page.portal = true;
         page.library_count = 47;
+        page.group = Group::Routes;
 
         let ctx = crate::ui::style::headless_context();
         // The page is passed in rather than captured, so the test can go on touching it between frames.
@@ -1834,8 +2023,8 @@ mod tests {
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::pos2(0.0, 0.0),
-                        // Tall on purpose: the form scrolls, and a group below the fold is not drawn at all.
-                        egui::vec2(1200.0, 4000.0),
+                        // Tall on purpose: the form scrolls, and a row below the fold is not drawn at all.
+                        egui::vec2(1200.0, 1400.0),
                     )),
                     events,
                     ..Default::default()
@@ -1932,13 +2121,14 @@ mod tests {
         );
     }
 
-    /// The form is centred on the page and its labels are right-aligned against the control column —
-    /// the two things asked for by eye ("die Labels/Werte mittig zur Seite platzieren"). Both are
-    /// geometry, so both are checkable: every label ends on the same line, and the block travels with
-    /// the window instead of hugging its left edge.
+    /// The labels share **one column**, right-aligned against the control column — the thing asked for by
+    /// eye ("die Labels/Werte mittig zur Seite platzieren") — and the form stands **beside the menu** now
+    /// rather than in the middle of the page, so what a wider window buys is a wider control column (up to
+    /// what the form asks for), not more air on the left.
     #[test]
-    fn the_form_is_centred_and_its_labels_are_right_aligned() {
-        fn right_edges(width: f32) -> (f32, f32) {
+    fn the_labels_share_one_column_beside_the_menu() {
+        /// The x the label column ends at, the x the form's widest line ends at, and where the menu is.
+        fn edges(width: f32) -> (f32, f32, f32) {
             let (config, path) = scratch(&format!("form-{width:.0}"));
             let mut page = SettingsScreen::new(&config, &path);
             let ctx = crate::ui::style::headless_context();
@@ -1955,31 +2145,62 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
-            let right = |wanted: &str| -> f32 {
-                output
-                    .shapes
+            let lines: Vec<(&str, f32, f32)> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some((
+                        text.galley.text(),
+                        text.pos.x,
+                        text.pos.x + text.galley.size().x,
+                    )),
+                    _ => None,
+                })
+                .collect();
+            let drawn = |wanted: &str| -> &(&str, f32, f32) {
+                lines
                     .iter()
-                    .find_map(|clipped| match &clipped.shape {
-                        egui::Shape::Text(text) if text.galley.text() == wanted => {
-                            Some(text.pos.x + text.galley.size().x)
-                        }
-                        _ => None,
-                    })
+                    .find(|(text, _, _)| *text == wanted)
                     .unwrap_or_else(|| panic!("{wanted} was not drawn"))
             };
-            (right("Bike"), right("Rolling resistance"))
+            let menu = crate::ui::style::PAGE_PAD + MENU_W;
+            let wide = lines
+                .iter()
+                .filter(|(_, left, _)| *left > menu)
+                .fold(f32::NEG_INFINITY, |all, (_, _, right)| all.max(*right));
+            // The group's heading, told from the menu's own item by standing right of the menu — and it starts
+            // where the **options** start: the label column's right edge and the row's gap.
+            let heading = lines
+                .iter()
+                .find(|(text, left, _)| *text == "RIDER" && *left > menu)
+                .unwrap_or_else(|| panic!("the heading over the form was not drawn: {lines:?}"))
+                .1;
+            let expected = drawn("Bike").2 + FORM_GAP;
+            assert!(
+                (heading - expected).abs() < 2.0,
+                "the heading starts over the options, not over the labels: {heading:.1} vs {expected:.1}"
+            );
+            (drawn("Bike").2, drawn("Brakes at").2, wide)
         }
 
-        let (narrow_bike, narrow_rolling) = right_edges(1200.0);
-        let (wide_bike, _) = right_edges(1600.0);
+        let (narrow_bike, narrow_brakes, narrow_wide) = edges(700.0);
+        let (wide_bike, wide_brakes, wide_wide) = edges(1200.0);
 
         assert!(
-            (narrow_bike - narrow_rolling).abs() < 1.5,
-            "one label column: 'Bike' ends at {narrow_bike:.1}, 'Rolling resistance' at {narrow_rolling:.1}"
+            (narrow_bike - narrow_brakes).abs() < 1.5,
+            "one label column: 'Bike' ends at {narrow_bike:.1}, 'Brakes at' at {narrow_brakes:.1}"
         );
         assert!(
-            (wide_bike - narrow_bike - 200.0).abs() < 8.0,
-            "the block is centred, so a window 400 px wider moves it 200 px: {narrow_bike:.1} -> {wide_bike:.1}"
+            (wide_bike - wide_brakes).abs() < 1.5,
+            "one label column in a wide window too: {wide_bike:.1} vs {wide_brakes:.1}"
+        );
+        assert!(
+            (wide_bike - narrow_bike).abs() < 1.5,
+            "and it stands beside the menu whatever the window does: {narrow_bike:.1} -> {wide_bike:.1}"
+        );
+        assert!(
+            wide_wide - narrow_wide > 150.0,
+            "the control column takes the room a wider window gives it: {narrow_wide:.1} -> {wide_wide:.1}"
         );
     }
 
@@ -1991,45 +2212,60 @@ mod tests {
         let (config, path) = scratch("form-help");
         let mut page = SettingsScreen::new(&config, &path);
         let ctx = crate::ui::style::headless_context();
-        // Tall enough to have the whole form drawn: the page scrolls, so a field below the window is not
-        // painted at all — and this test reads two of the lowest notes on the page.
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::pos2(0.0, 0.0),
-                    egui::vec2(1200.0, 1400.0),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                let _ = page.ui(ui);
-            },
-        );
-        output.textures_delta.clear();
-
-        let centre_y = |wanted: &str| -> f32 {
-            output
-                .shapes
-                .iter()
-                .find_map(|clipped| match &clipped.shape {
-                    egui::Shape::Text(text) if text.galley.text() == wanted => {
-                        Some(text.pos.y + text.galley.size().y / 2.0)
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("{wanted} was not drawn"))
-        };
-
-        for (label, text) in [
-            ("Max HR", "0 = from the birth date"),
-            ("Trainer's wheel", "m per crank turn / gear ratio"),
-            ("Your bike", "m per crank turn, 0 = no hint"),
-        ] {
-            let (field, note) = (centre_y(label), centre_y(text));
-            assert!(
-                (field - note).abs() < 8.0,
-                "'{text}' is not on the line of '{label}': {note:.1} vs {field:.1}"
+        let frame = |page: &mut SettingsScreen| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(1200.0, 1400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = page.ui(ui);
+                },
             );
+            output.textures_delta.clear();
+            output
+        };
+        let _ = frame(&mut page);
+
+        // Two groups hold the rows this is about: the page shows one at a time.
+        for (group, rows) in [
+            (
+                Group::Rider,
+                [("Max HR", "0 = from the birth date")].as_slice(),
+            ),
+            (
+                Group::Gearing,
+                [
+                    ("Trainer's wheel", "m per crank turn / gear ratio"),
+                    ("Your bike", "m per crank turn, 0 = no hint"),
+                ]
+                .as_slice(),
+            ),
+        ] {
+            page.group = group;
+            let output = frame(&mut page);
+            let centre_y = |wanted: &str| -> f32 {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::Shape::Text(text) if text.galley.text() == wanted => {
+                            Some(text.pos.y + text.galley.size().y / 2.0)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{wanted} was not drawn in {}", group.title()))
+            };
+            for (label, text) in rows {
+                let (field, note) = (centre_y(label), centre_y(text));
+                assert!(
+                    (field - note).abs() < 8.0,
+                    "'{text}' is not on the line of '{label}': {note:.1} vs {field:.1}"
+                );
+            }
         }
     }
 
@@ -2041,24 +2277,31 @@ mod tests {
         let (config, path) = scratch("form-fields");
         let mut page = SettingsScreen::new(&config, &path);
         let ctx = crate::ui::style::headless_context();
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::pos2(0.0, 0.0),
-                    egui::vec2(1200.0, 4000.0),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                let _ = page.ui(ui);
-            },
-        );
-        output.textures_delta.clear();
+        let frame = |page: &mut SettingsScreen| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(1200.0, 1400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = page.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let _ = frame(&mut page);
 
         let control = crate::ui::style::ROOT_PT * crate::ui::style::CONTROL_HEIGHT_EM;
-        // Two fields out of the form, told apart by their own widths: 150 px for the birth date, 220 for
-        // the broker. The fill says it is a field and not the outlined button of the same width.
-        for width in [150.0, 220.0] {
+        // Two fields out of the form, told apart by their own widths: 150 px for the birth date (the *Rider*
+        // group) and 220 for the broker (the *MQTT* group). The fill says it is a field and not the outlined
+        // button of the same width.
+        for (group, width) in [(Group::Rider, 150.0), (Group::Mqtt, 220.0)] {
+            page.group = group;
+            let output = frame(&mut page);
             let height = output
                 .shapes
                 .iter()
@@ -2071,7 +2314,9 @@ mod tests {
                     }
                     _ => None,
                 })
-                .unwrap_or_else(|| panic!("no field {width} px wide was drawn"));
+                .unwrap_or_else(|| {
+                    panic!("no field {width} px wide was drawn in {}", group.title())
+                });
             assert!(
                 (height - control).abs() < 2.0,
                 "the {width} px field is {height:.1} tall, the controls beside it are {control:.1}"
@@ -2152,6 +2397,12 @@ mod tests {
     #[test]
     fn the_strava_group_reports_the_application_and_the_connection() {
         let (config, path) = scratch("strava-group");
+        // The page shows one group at a time, and this test is about the *Strava* one.
+        let opened = |config: &Config| {
+            let mut page = SettingsScreen::new(config, &path);
+            page.group = Group::Strava;
+            page
+        };
         let token = crate::strava::token_path(&config.data_dir());
 
         let ctx = crate::ui::style::headless_context();
@@ -2183,7 +2434,7 @@ mod tests {
         };
 
         // Nothing registered yet: the group says so, and names where the two values go.
-        let mut page = SettingsScreen::new(&config, &path);
+        let mut page = opened(&config);
         let drawn = texts(&frame(&mut page));
         for label in ["STRAVA", "Upload", "Application", "Connection"] {
             assert!(drawn.iter().any(|line| line == label), "{label}: {drawn:?}");
@@ -2205,7 +2456,7 @@ mod tests {
         let mut registered = config.clone();
         registered.strava.client_id = "123456".into();
         registered.strava.client_secret = "not-a-secret-in-a-test".into();
-        let mut page = SettingsScreen::new(&registered, &path);
+        let mut page = opened(&registered);
         let drawn = texts(&frame(&mut page));
         assert!(
             drawn
@@ -2234,7 +2485,7 @@ mod tests {
             scope: crate::strava::SCOPE.into(),
         };
         crate::strava::save_tokens(&token, &token_written).expect("write the token");
-        let mut page = SettingsScreen::new(&registered, &path);
+        let mut page = opened(&registered);
         assert_eq!(
             page.strava,
             crate::strava::connection(&client),
@@ -2253,7 +2504,7 @@ mod tests {
         }
 
         // The group's one decision is the page's to write, and only when it changed.
-        let mut page = SettingsScreen::new(&registered, &path);
+        let mut page = opened(&registered);
         assert!(
             page.changed().is_empty(),
             "an untouched page writes nothing"
@@ -2266,55 +2517,80 @@ mod tests {
         );
     }
 
-    /// The group labels are white ("die Gruppen-labels ... in weiss"): they are the page's structure,
-    /// not another field label, and in the weak grey they read as one.
+    /// The group's heading is white ("die Gruppen-labels ... in weiss"): it is the page's structure, not
+    /// another field label, and in the weak grey it reads as one. Every group, since the page shows one at a
+    /// time — and the menu beside it names **all ten** whichever one that is, which is what makes the others
+    /// reachable at all.
     #[test]
     fn the_group_labels_are_white() {
         let (config, path) = scratch("form-sections");
         let mut page = SettingsScreen::new(&config, &path);
         let ctx = crate::ui::style::headless_context();
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::pos2(0.0, 0.0),
-                    // Far taller than the page, and on purpose: the form scrolls, and a group
-                    // below the fold is not drawn *at all*, so a frame that is merely tall enough
-                    // today turns every new section into a failure of this test rather than of
-                    // what it checks. (That has happened three times while this page grew.)
-                    egui::vec2(1200.0, 4000.0),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                let _ = page.ui(ui);
-            },
-        );
-        output.textures_delta.clear();
+        let frame = |page: &mut SettingsScreen| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        // Taller than the tallest group, so nothing this test looks for is below the fold.
+                        egui::vec2(1200.0, 1400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = page.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let mut latest = frame(&mut page);
 
-        for title in [
-            "RIDER",
-            "WHAT THE RIDE COSTS",
-            "DISPLAY",
-            "GEARING",
-            "BLUETOOTH DEVICES",
-            "HANDLEBAR REMOTE",
-            "ROUTES",
-            "MQTT (HOME ASSISTANT)",
-        ] {
-            let colour = output
+        for group in Group::ALL {
+            page.group = group;
+            let output = frame(&mut page);
+            let title = group.title();
+            // The heading is told from the menu's own item by where it was drawn: the menu is one column on
+            // the left, and the heading is the same words over the form.
+            let heading = output
                 .shapes
                 .iter()
-                .find_map(|clipped| match &clipped.shape {
-                    egui::Shape::Text(text) if text.galley.text() == title => {
-                        Some(text.galley.job.sections[0].format.color)
-                    }
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == title => Some(text),
                     _ => None,
                 })
+                .max_by(|a, b| a.pos.x.partial_cmp(&b.pos.x).unwrap())
                 .unwrap_or_else(|| panic!("{title} was not drawn"));
+            let colour = heading.galley.job.sections[0].format.color;
             assert_eq!(
                 colour,
                 egui::Color32::WHITE,
                 "'{title}' is drawn in {colour:?}"
+            );
+            assert!(
+                heading.pos.x > crate::ui::style::PAGE_PAD + MENU_W,
+                "'{title}' is the heading over the form, not the menu's own item: at {}",
+                heading.pos.x
+            );
+            latest = output;
+        }
+
+        // The menu, with the last group on show: every group is named there.
+        let output = latest;
+        let menu: Vec<&str> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.pos.x < crate::ui::style::PAGE_PAD + MENU_W => {
+                    Some(text.galley.text())
+                }
+                _ => None,
+            })
+            .collect();
+        for group in Group::ALL {
+            assert!(
+                menu.contains(&group.title()),
+                "the menu does not name {}: {menu:?}",
+                group.title()
             );
         }
     }
@@ -2991,12 +3267,13 @@ mod tests {
             ..Default::default()
         });
         page.scan_note = Some("1 device in range".to_string());
+        page.group = Group::Devices;
         let ctx = crate::ui::style::headless_context();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::pos2(0.0, 0.0),
-                    egui::vec2(1200.0, 4000.0),
+                    egui::vec2(1200.0, 1400.0),
                 )),
                 ..Default::default()
             },
@@ -3049,6 +3326,281 @@ mod tests {
                 .iter()
                 .any(|text| text.contains("no purpose this app can use")),
             "a device the app cannot speak to has to say so: {texts:?}"
+        );
+    }
+
+    /// The form keeps the page's own inset from the **scroll bar**. It is the one page of the app that
+    /// scrolls a whole form, and the bar is painted over the scroll area's own right edge — so a form laid
+    /// out across the whole area ends on the bar, and its longest hints are drawn *under* it ("damit
+    /// Optionen nicht direkt an der Scrollbar kleben"). Read off the drawn shapes and the clip they were
+    /// drawn under: nothing of the form may reach the strip the bar stands in, not even a clipped edge.
+    #[test]
+    fn the_form_keeps_the_page_inset_from_the_scroll_bar() {
+        let (config, path) = scratch("scroll-inset");
+        let mut page = SettingsScreen::new(&config, &path);
+        let ctx = crate::ui::style::headless_context();
+        let width = 900.0;
+        let height = 1400.0;
+        let mut frame = || {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(width, height),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = page.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        // The strip is a panel, so it settles on the frame after it first appears.
+        let _ = frame();
+        let _ = frame();
+        let output = frame();
+
+        // The two lines that bound the scroll area: the page's own header above it (which is not part of the
+        // form) and the foot's line below it. The strip under it is a panel of its own and keeps the same
+        // inset through the page's padding.
+        let at = |label: &str| -> f32 {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos.y),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{label} was not drawn"))
+        };
+        let (head, foot) = (at("Settings"), at("Save"));
+        let line = width - crate::ui::style::PAGE_PAD;
+
+        let mut lines = 0;
+        let mut wraps = 0;
+        for clipped in &output.shapes {
+            let egui::Shape::Text(text) = &clipped.shape else {
+                continue;
+            };
+            if !(text.pos.y > head && text.pos.y < foot) {
+                continue;
+            }
+            let painted = (text.pos.x + text.galley.size().x).min(clipped.clip_rect.max.x);
+            assert!(
+                painted <= line + 0.5,
+                "{:?} reaches {painted}, and the bar stands from {line} on",
+                text.galley.text()
+            );
+            if text.galley.rows.len() > 1 {
+                wraps += 1;
+            }
+            lines += 1;
+        }
+        assert!(lines > 20, "the form was drawn: {lines} lines");
+        assert!(
+            wraps > 0,
+            "a hint that is longer than its room wraps in it instead of running at the bar: {wraps}"
+        );
+    }
+
+    /// The page **scrolls**: a group can be taller than the window (a scan that found a dozen devices), and
+    /// nothing about the layout above may cost it that — a clip rect belongs to the content and would travel
+    /// with it, which is a page whose lower half cannot be reached at all. Read off the drawn lines: the
+    /// wheel carries them up.
+    #[test]
+    fn the_form_scrolls_rather_than_being_cut_at_the_window() {
+        let (config, path) = scratch("scrolls");
+        let mut page = SettingsScreen::new(&config, &path);
+        // An group that is taller than the window: a scan that found a dozen devices.
+        page.group = Group::Devices;
+        for index in 0..12 {
+            page.found.push(crate::ble::DeviceInfo {
+                name: format!("Device {index:02}"),
+                address: format!("AA:BB:CC:DD:EE:{index:02X}"),
+                rssi: Some(-60 - index),
+                advertises_hrs: true,
+                ..Default::default()
+            });
+        }
+        let ctx = crate::ui::style::headless_context();
+        let (width, height) = (900.0, 700.0);
+        let frame = |page: &mut SettingsScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(width, height),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = page.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        // The strip is a panel, so it settles on the frame after it first appears.
+        let _ = frame(&mut page, vec![]);
+        let _ = frame(&mut page, vec![]);
+        let before = frame(&mut page, vec![]);
+        // Every line the page drew, by its words: egui culls what is out of sight, so a line that is drawn
+        // in **both** frames is the one the move can be read off.
+        let lines_of = |output: &egui::FullOutput| -> std::collections::BTreeMap<String, f32> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some((text.galley.text().to_string(), text.pos.y)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let still = |output: &egui::FullOutput| -> f32 {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.pos.y),
+                    _ => None,
+                })
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        // A ride's own rows go far below a 700 pt window: what is down there has to be reachable.
+        let bottom = height - crate::ui::style::PAGE_PAD;
+        assert!(
+            still(&before) > bottom,
+            "the form reaches past the window on purpose: it ends at {}",
+            still(&before)
+        );
+        let seen = lines_of(&before);
+
+        // The wheel over the form: down, then the frames egui smooths the move over.
+        let mut events = vec![egui::Event::PointerMoved(egui::pos2(
+            width / 2.0,
+            height / 2.0,
+        ))];
+        events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -400.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::default(),
+        });
+        let mut after = frame(&mut page, events);
+        for _ in 0..4 {
+            after = frame(&mut page, vec![]);
+        }
+        let after = lines_of(&after);
+        let moved = seen
+            .iter()
+            .filter_map(|(label, was)| after.get(label).map(|now| was - now))
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            moved > 100.0,
+            "the wheel carries the form up: the deepest line that stayed in sight moved {moved}"
+        );
+    }
+    /// The menu **picks the group**, and the form under it shows *only* that one — a click on an item, and the
+    /// arrow keys, which is the pair a rider has (the page's own keys are `s` and `esc`, and the groups are the
+    /// one thing here that is not a field).
+    #[test]
+    fn the_menu_picks_the_group_and_the_page_shows_only_it() {
+        let (config, path) = scratch("menu-picks");
+        let mut page = SettingsScreen::new(&config, &path);
+        let ctx = crate::ui::style::headless_context();
+        let frame = |page: &mut SettingsScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(1200.0, 1000.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = page.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let says = |output: &egui::FullOutput, needle: &str| -> bool {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text() == needle,
+                _ => false,
+            })
+        };
+        let key = |key: egui::Key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+
+        // It opens on the *Rider* group: the menu marks it, and only its rows are drawn.
+        let _ = frame(&mut page, vec![]);
+        let output = frame(&mut page, vec![]);
+        assert!(says(&output, "Weight"), "the first group is on show");
+        assert!(!says(&output, "Start gear"), "and no other one is");
+
+        // A click on the menu's *Gearing* item.
+        let at = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "GEARING" => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("the menu names every group");
+        let click = |pressed| {
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let _ = frame(&mut page, vec![egui::Event::PointerMoved(at)]);
+        let _ = frame(&mut page, click(true));
+        let _ = frame(&mut page, click(false));
+        let output = frame(&mut page, vec![]);
+        assert_eq!(page.group, Group::Gearing, "the click picks the group");
+        assert!(
+            says(&output, "Start gear"),
+            "and its rows are the ones on show"
+        );
+        assert!(!says(&output, "Weight"), "and the ones before are gone");
+
+        // The arrow keys walk the groups, and stop at the ends.
+        let _ = frame(&mut page, key(egui::Key::ArrowDown));
+        assert_eq!(page.group, Group::Devices, "down is the next group");
+        let _ = frame(&mut page, key(egui::Key::ArrowUp));
+        let _ = frame(&mut page, key(egui::Key::ArrowUp));
+        assert_eq!(page.group, Group::Display, "up walks back");
+        for _ in 0..12 {
+            let _ = frame(&mut page, key(egui::Key::ArrowUp));
+        }
+        assert_eq!(
+            page.group,
+            Group::Rider,
+            "and the first group is where it stops"
+        );
+        for _ in 0..12 {
+            let _ = frame(&mut page, key(egui::Key::ArrowDown));
+        }
+        assert_eq!(
+            page.group,
+            Group::Mqtt,
+            "and the last one, where the wheel ends too"
         );
     }
 }

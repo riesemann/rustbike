@@ -2075,52 +2075,59 @@ impl StartScreen {
                     // die dazugehörigen Info-Anzeigen) in die rechte Spalte unter die Geräte-Infos").
                     // The foot keeps what belongs to the *page* — the ride it starts, the settings, the
                     // way out, and the line about the last answer.
+                    // The way out of the app and the page this screen edits its own constants on stand at
+                    // the **left** end of the strip, and the ride itself at the right — where the eye
+                    // arrives after reading the form ("Quit | Config ..... Start ride"). Reading left to
+                    // right, which is the order a rider acts in here: nothing to quit with first, the
+                    // settings beside it, and the ride the page is about at the far end. The two of the
+                    // app keep [`FOOT_GAP_PT`] between them, so the way out is not read as part of the
+                    // settings page beside it.
+                    quit = crate::ui::style::shortcut(
+                        crate::ui::style::button_with_icon(
+                            ui,
+                            crate::ui::style::Variant::Outline,
+                            crate::ui::icons::QUIT,
+                            "Quit",
+                            CONTROL_PT * scale,
+                        ),
+                        "esc",
+                        scale,
+                    )
+                    .clicked();
+                    ui.add_space(FOOT_GAP_PT * scale);
+                    config = crate::ui::style::shortcut(
+                        crate::ui::style::button_with_icon(
+                            ui,
+                            crate::ui::style::Variant::Outline,
+                            crate::ui::icons::CONFIG,
+                            "Config",
+                            CONTROL_PT * scale,
+                        ),
+                        "c",
+                        scale,
+                    )
+                    .clicked();
+                    // The ride itself is pinned to the **right** end: a right-to-left layout puts the
+                    // first widget it is given there.
                     if hardware == Some(true) {
-                        // The one amber button of the screen, and it waits until a route is picked too: a
-                        // ride that begins because a highlight was on a row is a ride nobody chose.
-                        start = crate::ui::style::shortcut(
-                            crate::ui::style::action_button_with_icon(
-                                ui,
-                                can_start,
-                                crate::ui::icons::RIDE,
-                                "Start ride",
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            // The one amber button of the screen, and it waits until a route is picked
+                            // too: a ride that begins because a highlight was on a row is a ride nobody
+                            // chose.
+                            start = crate::ui::style::shortcut(
+                                crate::ui::style::action_button_with_icon(
+                                    ui,
+                                    can_start,
+                                    crate::ui::icons::RIDE,
+                                    "Start ride",
+                                    scale,
+                                ),
+                                "Enter",
                                 scale,
-                            ),
-                            "Enter",
-                            scale,
-                        )
-                        .clicked();
+                            )
+                            .clicked();
+                        });
                     }
-                    // The page this screen edits its own constants on, and the way out of the app, sit at
-                    // the **right** end of the same strip: the ride stays where the eye starts reading,
-                    // and everything that is about the app rather than about this ride is over there. In a
-                    // right-to-left layout the first widget is the rightmost one, so Quit goes in first.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        quit = crate::ui::style::shortcut(
-                            crate::ui::style::button_with_icon(
-                                ui,
-                                crate::ui::style::Variant::Outline,
-                                crate::ui::icons::QUIT,
-                                "Quit",
-                                CONTROL_PT * scale,
-                            ),
-                            "esc",
-                            scale,
-                        )
-                        .clicked();
-                        config = crate::ui::style::shortcut(
-                            crate::ui::style::button_with_icon(
-                                ui,
-                                crate::ui::style::Variant::Outline,
-                                crate::ui::icons::CONFIG,
-                                "Config",
-                                CONTROL_PT * scale,
-                            ),
-                            "c",
-                            scale,
-                        )
-                        .clicked();
-                    });
                 });
                 ui.add_space(4.0);
                 foot_status(ui, status, scale);
@@ -2501,42 +2508,46 @@ impl StartScreen {
                 let mut back = false;
                 let mut new_route = false;
                 ui.horizontal(|ui| {
-                    choose = crate::ui::style::shortcut(
-                        crate::ui::style::action_button_with_icon(
-                            ui,
-                            rows > 0,
-                            crate::ui::icons::CHOOSE,
-                            "Choose",
-                            scale,
-                        ),
-                        "Enter",
-                        scale,
-                    )
-                    .clicked();
-                    // A route is designed here, where the routes are listed: the page that would list a new
-                    // one is the page that offers to make it — and the page that lists one offers to change
-                    // or drop it.
-                    if kind == Kind::Virtual {
-                        // The same constructor `Choose` uses, and the same label size: a second way to act that
-                        // is half the height of the first reads as a second-class one.
-                        let label = crate::ui::style::CONTROL_PT * scale;
-                        new_route = crate::ui::style::shortcut(
-                            crate::ui::style::button_with_icon(
+                    // The way out at the **left** end of the foot now, and what the page itself does at the
+                    // right — the two ends the settings page and the home screen keep them at
+                    // ("Choose und Back tauschen"). Read left to right, so nothing here needs a mirrored
+                    // layout for the way out any more.
+                    back = crate::ui::style::back_button(ui, "esc", scale);
+                    // The page's own action, at the right end: in a right-to-left layout the first widget
+                    // given to it is the rightmost, so the amber *Choose* goes in first.
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        choose = crate::ui::style::shortcut(
+                            crate::ui::style::action_button_with_icon(
                                 ui,
-                                crate::ui::style::Variant::Secondary,
-                                crate::ui::icons::ADD,
-                                "New route",
-                                label,
+                                rows > 0,
+                                crate::ui::icons::CHOOSE,
+                                "Choose",
+                                scale,
                             ),
-                            "n",
+                            "Enter",
                             scale,
                         )
                         .clicked();
-                    }
-                    // The way out sits at the **right** end of the foot on every page: what the page itself does
-                    // stays where the eye starts reading, everything about leaving is over there.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        back = crate::ui::style::back_button(ui, "esc", scale);
+                        // A route is designed here, where the routes are listed: the page that would list a new
+                        // one is the page that offers to make it — and the page that lists one offers to change
+                        // or drop it.
+                        if kind == Kind::Virtual {
+                            // The same constructor `Choose` uses, and the same label size: a second way to act that
+                            // is half the height of the first reads as a second-class one.
+                            let label = crate::ui::style::CONTROL_PT * scale;
+                            new_route = crate::ui::style::shortcut(
+                                crate::ui::style::button_with_icon(
+                                    ui,
+                                    crate::ui::style::Variant::Secondary,
+                                    crate::ui::icons::ADD,
+                                    "New route",
+                                    label,
+                                ),
+                                "n",
+                                scale,
+                            )
+                            .clicked();
+                        }
                     });
                 });
                 ui.add_space(4.0);
@@ -3021,6 +3032,14 @@ fn foot_status(ui: &mut Ui, status: Option<(&str, bool)>, scale: f32) {
 /// screen and a picker share it, because only one of them is up at a time.
 const FOOT_ID: &str = "start-foot";
 
+/// The air between the way out of the app and the settings page beside it, in points before the rider's
+/// own *Text size* (the call site scales it, like the buttons beside it).
+///
+/// More than the `item_spacing` egui gives two controls of one row, because the two are not one act:
+/// *Quit* ends the app, *Config* edits it, and two buttons that touch are read as one control ("mehr
+/// Abstand zwischen Quit und Config").
+const FOOT_GAP_PT: f32 = 18.0;
+
 /// The mark in front of the route the rider has picked: a small filled triangle pointing right.
 ///
 /// **Painted**, like every other marker in this app: egui's default font set has no arrow — a typed `→`
@@ -3504,8 +3523,9 @@ mod tests {
             "Config and the ride itself are in the foot, below the content"
         );
 
-        // Within the strip: the ride at the left, and what is about the *app* rather than about this ride
-        // at the right end ("setze die buttons config und quit nach rechts").
+        // Within the strip: what is about the *app* rather than about this ride at the **left** end —
+        // the way out and the settings page, a step apart — and the ride itself at the right, where the
+        // eye arrives after the form ("Quit | Config ..... Start ride").
         let at_x = |needle: &str| -> f32 {
             output
                 .shapes
@@ -3518,17 +3538,29 @@ mod tests {
         };
         let width = 1440.0;
         assert!(
-            at_x("Config") > width * 0.6,
-            "Config sits at the right end of the strip, not at {}",
+            at_x("Quit") < width * 0.3,
+            "Quit sits at the left end of the strip, not at {}",
+            at_x("Quit")
+        );
+        assert!(
+            at_x("Config") > at_x("Quit"),
+            "with Config to its right: Quit at {}, Config at {}",
+            at_x("Quit"),
             at_x("Config")
         );
+        // The two of the app are a step further apart than two controls of one row: their own air
+        // (`FOOT_GAP_PT`) on top of what egui gives them. Measured, so an edit that drops the space
+        // between them fails here — without it the two labels stand 135 px apart at this window size,
+        // and with it 164.
         assert!(
-            at_x("Quit") > at_x("Config"),
-            "with Quit to its right, as the way out"
+            at_x("Config") - at_x("Quit") > 150.0,
+            "and more air between the two than two controls of one row get: {}",
+            at_x("Config") - at_x("Quit")
         );
         assert!(
-            at_x("Start ride") < width * 0.3,
-            "and the ride itself stays where the eye starts reading"
+            at_x("Start ride") > width * 0.6,
+            "and the ride itself at the right end, not at {}",
+            at_x("Start ride")
         );
     }
 
@@ -3856,13 +3888,13 @@ mod tests {
         }
     }
 
-    /// The way out of a page sits at the **right** end of its foot, on every page: what the page itself does
-    /// stays where the eye starts reading, everything about leaving is over there. Read off the drawn plates —
-    /// the button under the "Back (…)" label against the strip the foot is drawn in — and the page's own action
-    /// has to stand to its left.
+    /// The way out of a page sits at the **left** end of its foot, on every page: what the page itself does
+    /// stays where the hand lands after reading it, everything about leaving is over there. Read off the
+    /// drawn plates — the button under the "Back (…)" label against the strip the foot is drawn in — and the
+    /// page's own action has to stand to its right.
     #[test]
-    fn the_back_button_stands_at_the_right_end_of_the_foot() {
-        let (config, config_path, _library, _shelf) = scratch("back-right");
+    fn the_back_button_stands_at_the_left_end_of_the_foot() {
+        let (config, config_path, _library, _shelf) = scratch("back-left");
         let mut screen = StartScreen::new(&config, &config_path, None, None);
         let ctx = crate::ui::style::headless_context();
         let key = |key: egui::Key| {
@@ -3939,12 +3971,12 @@ mod tests {
             });
 
         assert!(
-            (back_plate.max.x - strip.max.x).abs() < 1.0,
-            "Back ends at the strip's right edge: {back_plate:?} vs {strip:?}"
+            (back_plate.min.x - strip.min.x).abs() < 1.0,
+            "Back starts at the strip's left edge: {back_plate:?} vs {strip:?}"
         );
         assert!(
-            plates.iter().any(|plate| plate.max.x < back_plate.min.x),
-            "and the page's own action stands to its left: {plates:?}"
+            plates.iter().any(|plate| plate.min.x > back_plate.max.x),
+            "and the page's own action stands to its right: {plates:?}"
         );
     }
 
@@ -4938,13 +4970,36 @@ mod tests {
         let _ = frame(&mut screen, key(egui::Key::C));
         assert!(screen.settings.is_some(), "c opens the config page");
 
-        // The page carries the import as a **button in its Routes group**, beside how many routes the
-        // library holds. Pressing it (or `i`) goes on to the desktop's own file dialog, and **no test can
-        // press that**: the work behind it is driven by hand here, and the directory the rider picks is the
-        // rider's to check.
+        // The page carries the import as a **button in its Routes area**, beside how many routes the
+        // library holds. The page shows one area at a time, so the menu's own *Routes* item is pressed
+        // first — the button is under it. Pressing the button (or `i`) goes on to the desktop's own file
+        // dialog, and **no test can press that**: the work behind it is driven by hand here, and the
+        // directory the rider picks is the rider's to check.
         for _ in 0..2 {
             let _ = frame(&mut screen, vec![]);
         }
+        let output = frame(&mut screen, vec![]);
+        let routes_area = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "ROUTES" => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("the menu names every area");
+        let menu_click = |pressed| {
+            vec![egui::Event::PointerButton {
+                pos: routes_area,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let _ = frame(&mut screen, vec![egui::Event::PointerMoved(routes_area)]);
+        let _ = frame(&mut screen, menu_click(true));
+        let _ = frame(&mut screen, menu_click(false));
         let output = frame(&mut screen, vec![]);
         assert!(says(&output, "Import routes"), "the button is on the page");
         assert!(

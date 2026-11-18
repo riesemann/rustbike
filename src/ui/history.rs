@@ -722,34 +722,34 @@ impl HistoryScreen {
                 let mut pick = false;
                 let mut back = false;
                 ui.horizontal(|ui| {
-                    if pickable {
-                        // "Choose", like a picker's button and not "Ride it again": picking a row names
-                        // the route the rider is about to ride, and the ride itself is started on the
-                        // home screen (which asks first).
-                        pick = crate::ui::style::shortcut(
-                            crate::ui::style::action_button_with_icon(
-                                ui,
-                                !self.rows.is_empty(),
-                                crate::ui::icons::CHOOSE,
-                                "Choose",
-                                scale,
-                            ),
-                            "Enter",
-                            scale,
-                        )
-                        .clicked();
-                    }
                     // The way back with the mouse, and the same key the page answers to: `esc` on the start
                     // screen, `h` inside a ride. The shared helper, so it is the same button on every page of
-                    // the app — and at the **right** end of the foot on every page too: what a page itself does
-                    // stays where the eye starts reading.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        back = crate::ui::style::back_button(
-                            ui,
-                            if pickable { "esc" } else { "h" },
-                            scale,
-                        );
-                    });
+                    // the app — and at the **left** end of the foot on every page too: everything about
+                    // leaving stands over there, and what the page itself does where the hand lands.
+                    back = crate::ui::style::back_button(
+                        ui,
+                        if pickable { "esc" } else { "h" },
+                        scale,
+                    );
+                    if pickable {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            // "Choose", like a picker's button and not "Ride it again": picking a row names
+                            // the route the rider is about to ride, and the ride itself is started on the
+                            // home screen (which asks first).
+                            pick = crate::ui::style::shortcut(
+                                crate::ui::style::action_button_with_icon(
+                                    ui,
+                                    !self.rows.is_empty(),
+                                    crate::ui::icons::CHOOSE,
+                                    "Choose",
+                                    scale,
+                                ),
+                                "Enter",
+                                scale,
+                            )
+                            .clicked();
+                        });
+                    }
                 });
                 // And that is all: the keys line and the path line under the buttons are gone from this page too
                 // („kann Raus - ist nicht immer wahr und jetzt unnötig"). What the keys do is the two buttons

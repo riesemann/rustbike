@@ -641,7 +641,7 @@ pub fn choice_row<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R 
     .inner
 }
 
-/// The way out of a page, in the same place on every page: the outlined button at the **right** end of
+/// The way out of a page, in the same place on every page: the outlined button at the **left** end of
 /// the page's foot, labelled with what it does — and the key it mirrors, in its tooltip.
 ///
 /// A page reachable by a key is a page a mouse-only rider cannot leave, and a way back spelled
@@ -691,12 +691,28 @@ pub fn plain_with_icon(
 /// passed here would be a second answer to "how big is a control's writing". It is a step below [`CONTROL_PT`]
 /// on purpose: a toggle stands beside a page's *fields*, not beside its action button.
 pub fn toggle(ui: &mut Ui, selected: bool, label: &str) -> Response {
-    ui.add(
-        egui::Button::new(label)
-            .selected(selected)
-            .frame(true)
-            .frame_when_inactive(true),
+    ui.add(toggle_button(selected, label))
+}
+
+/// [`toggle`] with a width of its own: the plate and the amber are the same, the box is as wide as the
+/// column it stands in.
+///
+/// A menu of the app's own areas wears it ([`crate::ui::settings`]), where every item is one line of the
+/// same column and a plate that shrank to its words would make the column's edge wander.
+pub fn toggle_sized(ui: &mut Ui, selected: bool, label: &str, width: f32) -> Response {
+    ui.add_sized(
+        egui::vec2(width, ui.spacing().interact_size.y),
+        toggle_button(selected, label),
     )
+}
+
+/// The widget both of the toggles are: egui's own button with the frame asked for in **both** states, so the
+/// resting half of a pair is the same control one tone down rather than bare words.
+fn toggle_button<'a>(selected: bool, label: &'a str) -> egui::Button<'a> {
+    egui::Button::new(label)
+        .selected(selected)
+        .frame(true)
+        .frame_when_inactive(true)
 }
 
 /// [`toggle`] as a value: the button that sets `value` to `this`, and reads as chosen while it already is.

@@ -1,13 +1,23 @@
 # Settings
 
 `c` on the home screen — or the **Config** button. The constants of the app, without an editor: a
-form, grouped by what the values are for, with the label column right-aligned so the controls line
-up down the page.
+**menu of its groups on the left**, and the one that is picked as a form on the right, with the label column
+right-aligned so the controls line up down the page.
 
 <!-- screenshot: docs/views/screenshots/settings-page.png -->
 
 **The groups** are *Rider*, *What the ride costs*, *Display*, *Gearing*, *Bluetooth devices*,
-*Handlebar remote*, *Fan*, *Strava*, *Routes* and *MQTT (Home Assistant)*. What each field means, and every key that is
+*Handlebar remote*, *Fan*, *Strava*, *Routes* and *MQTT (Home Assistant)* — all ten in the menu, whichever one
+is on show. A click picks one, and so do `↑` and `↓` (while no field has the keyboard: typing is typing). The
+page used to be all ten under each other, which is a page you scroll through to find the one thing you came
+for; one at a time fits the window beside the menu, and the scroll bar — which runs along the window's own
+right edge — is then not between you and any of them.
+
+**The form stays one column, however wide the window is** — the menu is what the extra width is for, and the
+options are not split over two columns ("Menü | Config", not "Menü | Config Config"). It scrolls on its own when
+a group is taller than the window (a scan that found twenty devices). The group's name is the heading **over the
+options** rather than at the page's left edge: the labels read down a column of their own, and a heading beside
+them would belong to nothing. What each field means, and every key that is
 **not** on this page, is in [Configuration](../configuration.md) — this page only says how the form
 behaves.
 
@@ -92,15 +102,25 @@ dropdown are menu items and keep a menu's look.
 
 | Key | Does |
 | --- | --- |
+| `↑` `↓` | the group before / after the one on show — the same as a click in the menu |
 | `s` | save what you changed |
 | `i` | import routes — opens the desktop's file dialog to pick the folder |
 | `esc` | back to the home screen, unsaved changes left alone |
 | `q` | quit the app — it asks first |
 
-The foot is split like the home screen's: **Save** on the left (what this page itself does) and **Back** at
-the right end — both with their key in the tooltip (see [`home-screen.md`](home-screen.md)). **Import
-routes** is a button of the *Routes* group in the form now, beside the count of the library
+`↑`/`↓` are read only while no field has the keyboard, like `s` and the letters; `esc` is not gated (it leaves
+the page with or without a field in focus).
+
+The foot is split like the home screen's: **Back** on the left (the way out) and **Save** at
+the right end (what this page itself does) — both with their key in the tooltip (see
+[`home-screen.md`](home-screen.md)). **Import
+routes** is a button of the *Routes* group, beside the count of the library
 ("der `Import Routes` Button muss in die Config (zu Routes) wandern").
+
+The form is the one screen of the app that scrolls, and it keeps the page's own inset from the scroll bar:
+the form's columns are laid out in the room the menu leaves (the control column gives way before the window
+does), so a group that is taller than the window still ends where the foot does, and a hint that is longer
+than its column wraps inside it.
 
 **How it saves**
 

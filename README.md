@@ -669,14 +669,16 @@ DIFFICULTY          a slider, 0.10 - 3.00 x what the ride costs, scaled - 1.00 r
 MAP/LINE/ARCADE/GLIDER  what the ride looks like — mouse; the map needs a route from a file
 CONNECT (o)         wakes the hardware     — the right-hand column says what came of it
 READY / WAITING     the verdict             — a green tick, or what is still missing
+QUIT (esc)  CONFIG (c)                     the way out of the app, and the one page this screen edits its
+                                           constants on — the two at the left end of the strip, a step apart
 START RIDE (enter)  begins the ride        — drawn only when the hardware is in and a route is
-                                           picked; it begins at once, no box
-CONFIG (c)  QUIT (esc)                     the one page this screen edits its constants on, and the way out
+                                           picked; it begins at once, no box; the amber button at the right end
 ```
 
 The three ways to a route stand **together in the content** — the ride list is one of them, because a
-route you have already ridden is a route you can pick up again — and the **foot** carries the ride
-itself beside the page's own controls (Config, Quit), as it does on every other page of the app.
+route you have already ridden is a route you can pick up again — and the **foot** carries the page's own
+controls (Quit, Config) at its left end and the ride itself at the right, as it does on every other page
+of the app.
 
 The **hardware has a column of its own on the right**: one row per device (trainer, strap, shifter), each
 with a mark that **stays** — a hollow ring while it waits, a green tick once it is in, a red cross for a
@@ -1014,18 +1016,28 @@ Each row's **help** text sits on the field's own line, not under it, and the not
 writes is in the page's **bottom-left corner** in small print (`FOOTNOTE_PT`, the smallest line on the
 page) — it is the state of the file rather than part of the form, so it stays out of the way at the top.
 
-The **form itself is centred** on the page: a fixed label column with the labels right-aligned against
-it, the control after the gap, and the pair centred as a block — so the second column reads as one line
-down the page instead of the whole thing hugging the left edge. It is `src/ui/settings.rs`'s own rows
-rather than an `egui::Grid`, because a grid sizes itself to its widest cell and a centred block cannot
-be built out of an unknown width.
+The **form is a menu of groups and the one that is picked**: the ten groups of the page stand as items in a
+column on the left (in the app's own *chosen* look, amber for the one on show, with air between them), and the
+form beside them holds only that group's rows. A click picks one, `↑`/`↓` walk them (while no field has the
+keyboard). The page used to be all ten under each other — a page you scroll through to find the one thing you
+came for, with the scroll bar (which runs along the window's own right edge) between you and the form.
+
+What the menu leaves is the form, in **one column** however wide the window is: the menu is what the extra width
+is for, and the options are not laid out twice beside each other ("Menü | Config", not "Menü | Config Config").
+Its width is the rule it always had: a fixed label column with the labels right-aligned against it, the control
+after the gap, and the control column gives way before the window does (up to `FORM_CONTROL_W`) — so nothing runs
+at a scroll bar, and a hint that is longer than its column wraps instead. The group's name is the heading **over
+the options** — the labels read down a column of their own, so a heading at the page's left edge would belong to
+nothing — and the form scrolls on its own when a group is taller than the window. It is `src/ui/settings.rs`'s own rows rather than an
+`egui::Grid`, because a grid sizes itself to its widest cell and a block of aligned columns cannot be built out
+of an unknown width.
 
 The **whole style** described above is a `ui.scope`: the fields, the sliders and the two buttons of *this*
 page carry it, and the rest of the app keeps egui's own look around them. **Buttons are the exception** —
 they carry the shape on every screen (`ui::style::button` applies it inside its own call), because a
 button that looks different depending on the screen it sits on is the one thing a style is for. The
 three-step scale is the same everywhere: the button that *acts* is the amber primary (home screen: *Start
-ride*; end screen: *Export*; a picker: *Choose*), the one that does something to the library is the filled
+ride*; end screen: *Export ride*; a picker: *Choose*), the one that does something to the library is the filled
 neutral (*Import routes*, the two ways into a picker), and the way to another screen — including every
 `Back` — is the outline (*Config*, *History*, *Quit*). A button that may not be pressed keeps egui's
 faded look — `opacity: .65` in Bootstrap is the same idea. The compact HUD's own **Full view** button is

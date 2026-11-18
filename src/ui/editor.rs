@@ -535,14 +535,16 @@ impl EditorScreen {
             let mut save = false;
             let mut back = false;
             ui.horizontal(|ui| {
-                save = style::shortcut(
-                    style::action_button_with_icon(ui, true, icons::SAVE, "Save", scale),
-                    "s",
-                    scale,
-                )
-                .clicked();
+                // The way out on the left and the page's own action at the right end — the same two ends
+                // as on the settings page and the home screen.
+                back = style::back_button(ui, "esc", scale);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    back = style::back_button(ui, "esc", scale);
+                    save = style::shortcut(
+                        style::action_button_with_icon(ui, true, icons::SAVE, "Save", scale),
+                        "s",
+                        scale,
+                    )
+                    .clicked();
                 });
             });
             ui.add_space(4.0);

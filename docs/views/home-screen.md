@@ -83,10 +83,10 @@ and the view, start**.
   reads *Disconnect* and gives both back.
   A route given on the command line (`rustbike route.gpx`) connects on its way into the ride, because
   there is no screen to press it on.
-* **The foot reads in the order a rider acts**: **Start ride** (the amber button, `enter`) — which exists
-  only once the hardware is in — and at the right end what is about the *app* rather than about this ride:
-  **Config** and
-  **Quit**. The hardware has its own column (see above): *Connect* is there, under the rows it opens, with
+* **The foot reads in the order a rider acts**: at the left end what is about the *app* rather than about
+  this ride — **Quit** and, a step apart, **Config** — and at the right end the ride itself:
+  **Start ride** (the amber button, `enter`), which exists
+  only once the hardware is in. The hardware has its own column (see above): *Connect* is there, under the rows it opens, with
   the verdict — so the foot no longer has to say "waiting for the trainer" twice. A rider
   who knows what they are doing is never blocked by a missing strap: the strap is not the trainer, and
   the column says which one is missing.
@@ -112,10 +112,10 @@ with it.
   **pin** for the map, a **ruler** for the distance, a **circuit** for the arcade, a **canopy** for the
   glider.
 * **Difficulty** — `+` and `-` scale the route's gradient before it is sent to the trainer.
-* **The foot**: reading left to right, **Start ride** (the amber button, `enter`) — which exists only
-  while the hardware is in — and at the right end what is about the *app* rather than about this ride:
-  **Config** and
-  **Quit**. The page's own controls live down here, as on every other page. Each of them answers to a key
+* **The foot**: reading left to right, **Quit** and **Config** — the way out of the app and the page it
+  edits its constants on, at the left end and a step apart — and **Start ride** (the amber button,
+  `enter`) at the right end, which exists only
+  while the hardware is in. The page's own controls live down here, as on every other page. Each of them answers to a key
   too, and that key is in the button's *tooltip* rather than in its label: a label says what a button does.
 * Under them: **only the status** — the one line that answers what the *app* did (an import that copied
   three routes, a start that was refused, a connection that ended). *What the rider did* is not repeated

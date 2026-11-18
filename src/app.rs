@@ -2218,36 +2218,9 @@ impl RustbikeApp {
         ui.add_space(14.0);
         let can_export = self.finished.is_some();
         ui.horizontal(|ui| {
-            // Same three-step row as the start screen: the one that acts in amber, history one step
-            // down, and the way to the next route as an outline.
-            if crate::ui::style::button_enabled(
-                ui,
-                can_export,
-                crate::ui::style::Variant::Primary,
-                egui::RichText::new("Export ride (TCX + sidecar)").size(17.0 * scale),
-            )
-            .clicked()
-            {
-                self.export_ride();
-            }
-            if crate::ui::style::shortcut(
-                crate::ui::style::button_with_icon(
-                    ui,
-                    crate::ui::style::Variant::Secondary,
-                    crate::ui::icons::HISTORY,
-                    "History",
-                    17.0 * scale,
-                ),
-                "h",
-                scale,
-            )
-            .clicked()
-            {
-                self.toggle_history();
-            }
-            // The ride is over: the next thing a rider wants is the next route — and that is the start
-            // screen, so the button says where it goes. "Routes (b)" named the page this app had before
-            // it had a home screen; a label that names a page which no longer exists is a wrong label.
+            // The way on to the next ride on the **left**, and what is about *this* ride at the right
+            // end ("‚Back to start page' nach links … ‚export ride' und ‚History' nach rechts"): a
+            // finished ride is read first, then left behind.
             if crate::ui::style::shortcut(
                 crate::ui::style::button_with_icon(
                     ui,
@@ -2263,10 +2236,44 @@ impl RustbikeApp {
             {
                 self.leave_to_routes = true;
             }
-            if let Some(line) = &self.exported {
-                crate::ui::style::status_line(ui, line, scale);
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // In a right-to-left layout the first widget is the rightmost, so the pair goes in
+                // backwards: the archive beside the ride's own file, the ride's own file first to the
+                // left of it.
+                if crate::ui::style::shortcut(
+                    crate::ui::style::button_with_icon(
+                        ui,
+                        crate::ui::style::Variant::Secondary,
+                        crate::ui::icons::HISTORY,
+                        "History",
+                        17.0 * scale,
+                    ),
+                    "h",
+                    scale,
+                )
+                .clicked()
+                {
+                    self.toggle_history();
+                }
+                if crate::ui::style::button_enabled_with_icon(
+                    ui,
+                    can_export,
+                    crate::ui::style::Variant::Primary,
+                    crate::ui::icons::EXPORT,
+                    "Export ride",
+                    17.0 * scale,
+                )
+                .clicked()
+                {
+                    self.export_ride();
+                }
+            });
         });
+        // Where it went, small, under the row it answers — the same place the home screen keeps its
+        // status.
+        if let Some(line) = &self.exported {
+            crate::ui::style::status_line(ui, line, scale);
+        }
     }
 
     /// Write what the rider tuned by feel back into the config file.
