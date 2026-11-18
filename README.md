@@ -28,7 +28,7 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.13.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
+**0.14.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
 summary and end screen, the history list, the best-time comparison with the reference
 marker on the map, the home screen (route library, import, the surface **and the view**
 the ride is watched in, **training profiles** — virtual sessions that need no shifting —
@@ -69,7 +69,11 @@ copies, a window bigger than the screen is made to fit it (that is what hid the 
 *Distance* view draws a real route's own shape instead of a bar through it — a route with a place behind it is
 not a straight line. In the arcade the sun sets on a climb and rises on a descent, its sunset bars are cut to the
 disc instead of hanging in the sky, and a triangle now stands on **both** sides of the road as a gate the rider
-rides through. What the app does *not* do — the shifting line included — is listed
+rides through. **0.14.0 is the round the settings page asked for**: its ten groups stand as a menu on the
+left with one group's form beside them, the group's name is the heading over its options, and the way out of
+every page moved to the left end of its foot — the home screen, both pickers, the ride list, the editor and
+the end screen all read the way out first and what the page itself does at the right; the route editor also
+asks before it drops a changed draft. What the app does *not* do — the shifting line included — is listed
 under *Known limitations* in [CHANGELOG.md](CHANGELOG.md#known-limitations), in the newest release's section.
 
 The project is assembled from three proven prototypes:

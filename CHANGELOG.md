@@ -5,6 +5,92 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-11-18
+
+### Added
+
+- **The settings page is a menu of its groups.** Ten groups under each other is a page a rider scrolls
+  through to find the one thing he came for, and the scroll bar he scrolls with is painted over the scroll
+  area's own right edge — which is where the form then ran into it. The groups now stand as items in a
+  column on the left — *Rider*, *What the ride costs*, *Display*, *Gearing*, *Bluetooth devices*,
+  *Handlebar remote*, *Fan*, *Strava*, *Routes*, *MQTT (Home Assistant)* — and the one that is picked is
+  the form beside them: a click picks a group, `↑`/`↓` walk them while no field has the keyboard, and each
+  item keeps its own air, so two of them are not read as one control. The group's name is the heading
+  **over the options** — the labels read down a column of their own, so a heading beside them would belong
+  to nothing — and the form stays **one** column however wide the window is: the menu is what the extra
+  width is for, and the same options twice beside each other is not a layout ("Menü | Config", not
+  "Menü | Config Config").
+- **The editor asks before it drops a changed draft.** `esc` sits a hand's width from the button beside it,
+  and the editor is the one page of the app where a keystroke throws work away: leaving it now asks first
+  when the page holds something the file does not — *Discard changes?* with the route's name under it, the
+  button that acts at the left edge and the way out at the right. A page that was only looked at leaves
+  without a question, and `ctrl+z` back to the file's own numbers leaves nothing to lose, because
+  "changed" is a comparison against the draft the page was opened on rather than a flag set by every edit.
+
+### Changed
+
+- **The way out of a page is the left end of its foot.** It stood at the right end on every page; what a
+  page itself does now stands where the hand lands after reading it. The home screen reads *Quit* and then
+  *Config* (with their own air between them, so the way out is not read as part of the settings page beside
+  it) and the ride at the right; the settings page *Back* then *Save*; both pickers and the ride list
+  *Back* then *Choose*; the route editor *Back* then *Save*.
+- **The end screen's row is the same three in the same two ends.** *Back to the start page* stands at the
+  left and *Export ride* beside *History* at the right, and the export button lost its parenthetical: it
+  was *Export ride (TCX + sidecar)*, and it is *Export ride* with the download mark in front of it, like
+  every other action button of the app.
+
+### Fixed
+
+- **The settings form no longer runs into the scroll bar.** The page's scroll area is as wide as the
+  window, so its bar is painted over the window's own right edge and the form's widest rows and its longest
+  hints were drawn under it ("damit Optionen nicht direkt an der Scrollbar kleben"). The form is laid out
+  in a room that has the page's own inset taken off the right, and a hint that is longer than its column
+  wraps inside it instead of reaching a bar.
+
+### Known limitations
+
+- **Ridden on Linux, started on macOS and Windows, and never ridden on either.** The Windows build's first run
+  opens the window and finds the trainer, the strap, the fan and the Zwift Click; riding it there, and the
+  Bluetooth wart that run turned up, are still open.
+- **That wart is the one thing the Windows run left unexplained:** the heart-rate strap and the fan occasionally
+  needed several attempts at *Connect* — across program starts, too — before they came in. Nothing was captured
+  about it (the Windows build has no console window, so there is no log), so it is a report and not a diagnosis.
+- **A Mac with no Click in range has the trainer's session torn down for the first half-minute.** With no shifter
+  named in the config the app hunts for pucks, and every hunt is a rescan, i.e. a disconnect: the first three
+  attempts, ten seconds apart, end the session with the log line *session ended by the app (stop or rescan)*
+  before it settles down. Naming any shifter in `[devices] shifter_name` turns the hunt off; a key of its own is
+  the honest fix that is still to come.
+- **Linux is the platform that has been ridden.** It wants x86_64 and glibc 2.35 or newer; there is no ARM build,
+  and no `.deb`, `.rpm`, AppImage or Flatpak — the release carries a tarball and a shell installer. The macOS
+  build is **unsigned and unnotarized** (first launch: right-click → *Open*, or
+  `xattr -d com.apple.quarantine`; an Apple Developer account and a certificate in CI would remove that step, and
+  that is a decision rather than a code change).
+- **The data folder is a Linux path on every platform:** rides, routes and virtual routes live in
+  `~/.local/share/rustbike` — on Windows that is `%USERPROFILE%\.local\share\rustbike`. Native places per
+  platform are still to do. (The configuration file already goes where each platform expects it.)
+- **Windows has no console window**, deliberately — so the log has nowhere to go, and everything the app has to
+  say is in the window itself: a screen's foot line and the boxes it opens.
+- **The handlebar media remote is Linux's** — it is read out of `/dev/input`. On another platform the app says so
+  instead of searching for a device it could never find.
+- **A gear here is the app's own notion of effort, not a ratio.** This trainer, in its virtual-shifting mode,
+  ignores the ratios an app sends, so a shift is a step of the trainer's *resistance*
+  (`[shifting] gear_resistance_pct`, 0.4 % of gradient a gear by default) — the count the shifting hint asks for is
+  computed from that same constant, and it is the app's count, not the trainer's.
+- **Only the right Click shell is used by default.** The left one's paddles are only reliable for about a day after
+  Zwift has unlocked it, so it is treated as a bonus; `[shifting] pucks` can ask for both.
+- **The grade is capped by the trainer**: +16 % / −10 %, which is what `[difficulty] scale` exists for. A route
+  steeper than that is ridden flattened at the top of the range.
+- **Map tiles are raster, from OpenStreetMap and OpenTopoMap, with a disk cache.** PMTiles — one regional file,
+  offline, no key — is not built; OSM's tile policy forbids the bulk download that offline use would need.
+- **Measured against one device and one firmware:** KICKR CORE 2 fw 3.0.23, Zwift Click v2 fw 1.1.0, H6M chest
+  strap fw V5.0.18, on Linux/KDE Wayland. Other trainers that speak FTMS should work; they have not been tried.
+  On macOS the radio has done a scan and a connect and nothing more; on Windows it has done that once, on the
+  0.12.0 installer.
+- **Strava is written to, never read from.** The upload asks for `activity:write` and nothing else, so the app
+  cannot know what is already on the account — it goes by the upload's own answer and by what it noted locally.
+- **Not built, and deliberately:** ERG workouts and a workout editor, a FIT encoder, the KICKR CLIMB, the Wikipedia
+  points of interest, the emoji panel, and a second language (the app, its code and this file are English).
+
 ## [0.13.0] - 2026-11-15
 
 ### Added
