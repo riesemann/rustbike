@@ -110,10 +110,11 @@ curve = [[10, 15], [50, 25], [100, 40], [150, 60], [200, 80], [250, 100]]
 `curve` is `[watts, percent]` pairs, lowest first: the highest band whose watts are reached wins, below the
 first band the fan is off, and above the last band it runs at the last band's speed. All of it is editable on
 the settings page (*Fan*: one row per level, `+ level` for one more, `−` to drop one) — which is where a rider
-who found the fan too weak while riding hard adds a level instead of editing an array by hand. Those six bands are
-the ones the Home Assistant automation uses (see
-[Home Assistant](home-assistant.md#example-a-fan-that-follows-the-pedalled-watts)) — the app has the same curve
-inside, for riders who have no Home Assistant at all.
+who found the fan too weak while riding hard adds a level instead of editing an array by hand. Those six watt
+bands are the ones the Home Assistant automation uses (see
+[Home Assistant](home-assistant.md#example-a-fan-that-follows-the-watts-and-the-speed)) — the app has the same
+curve inside, for riders who have no Home Assistant at all. The automation's *second* curve, the ridden speed,
+is Home Assistant's alone: this section follows the watts.
 
 Three details that make a fan bearable:
 

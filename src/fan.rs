@@ -1,9 +1,10 @@
 //! When the fan runs and how fast: watts turned into a wish.
 //!
-//! The same six bands and the same rules as the Home Assistant automation documented in
-//! [`docs/home-assistant.md`], moved into the app for the riders who have no Home Assistant — and decided
-//! here rather than in the worker that talks to the fan, so that what the fan is *supposed* to do can be
-//! read (and tested) without a radio.
+//! The same six watt bands and the same rules as the Home Assistant automation documented in
+//! [`docs/home-assistant.md`], moved into the app for the riders who have no Home Assistant — that
+//! automation also follows the **speed**, which this rule does not: here the watts are the whole input.
+//! Decided here rather than in the worker that talks to the fan, so that what the fan is *supposed* to do
+//! can be read (and tested) without a radio.
 //!
 //! Three rules, and each of them is about a fan being a machine that a rider hears:
 //!

@@ -21,8 +21,8 @@ What the README is too short for, in the order a new rider meets it.
 * **[A ride's card](card.md)** — the picture of a ride the app draws (the mark, the numbers, the route's
   profile), why Strava's API cannot take it, and how it lands on the activity.
 * **[Home Assistant](home-assistant.md)** — rustbike as an MQTT device: the entity list, what
-  is published and when, a ready-to-paste automation that runs a fan from the pedalled watts, and
-  a blueprint for a lamp that glows with them.
+  is published and when, a ready-to-paste automation that runs a fan from the pedalled watts and the ridden
+  speed, and a blueprint for a lamp that glows with them.
 * **[Troubleshooting](troubleshooting.md)** — the trainer, the strap, shifting, the map, the
   HUD, and where a ride goes.
 

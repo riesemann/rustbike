@@ -105,10 +105,10 @@ for whoever reads the code.
 * [Routes](docs/routes.md) — GPX/TCX, the routes directory, and the virtual routes (training sessions).
 * [Configuration](docs/configuration.md) — the config file, section by section.
 * [Home Assistant](docs/home-assistant.md) — rustbike as an MQTT device, a ready-to-paste automation that
-  runs a fan from the pedalled watts (or let rustbike drive a **SwitchBot fan itself**, without a hub and
-  without Home Assistant: `[fan]` in [Configuration](docs/configuration.md#fan-a-fan-that-follows-the-watts)),
-  and a **blueprint for a lamp that glows with them**
-  (`blueprints/automation/rustbike/dynamo.yaml`).
+  runs a fan from the pedalled watts and the ridden speed (or let rustbike drive a **SwitchBot fan itself**,
+  without a hub and without Home Assistant: `[fan]` in
+  [Configuration](docs/configuration.md#fan-a-fan-that-follows-the-watts)), and a **blueprint for a lamp that
+  glows with them** (`blueprints/automation/rustbike/dynamo.yaml`).
 * [Using the app](docs/views/README.md) — the app view by view: home screen, route picker, ride, navigation,
   HUD, history, end of a ride, settings.
 * [Troubleshooting](docs/troubleshooting.md) — trainer, strap, shifting, map, HUD.

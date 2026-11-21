@@ -73,63 +73,112 @@ Twenty of them, on one device card:
   shows *unavailable*), and they come back within ten seconds of the app starting again.
 * **State is retained**, so a Home Assistant restart has the last values immediately.
 
-## Example: a fan that follows the pedalled watts
+## Example: a fan that follows the watts and the speed
 
-The first automation this app was built for. Replace the three entity ids with your own —
-Home Assistant generates them from the device and entity names, so they are
-`sensor.rustbike_power`, `sensor.rustbike_ride_state` and the fan on *your* installation.
+The first automation this app was built for. Replace **five** entity ids with your own — Home
+Assistant generates them from the device and entity names, so the three sensors are
+`sensor.rustbike_power`, `sensor.rustbike_speed` and `sensor.rustbike_ride_state`, and your fan is
+the one name at the top, under `variables`. It is written out once and read by the three service
+calls and by the check on what the fan is already doing: a place the entity id appears four times
+is a place it gets replaced three times, and the automation then fails at the *action*, where
+nothing warns you.
 
 ```yaml
-alias: Fan follows the ride's power
-description: Sets a fan in steps from the pedalled watts.
+alias: Fan follows the ride's power and speed
+description: >-
+  Sets a fan in steps from the pedalled watts and the ridden speed. The fan is named once, in
+  `variables` at the top - the three service calls and the check on what the fan is already doing
+  all read that one name.
 mode: single
 max_exceeded: silent
-trigger:
+# The one place the fan is named. Replace it once, on *your* installation - the four places that
+# used to repeat the entity id are templates on `fan_entity` now. Home Assistant renders these
+# variables the moment the trigger fires, so a later state change cannot move them under the run.
+variables:
+  fan_entity: fan.living_room_fan
+triggers:
   # The power enters a band and stays there for five seconds — that is what damps the
   # wobble of the watt values. A `state` trigger with `for:` would never fire here, because
   # every new value restarts the dwell.
-  - platform: numeric_state
+  - trigger: numeric_state
     entity_id: sensor.rustbike_power
     above: 10
     for: "00:00:05"
-  - platform: numeric_state
+  - trigger: numeric_state
     entity_id: sensor.rustbike_power
     above: 50
     for: "00:00:05"
-  - platform: numeric_state
+  - trigger: numeric_state
     entity_id: sensor.rustbike_power
     above: 100
     for: "00:00:05"
-  - platform: numeric_state
+  - trigger: numeric_state
     entity_id: sensor.rustbike_power
     above: 150
     for: "00:00:05"
-  - platform: numeric_state
+  - trigger: numeric_state
     entity_id: sensor.rustbike_power
     above: 200
     for: "00:00:05"
-  - platform: numeric_state
+  - trigger: numeric_state
     entity_id: sensor.rustbike_power
     above: 250
     for: "00:00:05"
   # The lowest band needs its own trigger in the other direction: `numeric_state` fires when
   # the value *enters* a band, so a drop out of the bottom one fires nothing by itself.
-  - platform: numeric_state
+  - trigger: numeric_state
     entity_id: sensor.rustbike_power
     below: 10
     for: "00:00:05"
+  # The speed is the second half of the airflow, with the same bands and the same dwell: the
+  # watts say what the legs do, the speed says how much wind that makes. These six are the
+  # speeds this ride's model gives for the six watt bands on the flat (12/20/26/30/34/36 km/h
+  # for 10/50/100/150/200/250 W at CdA 0.40 m2), so on level ground the two curves agree and
+  # they part company exactly where the road tilts: a climb is watts without speed, a descent
+  # is speed without watts — and a rider rolling downhill keeps his air.
+  - trigger: numeric_state
+    entity_id: sensor.rustbike_speed
+    above: 12
+    for: "00:00:05"
+  - trigger: numeric_state
+    entity_id: sensor.rustbike_speed
+    above: 20
+    for: "00:00:05"
+  - trigger: numeric_state
+    entity_id: sensor.rustbike_speed
+    above: 26
+    for: "00:00:05"
+  - trigger: numeric_state
+    entity_id: sensor.rustbike_speed
+    above: 30
+    for: "00:00:05"
+  - trigger: numeric_state
+    entity_id: sensor.rustbike_speed
+    above: 34
+    for: "00:00:05"
+  - trigger: numeric_state
+    entity_id: sensor.rustbike_speed
+    above: 36
+    for: "00:00:05"
+  - trigger: numeric_state
+    entity_id: sensor.rustbike_speed
+    below: 12
+    for: "00:00:05"
   # The ride is over, or the app is gone (the Last Will does this part).
-  - platform: state
+  - trigger: state
     entity_id: sensor.rustbike_ride_state
     to:
       - "idle"
       - "finished"
       - "unavailable"
-  - platform: state
+  - trigger: state
     entity_id: sensor.rustbike_power
     to: "unavailable"
-condition: []
-action:
+  - trigger: state
+    entity_id: sensor.rustbike_speed
+    to: "unavailable"
+conditions: []
+actions:
   - choose:
       - conditions:
           - condition: or
@@ -140,7 +189,8 @@ action:
                   - "idle"
                   - "finished"
                   - "unavailable"
-              # A ride is running and nobody is pedalling.
+              # A ride is running and nobody is pedalling — no watts and no speed. Both have
+              # to be gone: a rider rolling downhill at 0 W keeps his air.
               - condition: and
                 conditions:
                   - condition: state
@@ -149,10 +199,13 @@ action:
                   - condition: numeric_state
                     entity_id: sensor.rustbike_power
                     below: 10
+                  - condition: numeric_state
+                    entity_id: sensor.rustbike_speed
+                    below: 12
         sequence:
-          - service: fan.turn_off
+          - action: fan.turn_off
             target:
-              entity_id: fan.living_room_fan
+              entity_id: "{{ fan_entity }}"
     default:
       # A pause leaves the fan where it is: someone who stops for a drink does not want to
       # lose the airflow.
@@ -164,43 +217,61 @@ action:
       - variables:
           level: >-
             {% set w = states('sensor.rustbike_power') | float(0) %}
-            {% if w >= 250 %}100
-            {% elif w >= 200 %}80
-            {% elif w >= 150 %}60
-            {% elif w >= 100 %}40
-            {% elif w >= 50 %}25
-            {% else %}15{% endif %}
+            {% set v = states('sensor.rustbike_speed') | float(0) %}
+            {% set by_watts = 100 if w >= 250 else 80 if w >= 200 else 60 if w >= 150
+                              else 40 if w >= 100 else 25 if w >= 50 else 15 %}
+            {% set by_speed = 100 if v >= 36 else 80 if v >= 34 else 60 if v >= 30
+                              else 40 if v >= 26 else 25 if v >= 20 else 15 %}
+            {# The higher of the two: the fan blows for whichever the ride is doing more of. #}
+            {{ [by_watts, by_speed] | max }}
       # Only act when the level really changes, or the fan gets a command per second.
       - condition: template
         value_template: >-
-          {{ level | int != state_attr('fan.living_room_fan', 'percentage') | int(-1) }}
+          {{ level | int != state_attr(fan_entity, 'percentage') | int(-1) }}
       # The mode first, the level second: a mode change can overwrite the speed that was
       # just set.
-      - service: fan.set_preset_mode
+      - action: fan.set_preset_mode
         target:
-          entity_id: fan.living_room_fan
+          entity_id: "{{ fan_entity }}"
         data:
           preset_mode: normal
       # `fan.turn_on` with a percentage, not `fan.set_percentage`: a fan that is *off*
       # accepts the new level as a silent note (it beeps and stays where it is).
-      - service: fan.turn_on
+      - action: fan.turn_on
         target:
-          entity_id: fan.living_room_fan
+          entity_id: "{{ fan_entity }}"
         data:
           percentage: "{{ level | int }}"
 ```
 
-The six bands (`10/50/100/150/200/250` W) map onto six levels
-(`15/25/40/60/80/100` %). If you change a level, keep the trigger bands in step with it, or
-the automation stays silent in the band you left out. The five seconds in every `for:` are
-the damping; raise them if the fan still feels nervous. In the "off" branch a resting level
-(`fan.set_percentage` with, say, 15) is just as good as switching the fan off.
+The watt curve's six bands (`10/50/100/150/200/250` W) and the speed curve's
+(`12/20/26/30/34/36` km/h) both map onto the same six levels (`15/25/40/60/80/100` %), and the
+fan takes the **higher** of the two. The two curves are the same curve twice: with a CdA of
+0.40 m² and a drive efficiency of 0.97 rustbike's own model puts 100 W at about 26 km/h and
+250 W at about 36 km/h **on the flat**, which is where those six speed bands come from — so on
+level ground the fan answers as it always did, and the second curve only takes over where the
+road tilts. A 6 % climb leans on the watts (250 W is about 15 km/h up 6 % — the top watt band
+against the bottom speed band); a 6 % descent and a light gear spun fast lean on the speed (the
+fan stays on while the watts fall to nothing, because a rider rolling downhill should keep his
+air). That is what the "off" branch says too: it needs **both** inputs to be at the bottom, not
+one.
 
-**The same curve is built into rustbike.** For a rider who has no Home Assistant, the app drives a
-SwitchBot fan itself — over its own Bluetooth link, with these bands and these rules ([`[fan]` in the
-config](configuration.md#fan-a-fan-that-follows-the-watts)). **Pick one owner**: if both drive the same
-fan, they will take turns and the fan stutters — and while Home Assistant polls the fan it is also holding
-the Bluetooth link the app needs.
+If you change a level, keep both trigger lists in step with it, or the automation stays silent
+in the band you left out. The five seconds in every `for:` are the damping; raise them if the
+fan still feels nervous. In the "off" branch a resting level (`fan.set_percentage` with, say,
+15) is just as good as switching the fan off.
+
+The example is written the way Home Assistant stores it today: `triggers:`/`conditions:`/`actions:`
+at the top of the automation and `trigger:`/`action:` inside the lists (the older
+`trigger:`/`condition:`/`action:` spelling of those three top-level keys still works). Comments and
+blank lines are for reading — Home Assistant drops them when it saves the automation, and rewraps
+the long template; what it keeps is the meaning.
+
+**The watt curve is also built into rustbike.** For a rider who has no Home Assistant, the app drives a
+SwitchBot fan itself — over its own Bluetooth link, with these watt bands and these rules, and **without the
+speed half** (its `curve` is `[watts, percent]` pairs, [Configuration](configuration.md#fan-a-fan-that-follows-the-watts)).
+**Pick one owner**: if both drive the same fan, they will take turns and the fan stutters — and while Home
+Assistant polls the fan it is also holding the Bluetooth link the app needs.
 
 ## Example: a lamp that glows with the watts (a blueprint)
 

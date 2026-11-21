@@ -53,7 +53,7 @@ Two things the list will not show:
   peripherals, they are a keyboard as far as the system is concerned. They live in *Handlebar remote*,
   one group further down.
 
-**Fan** is the fan that follows the pedalled watts — the same curve the Home Assistant automation uses,
+**Fan** is the fan that follows the pedalled watts — the watt curve of the Home Assistant automation,
 editable here: `Follow the watts`, the damping (`Damping`, seconds a level has to hold), `When idle` (whether
 the app switches the fan off before a ride, after one, and while nobody pedals), and one row per **level**:
 the watts that reach it and the speed it asks for, with `+ level` for one more above the last and `−` to drop

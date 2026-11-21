@@ -3462,8 +3462,9 @@ pub struct Root {
     /// link is already gone. It lives here and not in the ride view because the rider wants its state
     /// *before* a ride and the row has to survive after one (`[fan]` in the config, [`crate::ble::fan`]).
     fan: Option<crate::ble::fan::Fan>,
-    /// The watts→speed rule for that fan — the same curve and the same rules as the Home Assistant
-    /// automation in [`docs/home-assistant.md`], for the riders who have no Home Assistant to run it.
+    /// The watts→speed rule for that fan — the same watt curve and the same rules as the Home Assistant
+    /// automation in [`docs/home-assistant.md`], for the riders who have no Home Assistant to run it (that
+    /// automation follows the ridden speed as well; this rule is fed the watts alone).
     fan_rule: crate::fan::FanRule,
     /// The row the connection column shows for it.
     fan_row: Option<crate::ui::connect::FanRow>,

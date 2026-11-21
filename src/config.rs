@@ -1278,10 +1278,11 @@ impl Default for Mqtt {
 
 /// The fan the app drives by itself.
 ///
-/// The same curve the Home Assistant automation in [`docs/home-assistant.md`] uses, brought into the app
-/// for the riders who have no Home Assistant: watts into bands, a band into a speed, and the ride's own
-/// state deciding when the fan runs at all. The one thing it does *not* do is talk to a broker — this is
-/// the app holding the fan's own Bluetooth link, see [`crate::ble::fan`].
+/// The same watt curve and the same rules the Home Assistant automation in [`docs/home-assistant.md`] uses,
+/// brought into the app for the riders who have no Home Assistant: watts into bands, a band into a speed, and
+/// the ride's own state deciding when the fan runs at all. That automation's **second** curve, the ridden
+/// speed, has no counterpart here — this fan follows the watts. The one thing the app does *not* do is talk to
+/// a broker — this is the app holding the fan's own Bluetooth link, see [`crate::ble::fan`].
 ///
 /// Three things about a fan make the shape of this: it is a machine with a motor, so letting it follow
 /// every wobble of the watts would make it hum up and down all ride (`hold_secs`); it has no idea what a
