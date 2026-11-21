@@ -54,6 +54,11 @@ connected while the next route is chosen — is the normal case, not a fault.
   their own. A ride on a **real route** is drawn as the **route's own shape**, filling the view — the same
   picture the arcade keeps in its corner ([arcade-view.md](arcade-view.md)), north-up, the part behind the
   rider in the rider's blue and the part ahead in the line's grey, the numbers on the same row underneath.
+  **The whole track is drawn first and the ridden part over it, and the ridden part is 25 % transparent** — so a
+  route that comes back down its own street reads the way it is ridden: the way out is blue, the way home is the
+  same grey line, and on the way home the rider sees himself riding *over* his own line with the route showing
+  through under him. Neither half hides the other, which is what a solid colour on top would do — and the
+  transparency is what makes that visible rather than the two colours taking turns.
 
 A ride that is a built-in training profile has no place on a map, so it is drawn as a **line**
 instead: where the ride is, where the kilometres fall, where the finish is, where the reference

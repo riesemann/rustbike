@@ -94,10 +94,13 @@ it, and nothing else.
   is read for is the shape of the ride and how much of it is left, not which way the handlebars point. The dot
   only moves as you do.
 * **What is behind and what is ahead**, in the line itself: the part already ridden is drawn in the sign's amber,
-  the rest dim, and the two meet exactly under the dot. That is also what fills the plate where the route leaves
+  the rest dim, and the two meet under the dot. That is also what fills the plate where the route leaves
   a corner of its own box empty — the shape says where you are going, the colour says how far you have come. The
   split is measured by **distance along the route**, not by the nearest track point: an out-and-back ride passes
-  the same place twice, and there the nearest point is the wrong one.
+  the same place twice, and there the nearest point is the wrong one. **The amber is laid over the whole track
+  and is 25 % transparent** ([the ride view](ride-view.md) has the full picture): on a route that comes back
+  down its own street the way home is the same line, and with the route showing through the rider reads that he
+  is riding *over* his own track instead of one of the two colours owning the street.
 * The plate keeps the **route's own proportions**: a long straight ride is a long thin plate, not a squashed
   square. It is drawn before the scanlines, so the bars of the screen run across it — it belongs to the picture
   and not to the glass in front of it.

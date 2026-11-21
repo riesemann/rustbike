@@ -873,7 +873,17 @@ fn draw_minimap(painter: &egui::Painter, area: Rect, minimap: &MiniMap) {
         ),
         size + egui::Vec2::splat(MINIMAP_PAD_PX * 2.0),
     );
-    let skin = minimap::Skin {
+    let skin = corner_skin(plate);
+    minimap::draw(painter, plate, minimap, &skin, None);
+}
+
+/// The corner's own ink — the neon the plate is painted in, and the two widths the track is drawn with.
+///
+/// Its own function because the painter and the tests have to agree about it: the ridden half is painted
+/// [`minimap::Skin::behind_ink`] — 25 % transparent, over the track — and a test that looked for the solid
+/// tone would find nothing and pass for the wrong reason.
+fn corner_skin(plate: Rect) -> minimap::Skin {
+    minimap::Skin {
         plate: Some(MINIMAP_PLATE),
         edge: Some(EDGE.gamma_multiply(0.5)),
         ahead: MINIMAP_TRACK,
@@ -884,8 +894,7 @@ fn draw_minimap(painter: &egui::Painter, area: Rect, minimap: &MiniMap) {
         dot_ring: MINIMAP_PLATE,
         dot_radius: (plate.width().min(plate.height()) * 0.035).clamp(2.5, 5.5),
         pad: MINIMAP_PAD_PX,
-    };
-    minimap::draw(painter, plate, minimap, &skin, None);
+    }
 }
 
 /// The two lines of the television, and the warning that this is a picture and not a window: fine dark bars
@@ -1070,8 +1079,9 @@ mod tests {
                 _ => None,
             })
             .expect("the corner map has a plate");
-        // Both halves, without the dot's own point twice: the track as a whole.
-        let mut track = minimap_line(output, MINIMAP_DONE).unwrap_or_default();
+        // Both halves, without the dot's own point twice: the track as a whole. The ridden half is found by
+        // the ink it is painted in (25 % transparent), not by the skin's solid tone.
+        let mut track = minimap_line(output, corner_skin(plate).behind_ink()).unwrap_or_default();
         track.extend(minimap_line(output, MINIMAP_TRACK).unwrap_or_default());
         assert!(
             track.len() > 4,
@@ -1863,21 +1873,26 @@ mod tests {
         let mut arcade = straight(0.0, 25.0, 0.0, 0.0);
         arcade.minimap = Some(&minimap);
         let at_start = paint(&arcade);
+        let start_ink = corner_skin(corner_map(&at_start).0).behind_ink();
         assert!(
-            minimap_line(&at_start, MINIMAP_DONE).is_none(),
+            minimap_line(&at_start, start_ink).is_none(),
             "no part of the route is behind the rider yet"
         );
         assert!(minimap_line(&at_start, MINIMAP_TRACK).is_some());
 
-        // Halfway: an amber piece that ends at the dot and a dim one that starts there.
+        // Halfway: an amber piece that ends at the dot and a dim one that starts there — and the amber one is
+        // 25 % transparent and laid over the dim one, so a rider reads that he is on his own line again.
         let halfway = profile.at_distance(middle).expect("a reading");
         minimap.place(halfway.latlon, halfway.distance_m);
         let mut halfway_frame = straight(middle, 25.0, 0.0, 0.0);
         halfway_frame.minimap = Some(&minimap);
         let halfway_output = paint(&halfway_frame);
-        let (_, _, dot) = corner_map(&halfway_output);
-        let behind = minimap_line(&halfway_output, MINIMAP_DONE).expect("a ridden piece");
+        let (plate, _, dot) = corner_map(&halfway_output);
+        let behind =
+            minimap_line(&halfway_output, corner_skin(plate).behind_ink()).expect("a ridden piece");
         let ahead = minimap_line(&halfway_output, MINIMAP_TRACK).expect("a piece to come");
+        // The two pieces meet under the rider's dot: the ridden one is drawn over the track and covers the
+        // joint, so the split still reads as one point.
         let near = |point: &egui::Pos2, dot: &egui::Pos2| {
             (point.x - dot.x).abs() < 0.5 && (point.y - dot.y).abs() < 0.5
         };
@@ -1901,7 +1916,8 @@ mod tests {
             minimap_line(&done, MINIMAP_TRACK).is_none(),
             "nothing of the route is still ahead"
         );
-        let behind = minimap_line(&done, MINIMAP_DONE).expect("a ridden track");
+        let end_ink = corner_skin(corner_map(&done).0).behind_ink();
+        let behind = minimap_line(&done, end_ink).expect("a ridden track");
         let (_, track, _) = corner_map(&done);
         assert!(
             (behind.len() as i32 - track.len() as i32).abs() <= 1,
@@ -1923,7 +1939,8 @@ mod tests {
         let mut hairpin_frame = straight(450.0, 25.0, 0.0, 0.0);
         hairpin_frame.minimap = Some(&hairpin_map);
         let hairpin_output = paint(&hairpin_frame);
-        let ridden = minimap_line(&hairpin_output, MINIMAP_DONE).expect("a ridden piece");
+        let hairpin_ink = corner_skin(corner_map(&hairpin_output).0).behind_ink();
+        let ridden = minimap_line(&hairpin_output, hairpin_ink).expect("a ridden piece");
         let still_to_come = minimap_line(&hairpin_output, MINIMAP_TRACK).expect("a piece to come");
         assert!(
             ridden.len() > still_to_come.len() * 2,

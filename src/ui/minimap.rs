@@ -165,9 +165,27 @@ pub struct Skin {
     pub pad: f32,
 }
 
+/// How opaque the ridden half is drawn — **25 % transparent**, over the whole track. The thing a rider wants
+/// to see is that he is riding *over* his own line: he covered the way out, the route is the same street back,
+/// and the two are the same pixels. So the ridden half lies on top, and it lets what it covers show through —
+/// the route stays readable under it instead of one of the two colours owning the street.
+const BEHIND_ALPHA: f32 = 0.75;
+
+impl Skin {
+    /// The ink the ridden half is actually painted in: [`Skin::behind`], 25 % transparent.
+    ///
+    /// Its own method because the painter and the tests have to agree about it — a test that looks for the
+    /// solid tone would find nothing, and would pass for the wrong reason.
+    pub(crate) fn behind_ink(&self) -> Color32 {
+        self.behind.gamma_multiply(BEHIND_ALPHA)
+    }
+}
+
 /// Paint the route into `plate`: the whole track with a dot where the rider is, and the line split there —
 /// behind in [`Skin::behind`], ahead in [`Skin::ahead`]. The plate keeps the route's own proportions, so the
-/// caller sizes it from [`MiniMap::extents`].
+/// caller sizes it from [`MiniMap::extents`]. **The whole track is drawn first and the ridden part over it**
+/// ([`BEHIND_ALPHA`]), which is what a route that comes back down its own street is read for: the rider sees
+/// himself on the way home riding over the line he made on the way out.
 ///
 /// North is up and west is left, so a track coordinate lands directly in the plate — the y axis only has to
 /// be turned round, because the screen counts downwards.
@@ -214,16 +232,20 @@ pub fn draw(
     behind.push(dot);
     let mut ahead = mapped(&map.track[upto..]);
     ahead.insert(0, dot);
-    if drawn(&behind) {
-        painter.add(egui::Shape::line(
-            behind,
-            Stroke::new(skin.behind_width, skin.behind),
-        ));
-    }
+    // **The whole track first, the ridden part over it** — and the ridden part is 25 % transparent
+    // ([`Skin::behind_ink`]), so what it covers still reads under it: on a route that comes back down its own
+    // street the rider sees himself riding *over* his own line, instead of one of the two colours owning the
+    // street.
     if drawn(&ahead) {
         painter.add(egui::Shape::line(
             ahead,
             Stroke::new(skin.ahead_width, skin.ahead),
+        ));
+    }
+    if drawn(&behind) {
+        painter.add(egui::Shape::line(
+            behind,
+            Stroke::new(skin.behind_width, skin.behind_ink()),
         ));
     }
     // The reference ride, under the rider: where it was when this ride is here. Drawn first, so a ghost that

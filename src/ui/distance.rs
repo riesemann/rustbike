@@ -388,6 +388,44 @@ mod tests {
         profile
     }
 
+    /// The same street twice: 300 m north, a 25 m turn at the far end, and then back down the very same
+    /// street. Every sample of the way back sits exactly on the way out — the case the ridden half's
+    /// transparency is for, because without it one direction covers the other and the rider cannot see that he
+    /// is riding over his own line.
+    ///
+    /// The turn is there because a route that is *exactly* straight has no width at all, and a plate of no
+    /// width has nothing to draw in.
+    fn out_and_back_route() -> ElevationProfile {
+        let metres_per_degree_lat = 111_132.0f64;
+        let metres_per_degree_lon = metres_per_degree_lat * 48.0f64.to_radians().cos();
+        let mut legs: Vec<(f64, f64)> =
+            (0..=30).map(|step| (f64::from(step) * 10.0, 0.0)).collect();
+        legs.extend([(300.0, 12.5), (300.0, 25.0), (300.0, 12.5)]);
+        legs.extend((0..=30).map(|step| (300.0 - f64::from(step) * 10.0, 0.0)));
+
+        let mut profile = ElevationProfile::default();
+        let mut travelled = 0.0;
+        let mut previous: Option<(f64, f64)> = None;
+        for (north, east) in legs {
+            if let Some((last_north, last_east)) = previous {
+                travelled += ((north - last_north).powi(2) + (east - last_east).powi(2)).sqrt();
+            }
+            previous = Some((north, east));
+            profile.samples.push(crate::route::profile::ProfileSample {
+                distance_m: travelled,
+                elevation_m: 0.0,
+                gradient_pct: 0.0,
+                segment: 0,
+                latlon: crate::geo::LatLon {
+                    lat: 48.0 + north / metres_per_degree_lat,
+                    lon: 11.0 + east / metres_per_degree_lon,
+                },
+                elapsed_s: None,
+            });
+        }
+        profile
+    }
+
     /// The road, found by its colour — the one filled band the bar paints.
     fn road_rect(output: &egui::FullOutput) -> Rect {
         output
@@ -429,13 +467,14 @@ mod tests {
     /// The route's track as it was drawn: every point of both halves, so a test can measure the shape
     /// instead of the constants that placed it.
     fn track(output: &egui::FullOutput) -> Vec<egui::Pos2> {
+        let ink = MAP_SKIN.behind_ink();
         output
             .shapes
             .iter()
             .filter_map(|clipped| match &clipped.shape {
                 egui::Shape::Path(path)
                     if matches!(path.stroke.color, egui::epaint::ColorMode::Solid(colour)
-                        if colour == MAP_SKIN.behind || colour == MAP_SKIN.ahead) =>
+                        if colour == ink || colour == MAP_SKIN.ahead) =>
                 {
                     Some(path.points.clone())
                 }
@@ -450,6 +489,91 @@ mod tests {
         let points = track(output);
         assert!(points.len() > 2, "the route is drawn: {points:?}");
         Rect::from_points(&points)
+    }
+
+    /// The points of **one half** of the line, found by the ink it is painted in.
+    fn half(output: &egui::FullOutput, colour: Color32) -> Vec<egui::Pos2> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Path(path)
+                    if matches!(path.stroke.color, egui::epaint::ColorMode::Solid(c) if c == colour) =>
+                {
+                    Some(path.points.clone())
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// The ink the ridden half is painted in, as the painter works it out.
+    fn behind_ink() -> Color32 {
+        MAP_SKIN.behind_ink()
+    }
+
+    /// Where in the frame a half was painted, in paint order — what is laid down last is what the rider sees.
+    fn painted_at(output: &egui::FullOutput, colour: Color32) -> Option<usize> {
+        output.shapes.iter().position(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Path(path)
+                if matches!(path.stroke.color, egui::epaint::ColorMode::Solid(c) if c == colour))
+        })
+    }
+
+    /// The ridden part of the picture lies **over** the whole track and lets it show through — that is what a
+    /// route that comes back down its own street is read for: the way out was ridden, the way home is the same
+    /// street, and both are the same pixels. So the ridden colour has to be the *last* thing laid over the
+    /// line, and it has to be transparent: painted first, or painted solid, one of the two would hide the
+    /// other and the picture would say something untrue about the ride.
+    #[test]
+    fn the_ridden_half_lies_over_the_track_and_lets_it_show_through() {
+        let profile = out_and_back_route();
+        let mut map = MiniMap::of(&profile).expect("a route with a place has a shape");
+        // 150 m down the way back: the way out is ridden, the rest of the way back is still ahead, and the two
+        // lie on exactly the same points of the map.
+        let at = profile
+            .at_distance(500.0)
+            .expect("a reading on the way back");
+        map.place(at.latlon, at.distance_m);
+
+        let output = draw_with(&bar(None), &map);
+        let ahead_at = painted_at(&output, MAP_SKIN.ahead).expect("the whole track is painted");
+        let behind_at = painted_at(&output, behind_ink()).expect("the ridden part is painted");
+        assert!(
+            behind_at > ahead_at,
+            "the ridden part is painted over the track: index {behind_at} against {ahead_at}"
+        );
+
+        // 25 % transparent — so what it covers shows through, and by the same token nothing is hidden.
+        let alpha = match output.shapes[behind_at].shape {
+            egui::Shape::Path(ref path) => match path.stroke.color {
+                egui::epaint::ColorMode::Solid(colour) => f32::from(colour.a()) / 255.0,
+                ref other => panic!("the ridden half has a plain colour: {other:?}"),
+            },
+            ref other => panic!("the ridden half is a line: {other:?}"),
+        };
+        assert!(
+            (alpha - 0.75).abs() < 0.01,
+            "the ridden line is 25 % transparent: alpha {alpha:.3}"
+        );
+
+        // And the two passes really are one street: the way back runs through points the way out is drawn in,
+        // which is the case all of this is for.
+        let ridden = half(&output, behind_ink());
+        let ahead = half(&output, MAP_SKIN.ahead);
+        let shared = ahead
+            .iter()
+            .filter(|point| {
+                ridden
+                    .iter()
+                    .any(|other| (*other - **point).length() < 0.01)
+            })
+            .count();
+        assert!(
+            shared > 2,
+            "the way back lies on the way out ({shared} points shared)"
+        );
     }
 
     /// A ride with a **place** behind it is drawn as the route's own shape, filling the view — the bar's line
