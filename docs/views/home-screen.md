@@ -16,18 +16,24 @@ and the view, start**.
   comes back only as the fallback for a picture that will not decode. It stood over the form until a Mac with
   a small monitor showed that the form needs that height more than the picture does; a gap under it keeps the
   connection from reading as its caption.
-* **The three ways to a route**, side by side under *Route*: **Real route** (`r`) and **Virtual
-  route** (`v`), each of which opens a picker of its own ([route-picker.md](route-picker.md)), and
+* **The ways to a route**, side by side under *Route*: **Real route** (`r`), **Virtual route** (`v`) and
+  **Workout** (`w`), each of which opens a picker of its own ([route-picker.md](route-picker.md)), and
   **History** (`h`) — the ride list, where a row that is picked **becomes the route** you are about
   to ride ([history.md](history.md)). A route already ridden is a route you can pick up again, so the
-  list belongs with the other two. None of the three rides anything by itself: each hands its route
+  list belongs with the others. None of them rides anything by itself: each hands its route
   back here, and *Start ride* is the one place a ride begins.
-* **Route** — what was picked, as one line in **white** with **its own shape** in front of it: the same small
-  profile picture the route's row carries in the picker, then the name, the distance and the metres climbed, all
-  a gap above the buttons that change the route. A name says which route; the picture says what it is. A file
-  with no shape to draw falls back to the small blue triangle the line always had (the colour of the chosen
-  surface chip, so "this is the one" is one colour on the whole screen). Until something is picked the line
-  says so in the weak grey of a field label, and *Start ride* is not enabled.
+  **The workouts have a list of their own** rather than a row among the sessions: a `.erg` is not a shape to
+  ride for its metres but a prescription to hold for its minutes, and a rider looking for one is not looking
+  for a road. Its rows carry the two numbers a workout has — how long it runs, the load it averages — where a
+  route's row has a distance and a climb.
+* **Route** — what was picked, as one line in **white** with **its own picture** in front of it: the same plate
+  the row carries in the picker, drawn by the same job — a route brings its gradient shape, a **workout its
+  prescription** (the filled shape the strip under the ride draws) — then the name, the distance and the metres
+  climbed, all a gap above the buttons that change the route. A name says which route; the picture says what it
+  is. Only a thing with **no** picture at all (a file that cannot be read back) falls back to the small triangle
+  the line always had (the colour of the chosen surface chip, so "this is the one" is one colour on the whole
+  screen). Until something is picked the line says so in the weak grey of a field label, and *Start ride* is not
+  enabled.
 * **The connection column on the right** — the hardware in a panel of its own, **one row per device**, and
   **350 points wide** before *Text size*: wide enough that a row carrying a name, a state and an address stays
   one line, because a wrapped row is a taller column — and a taller column is what pushes the page's own
@@ -99,19 +105,30 @@ with it.
   costs. Each choice is a **button** — the same widget the settings page's switches are, and **exactly the
   same size**: the same writing, the same box, no air of its own — with a small **pictogram** in front of its
   name: a road, a grain scatter, a mountain profile. The **chosen** chip is the app's amber with dark writing
-  on it — the chip sets that itself, so it is the same amber here as on the settings page.
+  on it — the chip sets that itself, so it is the same amber here as on the settings page. **On a workout all
+  of this is switched off**: its trainer is sent a *power* rather than a slope, so the surface is not part of
+  that ride at all, and the line under the chips says exactly that ("not sent on a workout") instead of naming
+  a surface nothing would use. The keys `1`/`2`/`3` are refused as well, with the reason in the status line —
+  a key that does nothing looks broken.
 * **View** — what the ride will *look* like: **Map** (the route's own place), **Distance** (the ride as
-  one line with its kilometres), **Arcade** (a cabinet's neon floor, [arcade-view.md](arcade-view.md)) or
-  **Glider** (a side-scroller flown by the watts, [glider-view.md](glider-view.md)).
-  The map needs a place behind the route, so it is the one choice a built-in session cannot offer — the
-  chip is there, disabled, with the reason under it, and a session rides on *Distance* until a route from
-  a file is picked. The choice is written to the config when it changes, so the next ride starts with the
+  one line with its kilometres), **Arcade** (a cabinet's neon floor, [arcade-view.md](arcade-view.md)),
+  **Glider** (a side-scroller flown by the watts, [glider-view.md](glider-view.md)) or **Graph** (the ride's
+  own power, heart rate and cadence as lines over time, with the averaged power drawn heaviest,
+  [graph-view.md](graph-view.md)).
+  The map needs a place behind the route, so it is the one choice a built-in session cannot offer; a
+  **workout** goes further and has *no* choice at all — a load prescribed over time has no place and no road,
+  so **Graph** is the view it is drawn in, and the other four chips are disabled with that as their reason
+  ("a workout is a load over time - the graph is the view it has"). Picking a workout does not overwrite the
+  view the rider chose for routes: the next route comes back in it.
+  The choice is written to the config when it changes, so the next ride starts with the
   view this one was watched in, and `v` in the ride changes it there (see
   [ride-view.md](ride-view.md)). The line under the chips says which view the ride will actually use and
   what it shows. Each choice carries its own pictogram, so the two rows are told apart at a glance: a
   **pin** for the map, a **ruler** for the distance, a **circuit** for the arcade, a **canopy** for the
-  glider.
-* **Difficulty** — `+` and `-` scale the route's gradient before it is sent to the trainer.
+  glider, a **rising line** for the graph.
+* **Difficulty** — `+` and `-` scale the route's gradient before it is sent to the trainer. The slider is
+  greyed out on a workout for the same reason the surface is: the load is the file's own, and there is no
+  gradient to scale (the tooltip says so).
 * **The foot**: reading left to right, **Quit** and **Config** — the way out of the app and the page it
   edits its constants on, at the left end and a step apart — and **Start ride** (the amber button,
   `enter`) at the right end, which exists only
@@ -119,7 +136,7 @@ with it.
   too, and that key is in the button's *tooltip* rather than in its label: a label says what a button does.
 * Under them: **only the status** — the one line that answers what the *app* did (an import that copied
   three routes, a start that was refused, a connection that ended). *What the rider did* is not repeated
-  there: a picked route is written on the screen already, white with the triangle in front of it, and a line
+  there: a picked route is written on the screen already, white with its picture in front of it, and a line
   under the buttons that repeats a line above them is noise. The keys line and the paths line are gone from
   this screen too (a keys line cannot be true any more, and where the library lives is the settings page's
   business).
@@ -130,8 +147,9 @@ with it.
 | --- | --- |
 | `r` | the picker for your own files (real routes) |
 | `v` | the picker for the built-in sessions (virtual routes) |
-| `1` `2` `3` | the surface |
-| `+` / `-` | the difficulty — one step of 0.05; the slider above shows where it stands |
+| `w` | the picker for the **workouts** (the `.erg` files in the same folder) |
+| `1` `2` `3` | the surface (not on a workout: its trainer is asked for a power, not a slope) |
+| `+` / `-` | the difficulty — one step of 0.05; the slider above shows where it stands (not on a workout) |
 | `enter` | start the ride — at once, and only when the hardware is in and a route is picked |
 | `h` | the history ([history.md](history.md)) — the third way to a route |
 | `c` | the settings page ([settings-page.md](settings-page.md)) — the only place routes are imported |

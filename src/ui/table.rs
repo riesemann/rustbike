@@ -88,13 +88,20 @@ pub trait Rows {
     /// The cells of one row, in the order of the table's columns.
     fn cells(&self, row: usize) -> &[String];
 
-    /// The route's gradients over its distance, one per column of the picture — empty where there is no shape
-    /// to draw.
-    fn picture(&self, row: usize) -> &[f64];
+    /// What this row is **pictured** by — the shape of a route, or the load a workout prescribes.
+    ///
+    /// Two answers and not one series of numbers, because the two things a list can hold are not the same
+    /// picture: a route is a gradient over a distance, a workout is a load over time. The table asks and
+    /// draws whatever it is handed; which one it is, is the list's business.
+    fn thumb(&self, row: usize) -> Thumb<'_>;
 
-    /// The one cell that carries a colour of its own (a ride's standing against the best), and that colour.
-    fn coloured_cell(&self, _row: usize) -> Option<(usize, Color32)> {
-        None
+    /// The cells that carry a colour of their own, with their colours: a ride's standing against the best of
+    /// its route, and the one thing that says *what kind of ride* a row was.
+    ///
+    /// A list and not a single cell, because a row can honestly have two: a **workout** ride is marked by its
+    /// name, and its standing is still a standing.
+    fn coloured_cells(&self, _row: usize) -> Vec<(usize, Color32)> {
+        Vec::new()
     }
 
     /// A colour for the whole row (a file that cannot be read), where it has one.
@@ -121,6 +128,42 @@ pub struct Outcome {
     /// also picked opens what the row is for, and the button that was pressed would have done something
     /// else entirely.
     pub control: Option<(usize, usize)>,
+}
+
+/// What a row of a table is pictured by — the two drawings a list of this app can ask for.
+///
+/// It lives here, in the table's own vocabulary, so that the table does not have to know what a route or a
+/// workout is: it draws the shape it is handed, and the list that holds the rows decides which one that is.
+pub enum Thumb<'a> {
+    /// A route's gradients, one per column of the picture — empty where there is no shape to draw.
+    Grades(&'a [f64]),
+    /// A workout's own prescription, straight from the file ([`crate::ui::workout::thumb`]).
+    Workout(&'a crate::erg::ErgWorkout),
+}
+
+impl Thumb<'_> {
+    /// Whether there is anything to draw at all. A row without a picture still gets its column reserved, so
+    /// that a list's rows and its heading row stand at the same widths.
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Thumb::Grades(grades) => grades.is_empty(),
+            Thumb::Workout(workout) => workout.duration_s() <= 0.0,
+        }
+    }
+
+    /// The picture itself, at the plate it is given.
+    ///
+    /// Public because the table is not the only place a row's own picture stands: the home screen draws the
+    /// same picture in front of the name of what it has picked, and it asks this rather than drawing a second
+    /// version of either shape (a route's gradients, a workout's prescription).
+    pub fn draw(&self, painter: &egui::Painter, plate: egui::Rect, steep_max_pct: f64) {
+        match self {
+            Thumb::Grades(grades) => {
+                crate::ui::profile::preview(painter, plate, grades, steep_max_pct);
+            }
+            Thumb::Workout(workout) => crate::ui::workout::thumb(painter, plate, workout),
+        }
+    }
 }
 
 /// The controls a list puts at the **right end of its rows** — the things a row is for that a page-level
@@ -312,12 +355,12 @@ pub fn show(
         head_rect,
         columns,
         None,
-        &[],
+        Thumb::Grades(&[]),
         &column_widths,
         draw_picture,
         font,
         head_colour,
-        None,
+        Vec::new(),
         head_colour,
         steep_max_pct,
     );
@@ -361,7 +404,7 @@ pub fn show(
                     rect,
                     columns,
                     Some(rows.cells(index)),
-                    rows.picture(index),
+                    rows.thumb(index),
                     &column_widths,
                     draw_picture,
                     font,
@@ -372,7 +415,7 @@ pub fn show(
                     } else {
                         text_colour
                     }),
-                    rows.coloured_cell(index),
+                    rows.coloured_cells(index),
                     text_colour,
                     steep_max_pct,
                 );
@@ -502,12 +545,12 @@ fn draw_line(
     rect: Rect,
     columns: &[Column],
     cells: Option<&[String]>,
-    picture: &[f64],
+    thumb: Thumb<'_>,
     widths: &[f32],
     draw_picture: bool,
     font: &FontId,
     colour: Color32,
-    coloured_cell: Option<(usize, Color32)>,
+    coloured_cells: Vec<(usize, Color32)>,
     head_colour: Color32,
     steep_max_pct: f64,
 ) -> Vec<Rect> {
@@ -517,10 +560,10 @@ fn draw_line(
         // The column is reserved whether or not this row has a picture, so that the heading row and the rows
         // are laid out to the same widths — a table whose heading sits 73 px to the left of its values is
         // worse than no heading at all.
-        if !picture.is_empty() {
+        if !thumb.is_empty() {
             let plate =
                 Rect::from_min_size(egui::pos2(x, rect.center().y - PREVIEW.y / 2.0), PREVIEW);
-            crate::ui::profile::preview(painter, plate, picture, steep_max_pct);
+            thumb.draw(painter, plate, steep_max_pct);
         }
         x += PREVIEW.x + PICTURE_GAP;
     }
@@ -548,10 +591,11 @@ fn draw_line(
         let (text, colour) = match cells {
             None => (column.heading.to_string(), head_colour),
             Some(cells) => {
-                let colour = match coloured_cell {
-                    Some((cell, colour)) if cell == index => colour,
-                    _ => colour,
-                };
+                let colour = coloured_cells
+                    .iter()
+                    .find(|(cell, _)| *cell == index)
+                    .map(|(_, colour)| *colour)
+                    .unwrap_or(colour);
                 (cells[index].clone(), colour)
             }
         };
@@ -596,8 +640,8 @@ mod tests {
             &self.0[row]
         }
 
-        fn picture(&self, _row: usize) -> &[f64] {
-            &[]
+        fn thumb(&self, _row: usize) -> Thumb<'_> {
+            Thumb::Grades(&[])
         }
     }
 

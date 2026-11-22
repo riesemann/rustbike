@@ -21,7 +21,7 @@ use crate::config::Config;
 use crate::history::{History, RideEntry};
 use crate::training::TrainingProfile;
 use crate::ui::style::{ROW_PT, TITLE_PT};
-use crate::ui::table::{self, Column};
+use crate::ui::table::{self, Column, Thumb};
 use crate::units::Units;
 
 /// What the rider asked the list for.
@@ -134,7 +134,17 @@ pub enum RowStrava {
 pub enum Picked {
     /// The ride's own track, and the name the ride gave the route — carried along so that the page which
     /// takes it over (the home screen, which then names it) has something to call it.
-    File { path: PathBuf, name: String },
+    ///
+    /// A ride that was a **workout** carries two more things, and both come out of the ride's own files: the
+    /// prescription it was ridden to, when the app kept one — with it, picking the row again is picking that
+    /// *workout* again, the same thing the workouts' list does — and the flag that says it was a workout at
+    /// all, which is what the screen needs to explain itself when the prescription is not there.
+    File {
+        path: PathBuf,
+        name: String,
+        workout: bool,
+        prescription: Option<crate::erg::ErgWorkout>,
+    },
     /// A training session, by value: the book it comes from can be rewritten while the list is up, and a
     /// route picked before that must not change under the rider's feet.
     Profile(TrainingProfile),
@@ -149,9 +159,22 @@ struct Row {
     /// The colour the standing is written in — the ride's own standing against the best of its route, so
     /// `best` is gold and a gap is green or orange.
     gap_colour: Option<Color32>,
+    /// Whether this ride was a **workout** (an `.erg` prescription rather than a road), as the sidecar says.
+    ///
+    /// The **flag**, and not [`Self::prescription`]: a ride recorded before the app kept the prescription is
+    /// still a workout, and the row says so in its tip ([`Rows::hint`]) — it simply has no picture to draw.
+    /// No colour of its own: the amber was tried on the name and taken back out, because the picked row is the
+    /// amber plate and an amber name on it is invisible.
+    workout: bool,
     /// The route's gradients over its distance, one per column of the picture — empty where there is no
-    /// shape to draw: a file that has gone, or one that cannot be read back.
+    /// shape to draw: a file that has gone, or one that cannot be read back. A workout has none, and is
+    /// pictured by [`Self::prescription`] instead.
     picture: Vec<f64>,
+    /// The workout this ride was ridden to, as the ride's own sidecar kept it — the prescription *this* ride
+    /// was ridden against, which is not necessarily what the `.erg` in the routes folder says today (it may
+    /// have been edited, or deleted). Empty for a route ride, and empty for a workout recorded before the
+    /// sidecar kept one: those rows are workouts with no picture to draw.
+    prescription: Option<crate::erg::ErgWorkout>,
     /// What this row hands over if it is picked: the route, not the ride.
     picked: Picked,
     /// The ride's own record file, which is what a question about *this* row is about
@@ -215,6 +238,14 @@ const DELETE_COLUMN: Column = table::action("delete");
 
 /// The column the standing is written in — the one cell that carries a colour of its own.
 const GAP_COLUMN: usize = 8;
+
+/// The column a ride's name is written in.
+///
+/// Only the **tests** name it: the row colours the standing and nothing else (an amber name on a picked row
+/// was yellow on yellow — see the note on `hint`), and a test that looks for a name in `cells[1]` says what it
+/// means by that.
+#[cfg(test)]
+const ROUTE_COLUMN: usize = 1;
 /// The colours the standing is written in: the app's amber for the best ride on that route, green for one
 /// that beat it, orange for one that did not.
 const BEST_COLOUR: Color32 = crate::ui::style::AMBER;
@@ -407,7 +438,9 @@ impl HistoryScreen {
                     gap,
                 ],
                 gap_colour,
+                workout: meta.workout,
                 picture,
+                prescription: meta.prescription.clone(),
                 picked: self.picked_from(ride, name.clone()),
                 sidecar: ride.sidecar.clone(),
                 tcx: ride.tcx.clone(),
@@ -552,10 +585,14 @@ impl HistoryScreen {
             return Picked::Profile(profile.clone());
         }
         // The ride's own track is the route that was ridden, so it is rideable as long as the file is
-        // there at all — and the file is what the list was just read from.
+        // there at all — and the file is what the list was just read from. A **workout** ride says so, and
+        // brings the prescription it was ridden to along, because picking it again means picking that
+        // workout (the recorded track of a workout is not a road).
         Picked::File {
             path: ride.tcx.clone(),
             name,
+            workout: ride.meta.workout,
+            prescription: ride.meta.prescription.clone(),
         }
     }
 
@@ -1072,11 +1109,35 @@ impl table::Rows for Vec<Row> {
     fn cells(&self, row: usize) -> &[String] {
         &self[row].cells
     }
-    fn picture(&self, row: usize) -> &[f64] {
-        &self[row].picture
+    fn thumb(&self, row: usize) -> Thumb<'_> {
+        // The same two answers the picker's tables give: a workout is pictured by its prescription (its own,
+        // kept in the sidecar), everything else by its gradients.
+        match &self[row].prescription {
+            Some(workout) => Thumb::Workout(workout),
+            None => Thumb::Grades(&self[row].picture),
+        }
     }
-    fn coloured_cell(&self, row: usize) -> Option<(usize, Color32)> {
-        self[row].gap_colour.map(|colour| (GAP_COLUMN, colour))
+    fn coloured_cells(&self, row: usize) -> Vec<(usize, Color32)> {
+        let mut coloured = Vec::with_capacity(1);
+        if let Some(colour) = self[row].gap_colour {
+            coloured.push((GAP_COLUMN, colour));
+        }
+        coloured
+    }
+
+    /// What the row says about itself on the hover, where there is nothing on the row to show it.
+    ///
+    /// A workout ride is told apart by its **picture** — a prescription rather than a gradient — so the name
+    /// needs no colour of its own. That was tried and taken back out: the picked row is the app's amber plate,
+    /// and an amber name on it is yellow on yellow. What is left over is the one case a picture cannot cover:
+    /// a workout whose prescription is not in the ride's files (recorded before the app kept one), which would
+    /// otherwise look exactly like a route ride whose route file has gone.
+    fn hint(&self, row: usize) -> Option<&str> {
+        let row = &self[row];
+        (row.workout && row.prescription.is_none()).then_some(
+            "a workout - the ride's own files do not hold the prescription it was ridden to (recorded \
+             before the app kept one)",
+        )
     }
 }
 
@@ -1732,6 +1793,10 @@ mod tests {
             HistoryAction::Pick(Picked::File {
                 path: config.data_dir().join("rides/ride-file.tcx"),
                 name: "Somewhere else".to_string(),
+                // A ride on a file: no workout flag, no prescription — the plain case, and the one these
+                // two tests are about.
+                workout: false,
+                prescription: None,
             })
         );
 
@@ -2576,9 +2641,251 @@ mod tests {
             HistoryAction::Pick(Picked::File {
                 path: config.data_dir().join("rides/ride-file.tcx"),
                 name: "Somewhere else".to_string(),
+                // A ride on a file: no workout flag, no prescription — the plain case, and the one these
+                // two tests are about.
+                workout: false,
+                prescription: None,
             }),
             "the second click on a picked row rides it"
         );
         let _ = built_in;
+    }
+
+    /// A ride that is **no** workout keeps the ordinary ink, and its tip says nothing: only a workout has
+    /// something to say about itself that the row cannot show.
+    #[test]
+    fn a_route_ride_has_no_colour_or_tip_of_its_own() {
+        let (config, rides) = scratch("plain-mark");
+        write_ride(
+            &rides,
+            "ride-100",
+            "Flat 20 km",
+            "session-id",
+            100.0,
+            1_000.0,
+        );
+        let mut screen = HistoryScreen::new();
+        loaded(&mut screen, &config, &rides);
+        use crate::ui::table::Rows;
+        let rows = &screen.rows;
+        let route = rows
+            .iter()
+            .position(|row| row.cells[ROUTE_COLUMN] == "Flat 20 km")
+            .expect("the route is a row");
+        assert!(
+            !rows
+                .coloured_cells(route)
+                .iter()
+                .any(|(column, _)| *column == ROUTE_COLUMN),
+            "a route ride's name keeps the ordinary ink: {:?}",
+            rows.coloured_cells(route)
+        );
+        assert_eq!(rows.hint(route), None, "and it has nothing to explain");
+    }
+
+    /// A workout ride's name is **not** written in a colour of its own. The amber was tried and taken back
+    /// out: the picked row is the amber plate, so an amber name on it is yellow on yellow. What tells a workout
+    /// apart is its picture — and, where there is no picture to draw (a ride recorded before the app kept the
+    /// prescription), the row's own tip.
+    #[test]
+    fn a_workout_ride_has_no_name_colour_but_says_what_it_is() {
+        let (config, rides) = scratch("workout-mark");
+        write_ride(
+            &rides,
+            "ride-100",
+            "Flat 20 km",
+            "session-id",
+            100.0,
+            1_000.0,
+        );
+        let marked = |stem: &str, at: f64, name: &str, prescription: bool| {
+            let mut meta = RideMeta::new(
+                "workout-id".into(),
+                Some(name.into()),
+                at,
+                1.0,
+                true,
+                10_000.0,
+                100.0,
+            );
+            meta.distance_m = 10_000.0;
+            meta.workout = true;
+            if prescription {
+                meta.prescription = Some(
+                    crate::erg::parse(
+                        "[COURSE HEADER]\nMINUTES WATTS\n[END COURSE HEADER]\n[COURSE DATA]\n\
+                         0.0 150\n2.0 150\n2.0 300\n4.0 300\n[END COURSE DATA]\n",
+                        None,
+                        None,
+                    )
+                    .expect("the workout parses"),
+                );
+            }
+            std::fs::write(
+                rides.join(format!("{stem}.meta.json")),
+                serde_json::to_string(&meta).expect("serialise"),
+            )
+            .expect("write the sidecar");
+        };
+        marked("ride-200", 200.0, "4 X 4 MIN INTERVALS", true);
+        marked("ride-300", 300.0, "OLD INTERVALS", false);
+
+        let mut screen = HistoryScreen::new();
+        loaded(&mut screen, &config, &rides);
+        use crate::ui::table::Rows;
+        let rows = &screen.rows;
+        let at = |name: &str| {
+            rows.iter()
+                .position(|row| row.cells[ROUTE_COLUMN] == name)
+                .unwrap_or_else(|| panic!("{name} is a row"))
+        };
+        for name in ["4 X 4 MIN INTERVALS", "OLD INTERVALS"] {
+            assert!(
+                !rows
+                    .coloured_cells(at(name))
+                    .iter()
+                    .any(|(column, _)| *column == ROUTE_COLUMN),
+                "{name} wears no colour of its own: {:?}",
+                rows.coloured_cells(at(name))
+            );
+        }
+        assert_eq!(
+            rows.hint(at("4 X 4 MIN INTERVALS")),
+            None,
+            "a workout with its picture on the row has nothing left to explain"
+        );
+        let said = rows
+            .hint(at("OLD INTERVALS"))
+            .expect("a workout with no picture says what it is");
+        assert!(said.contains("workout"), "{said}");
+    }
+
+    /// A workout ride's row is pictured by **its own prescription** — the marks the sidecar kept, drawn by the
+    /// same job that draws the strip under the ride — and a route ride's row by its gradients, on the one shared
+    /// table. A ride that carries the flag but no prescription (recorded before the app kept one) is still a
+    /// workout and says so in its tip; it has no picture to draw.
+    #[test]
+    fn a_workout_ride_row_is_pictured_by_its_prescription() {
+        use crate::ui::table::{Rows, Thumb};
+        let (config, rides) = scratch("workout-thumb");
+        write_ride(
+            &rides,
+            "ride-100",
+            "Flat 20 km",
+            "session-id",
+            100.0,
+            1_000.0,
+        );
+        let workout = crate::erg::parse(
+            "[COURSE HEADER]\nDESCRIPTION = INTERVALS\nMINUTES WATTS\n[END COURSE HEADER]\n\
+             [COURSE DATA]\n0.0 150\n2.0 150\n2.0 300\n4.0 300\n[END COURSE DATA]\n",
+            None,
+            None,
+        )
+        .expect("the workout parses");
+        let mut meta = RideMeta::new(
+            "workout-id".into(),
+            Some("4 X 4 MIN INTERVALS".into()),
+            200.0,
+            1.0,
+            true,
+            10_000.0,
+            100.0,
+        );
+        meta.distance_m = 10_000.0;
+        meta.workout = true;
+        meta.prescription = Some(workout.clone());
+        std::fs::write(
+            rides.join("ride-200.meta.json"),
+            serde_json::to_string(&meta).expect("serialise"),
+        )
+        .expect("write the sidecar");
+        // …and an older one: the flag, no marks. The app has to read it as a workout with nothing to draw,
+        // not as a fault and not as a route.
+        let mut old = RideMeta::new(
+            "workout-id".into(),
+            Some("OLD INTERVALS".into()),
+            300.0,
+            1.0,
+            true,
+            10_000.0,
+            100.0,
+        );
+        old.workout = true;
+        std::fs::write(
+            rides.join("ride-300.meta.json"),
+            serde_json::to_string(&old).expect("serialise"),
+        )
+        .expect("write the sidecar");
+
+        let mut screen = HistoryScreen::new();
+        loaded(&mut screen, &config, &rides);
+        let rows = &screen.rows;
+        let at = |name: &str| {
+            rows.iter()
+                .position(|row| row.cells[ROUTE_COLUMN] == name)
+                .unwrap_or_else(|| panic!("{name} is a row"))
+        };
+        assert!(
+            matches!(rows.thumb(at("4 X 4 MIN INTERVALS")), Thumb::Workout(kept)
+                if kept.marks == workout.marks),
+            "the workout ride is pictured by the prescription its own sidecar kept"
+        );
+        assert!(
+            matches!(rows.thumb(at("Flat 20 km")), Thumb::Grades(_)),
+            "a route ride is pictured by its gradients"
+        );
+        assert!(
+            matches!(rows.thumb(at("OLD INTERVALS")), Thumb::Grades(grades) if grades.is_empty()),
+            "a workout from before the prescription was kept has no picture — and is not a fault"
+        );
+        assert!(
+            rows.hint(at("OLD INTERVALS"))
+                .is_some_and(|said| said.contains("workout")),
+            "…and it still says what it was, in the row's tip rather than in a colour"
+        );
+        // What picking the row **takes over**: the prescription the ride's own files kept, or `None` for the
+        // ride recorded before the app kept one.
+        match &rows[at("4 X 4 MIN INTERVALS")].picked {
+            Picked::File {
+                workout: was_workout,
+                prescription,
+                ..
+            } => {
+                assert!(*was_workout, "the ride says it was a workout");
+                assert_eq!(
+                    prescription.as_ref().map(|kept| kept.marks.clone()),
+                    Some(workout.marks.clone()),
+                    "and it brings the prescription it was ridden to"
+                );
+            }
+            other => panic!("a ride on a file is picked as its file: {other:?}"),
+        }
+        match &rows[at("OLD INTERVALS")].picked {
+            Picked::File {
+                workout: was_workout,
+                prescription,
+                ..
+            } => {
+                assert!(*was_workout, "the flag is there");
+                assert!(prescription.is_none(), "the prescription is not");
+            }
+            other => panic!("a ride on a file is picked as its file: {other:?}"),
+        }
+
+        // Drawn: the prescription is a filled shape on the frame, where a gradient picture is a line.
+        let (shapes, _) = frame(
+            &crate::ui::style::headless_context(),
+            &mut screen,
+            &config,
+            true,
+            Vec::new(),
+        );
+        assert!(
+            shapes
+                .iter()
+                .any(|clipped| matches!(clipped.shape, egui::Shape::Mesh(_))),
+            "the workout's prescription is filled in its row"
+        );
     }
 }

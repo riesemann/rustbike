@@ -940,6 +940,13 @@ pub struct Launch {
     /// The route is a built-in training profile: a generated straight line with no place behind it,
     /// so the ride view draws the distance bar where a route ride gets the map.
     pub profile_ride: bool,
+    /// The ride is an `.erg` **workout**: a power prescribed over time rather than a route to be ridden.
+    ///
+    /// It comes with its own line (flat, and as long as the workout is guessed to be), which is why the
+    /// route/profile/climbs a caller hands to [`RustbikeApp::new`] are a formality for such a ride. What
+    /// changes with it: the trainer is asked for watts instead of a slope ([`crate::ride::Drive::Erg`]),
+    /// and every screen that speaks in gradients speaks in loads instead.
+    pub erg: Option<crate::erg::ErgWorkout>,
 }
 
 /// What the command line decided, before any route is known: the two overrides the
@@ -995,10 +1002,12 @@ impl RustbikeApp {
             overlay,
             overlay_passthrough,
             profile_ride,
+            erg,
         } = launch;
         // A ride with no place behind it cannot be shown on a map — the home screen already said so, and this
-        // is the same rule, applied once where the view is built.
-        let view = config.ui.view.for_ride(!profile_ride);
+        // is the same rule, applied once where the view is built. A workout goes further: it has no road
+        // either, so the graph is the only view that draws something true about it (`View::reachable`).
+        let view = config.ui.view.for_ride(!profile_ride, erg.is_some());
         let min_zoom = config.tiles.min_zoom;
         let max_zoom = config.tiles.max_zoom;
         let cache_dir = config
@@ -1024,8 +1033,15 @@ impl RustbikeApp {
             &config.ride,
             resistance,
             physics,
-            config.record.record_gps,
+            // A workout ride has no place at all: the line under it is flat and invented, and writing its
+            // coordinates into the TCX would be writing down a road nobody rode.
+            config.record.record_gps && erg.is_none(),
         );
+        // …and the workout, when this ride is one: from here on the trainer is asked for a load rather than
+        // a slope, and the ride ends on the workout's clock.
+        if let Some(workout) = erg {
+            engine.set_erg(workout);
+        }
         // Ride from the start: with no trainer the fallback speed moves the
         // marker, with one it stands still until the rider pedals.
         engine.start();
@@ -1183,6 +1199,25 @@ impl RustbikeApp {
 
     fn reading_at_position(&self) -> Option<ProfileReading> {
         self.profile.at_distance(self.engine.position_m())
+    }
+
+    /// The workout strip's own data, when this ride is an `.erg` workout: the workout (the engine holds it),
+    /// where the ride stands on its clock, and the samples the recorder has written so far.
+    ///
+    /// `None` on a route ride — which is what makes the panel fall back to the profile strip. One question
+    /// ("what does this ride ask of me"), two answers, and the screen that shows it is the same one either
+    /// way.
+    fn workout_strip(&self) -> Option<crate::ui::workout::Strip<'_>> {
+        let workout = self.engine.erg()?;
+        Some(crate::ui::workout::Strip {
+            workout,
+            elapsed_s: self.engine.elapsed_s(),
+            samples: self
+                .recorder
+                .as_ref()
+                .map(|recorder| recorder.samples())
+                .unwrap_or(&[]),
+        })
     }
 
     /// What the profile strip marks: where the rider is, and where the ride being compared was at this
@@ -1433,6 +1468,19 @@ impl RustbikeApp {
                     );
                 }
             }
+            // …and the load a workout prescribes, by the same rule: nothing goes out before the handshake is
+            // through. A **refused** write is asked again on the next tick rather than dropped — an interval
+            // can begin inside those few seconds, and a workout that started there would otherwise never be
+            // prescribed at all.
+            if let Some(target) = tick.target_w {
+                let sent = match self.session.as_mut() {
+                    Some(session) => session.set_target_power(target),
+                    None => false,
+                };
+                if !sent {
+                    self.engine.hold_target_back();
+                }
+            }
         }
         // The route is done. The banner follows the state on its own; this is
         // the one line in the log that outlives the window, and it says the two
@@ -1614,11 +1662,18 @@ impl RustbikeApp {
                     .unwrap_or_else(|| "- bpm".into()),
                 false,
             ),
-            (
-                "Grade",
-                format!("{:+.1} %", self.engine.grade_sent_pct()),
-                false,
-            ),
+            // What the ride is being *asked* for: a gradient on a route ride, a load on a workout — the same
+            // slot, because it is the same question ("what am I supposed to be doing"). On an ERG ride the
+            // gradient is nothing by definition and the surface and the gears stop mattering, so a grade
+            // there would be a number that means nothing at all.
+            match self.engine.target_w() {
+                Some(target) => ("Target", format!("{target:.0} W"), false),
+                None => (
+                    "Grade",
+                    format!("{:+.1} %", self.engine.grade_sent_pct()),
+                    false,
+                ),
+            },
             // The gear stands **last**, at the right end of the row: it is the one value the rider changes
             // while riding, and he asked for it there ("die Ganganzeige nach ganz rechts verschieben").
             (
@@ -1712,6 +1767,13 @@ impl RustbikeApp {
         ui.add_space(10.0);
         ui.label(egui::RichText::new("AHEAD").weak().size(13.0 * scale));
         ui.add_space(6.0);
+        // …and on a workout ride the same column answers the question that ride has instead of a climb's:
+        // what the session holds right now, what is left of it, and what it changes to next.
+        if let Some(workout) = self.engine.erg() {
+            self.workout_ahead_ui(ui, scale, workout);
+            self.best_time_ui(ui, scale);
+            return;
+        }
         match self
             .climbs
             .progress(&self.profile, self.engine.position_m())
@@ -1748,6 +1810,68 @@ impl RustbikeApp {
                 ui.label(egui::RichText::new("no climb ahead").size(18.0 * scale));
             }
         }
+        self.best_time_ui(ui, scale);
+    }
+
+    /// The workout ride's own answer for the side column's `AHEAD`: what the session holds **now**, how much
+    /// of it is left, and what it changes to next.
+    ///
+    /// The same three questions a climb answers there — how hard, how long, what comes after — which is why
+    /// it is the same place on the screen and not a panel of its own.
+    fn workout_ahead_ui(&self, ui: &mut egui::Ui, scale: f32, workout: &crate::erg::ErgWorkout) {
+        let elapsed = self.engine.elapsed_s();
+        ui.label(egui::RichText::new("Now").weak().size(14.0 * scale));
+        ui.label(
+            egui::RichText::new(format!("{:.0} W", workout.target_w_at(elapsed)))
+                .strong()
+                .size(36.0 * scale)
+                // The app's amber: the same tone the workout strip fills the prescription in, so the number
+                // and the picture are the same thing twice.
+                .color(crate::ui::style::AMBER),
+        );
+        ui.label(
+            egui::RichText::new(format!(
+                "in {} - {} left of {}",
+                Units::format_duration(elapsed),
+                Units::format_duration(workout.remaining_s(elapsed)),
+                Units::format_duration(workout.duration_s())
+            ))
+            .size(15.0 * scale),
+        );
+        ui.add_space(10.0);
+        match workout.next_change(elapsed) {
+            Some((at_s, watts)) => {
+                ui.label(egui::RichText::new("Next").weak().size(14.0 * scale));
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{:.0} W in {}",
+                        watts,
+                        Units::format_duration((at_s - elapsed).max(0.0))
+                    ))
+                    .strong()
+                    .size(22.0 * scale),
+                );
+            }
+            None => {
+                ui.label(egui::RichText::new("last block").weak().size(14.0 * scale));
+            }
+        }
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "average {:.0} W - peak {:.0} W",
+                workout.average_w(),
+                workout.peak_w()
+            ))
+            .weak()
+            .size(13.0 * scale),
+        );
+    }
+
+    /// What the reference ride says: its time, when it was ridden, and where the rider stands against it.
+    /// Split out because the side column reaches it from two places — a route ride through its climbs, a
+    /// workout ride directly.
+    fn best_time_ui(&self, ui: &mut egui::Ui, scale: f32) {
         ui.add_space(20.0);
         ui.separator();
         ui.label(egui::RichText::new("BEST TIME").weak().size(13.0 * scale));
@@ -2319,6 +2443,14 @@ impl RustbikeApp {
         // would not start), and such a ride never goes to Strava. Decided here, at the start, because that
         // is when the recording is opened and the session is what is known.
         let meta = if self.live() { meta } else { meta.simulated() };
+        // …and the same moment decides whether this ride is a **workout**: the engine holds the `.erg` it is
+        // riding, the list has to be able to say so afterwards, and the ride's own sidecar keeps the
+        // prescription itself — so the row still knows what this ride was ridden to when the `.erg` has been
+        // edited or deleted (see `RideMeta::prescription`).
+        let meta = match self.engine.erg() {
+            Some(workout) => meta.workout().prescription(Some(workout)),
+            None => meta,
+        };
         match Recorder::create(&dir, meta, self.config.profile.bin_size_m) {
             Ok(recorder) => {
                 self.note(format!(
@@ -2590,11 +2722,26 @@ impl RustbikeApp {
             self.note("ride ended by hand - the end screen says what was ridden".into());
         }
         if cycle_view {
-            let next = self.view.next(!self.profile_ride);
-            self.set_view(next);
+            let next = self
+                .view
+                .next(!self.profile_ride, self.engine.erg().is_some());
+            if next == self.view {
+                // A workout is drawn as the graph and has no other view, so there is nothing to cycle to.
+                // Said rather than swallowed: a key that does nothing looks broken. The rider's *stored*
+                // choice is not touched either — the next route gets the view he picked for it.
+                self.note(
+                    "a workout is drawn as the graph - it has no road for the other views".into(),
+                );
+            } else {
+                self.set_view(next);
+            }
         }
         if to_arcade {
-            self.set_view(View::Arcade);
+            if self.engine.erg().is_some() {
+                self.note("a workout is drawn as the graph - it has no road for the arcade".into());
+            } else {
+                self.set_view(View::Arcade);
+            }
         }
         if toggle_overlay {
             self.set_overlay(ctx, !self.overlay);
@@ -2602,13 +2749,23 @@ impl RustbikeApp {
         if let Some(step) = tune
             && let Some(tuned) = tuned_resistance(self.resistance, step)
         {
-            self.resistance = tuned;
-            self.engine.set_resistance(tuned);
-            self.tuned_surface_pct = Some(tuned.surface_pct);
-            self.note(format!(
-                "surface {:+.1} % constant (d/D to tune; saved to the config when the ride ends)",
-                tuned.surface_pct
-            ));
+            if self.engine.erg().is_some() {
+                // The constant is a slope, and a workout asks the trainer for a power instead: turning it
+                // would change nothing the rider could feel. Said once, in the note below, rather than
+                // silently swallowed.
+                self.note(
+                    "the surface is not sent on a workout - its trainer is asked for a power"
+                        .into(),
+                );
+            } else {
+                self.resistance = tuned;
+                self.engine.set_resistance(tuned);
+                self.tuned_surface_pct = Some(tuned.surface_pct);
+                self.note(format!(
+                    "surface {:+.1} % constant (d/D to tune; saved to the config when the ride ends)",
+                    tuned.surface_pct
+                ));
+            }
         }
         if let Some(factor) = scale_by {
             let scale = (self.map.scale * factor).clamp(map::MIN_SCALE, map::MAX_SCALE);
@@ -3128,16 +3285,20 @@ impl RustbikeApp {
         };
         // The progress line under the numbers: the same profile strip the ride view's own panel draws, in the
         // same view (a file is a place, a session is its stretches) — so "how much is left of this climb" is
-        // answered in the HUD exactly as it is in the full view, only smaller.
-        let strip = crate::ui::overlay::ProfileStrip {
-            profile: &self.profile,
-            steep_max_pct: self.config.profile.steep_max_pct,
-            marks: self.profile_marks(),
-            view: if self.profile_ride {
-                profile_view::View::Gradient
-            } else {
-                profile_view::View::Elevation
-            },
+        // answered in the HUD exactly as it is in the full view, only smaller. A workout ride answers the
+        // question it has instead: what the session prescribes, and how the rider is holding it.
+        let strip = match self.workout_strip() {
+            Some(workout) => crate::ui::overlay::ProgressStrip::Workout(workout),
+            None => crate::ui::overlay::ProgressStrip::Route(crate::ui::overlay::ProfileStrip {
+                profile: &self.profile,
+                steep_max_pct: self.config.profile.steep_max_pct,
+                marks: self.profile_marks(),
+                view: if self.profile_ride {
+                    profile_view::View::Gradient
+                } else {
+                    profile_view::View::Elevation
+                },
+            }),
         };
         if crate::ui::overlay::show(ui, &hud, Some(&strip)) {
             self.set_overlay(&ctx, false);
@@ -3269,6 +3430,12 @@ impl RustbikeApp {
             .default_size(panel_height)
             .min_size(panel_height)
             .show(ui, |ui| {
+                // A workout ride has no gradient to show. What the same panel answers for it is the question
+                // *that* ride asks: what is prescribed, for how long, and how it was held.
+                if let Some(strip) = self.workout_strip() {
+                    crate::ui::workout::show(ui, &strip);
+                    return;
+                }
                 // A generated profile is defined by its stretches, so the strip answers "what is being
                 // asked of me" and draws the gradient on a fixed axis; a route from a file is a place,
                 // so it keeps the elevation shape. What it marks on the line — the rider, and the
@@ -3312,9 +3479,12 @@ impl RustbikeApp {
                 return;
             }
             // Which of the views the rider chose — on the home screen before the ride, or here with `v`.
-            // The map falls back to the line on a ride with no place behind it (`View::for_ride`), so this
-            // match never has to ask what kind of ride it is showing.
-            match self.view.for_ride(!self.profile_ride) {
+            // The map falls back to the line on a ride with no place behind it, and a workout falls back to
+            // the graph (`View::for_ride`), so this match never has to ask what kind of ride it is showing.
+            match self
+                .view
+                .for_ride(!self.profile_ride, self.engine.erg().is_some())
+            {
                 View::Arcade => {
                     let (heading_deg, sun_azimuth_deg, course) = self.arcade_camera();
                     crate::ui::arcade::show(
@@ -3368,6 +3538,27 @@ impl RustbikeApp {
                             paused: self.engine.state() != RideState::Running,
                         },
                         &self.flight,
+                    );
+                    return;
+                }
+                // The graph: the ride's own power, heart rate and cadence over time. Its history is the
+                // recorder's, not a second copy of its own — the ride is already being written there, at one
+                // hertz, from the moment it starts. A ride whose recorder could not open draws the frame
+                // with nothing in it rather than inventing a picture.
+                View::Graph => {
+                    let samples: &[crate::ride::Sample] = self
+                        .recorder
+                        .as_ref()
+                        .map(|recorder| recorder.samples())
+                        .unwrap_or(&[]);
+                    crate::ui::graph::show(
+                        ui,
+                        &crate::ui::graph::Graph {
+                            samples,
+                            // A workout ride's own answer to "did I hold it": the same picture, with the load
+                            // the session asked for drawn over it.
+                            target: self.engine.erg(),
+                        },
                     );
                     return;
                 }
@@ -3428,6 +3619,12 @@ impl RustbikeApp {
     /// stops a session the app is closed *with* — it has simply been handed on by then and is no longer
     /// there to stop.
     pub(crate) fn take_hardware(&mut self) -> (Option<Session>, Option<crate::input::Remote>) {
+        // A workout ride leaves the trainer in **ERG mode**, holding the load its last block asked for.
+        // Whoever takes the connection over is not prescribing watts, so it is put back on the slope model
+        // first — otherwise the resistance the next ride meets is the one the last workout ended on.
+        if let Some(session) = self.session.as_mut() {
+            session.clear_target_power();
+        }
         (self.session.take(), self.remote.take())
     }
 }
@@ -3825,6 +4022,44 @@ impl Root {
         self.ride_this(crate::training::route(profile), launch);
     }
 
+    /// Ride an `.erg` workout: a ride whose trainer is asked for a **load** instead of a slope.
+    ///
+    /// The line under it is flat and invented — a workout prescribes time and watts and has no distance —
+    /// and it is as long as the workout is guessed to cover, so the screens that speak in kilometres are in
+    /// the right country. **Nothing ends on that line**: an ERG ride is over when the workout's clock is
+    /// (see [`crate::ride::Drive::Erg`]).
+    fn begin_erg(&mut self, workout: &crate::erg::ErgWorkout) {
+        println!(
+            "ride: {} (workout, {:.0} min, ø {:.0} W, peak {:.0} W)",
+            workout.name,
+            workout.duration_s() / 60.0,
+            workout.average_w(),
+            workout.peak_w()
+        );
+        let config = self.start.config().clone();
+        let physics = Physics {
+            mass_kg: config.rider.weight_kg + config.rider.bike_weight_kg,
+            cda_m2: config.rider.cda_m2,
+            max_descent_kmh: config.rider.max_descent_kmh,
+        };
+        let line = crate::training::TrainingProfile {
+            name: workout.name.clone(),
+            note: format!(
+                "erg workout - {:.0} min, ø {:.0} W",
+                workout.duration_s() / 60.0,
+                workout.average_w()
+            ),
+            stretches: vec![crate::training::Stretch {
+                distance_m: erg_line_m(workout, &physics),
+                grade_pct: 0.0,
+            }],
+        };
+        let mut launch = self.launch();
+        launch.profile_ride = true;
+        launch.erg = Some(workout.clone());
+        self.ride_this(crate::training::route(&line), launch);
+    }
+
     /// What every ride starts with: the flags from the command line and the surface the start
     /// screen is showing.
     fn launch(&self) -> Launch {
@@ -3843,6 +4078,8 @@ impl Root {
             overlay_passthrough: self.options.overlay_passthrough,
             // A route out of a file has a place, so it gets the map; `begin_profile` says otherwise.
             profile_ride: false,
+            // Only `begin_erg` fills this in.
+            erg: None,
         }
     }
 
@@ -3943,9 +4180,26 @@ impl eframe::App for Root {
             crate::ui::start::StartAction::Profile(profile, _resistance) => {
                 self.begin_profile(&profile)
             }
+            crate::ui::start::StartAction::Workout(workout, _resistance) => {
+                self.begin_erg(&workout)
+            }
             crate::ui::start::StartAction::Strava(job) => self.start_strava(job),
         }
     }
+}
+
+/// How long the flat line under an `.erg` ride is, in metres.
+///
+/// A workout prescribes a clock and a load and has no distance at all, so the distance it will cover has to
+/// be **guessed** — and the guess is made with the ride's own physics ([`Physics::steady_speed_mps`]), from
+/// the workout's own average load. That keeps the kilometres on the distance bar in the right country; it is
+/// still an estimate, and nothing about the ride depends on it, because an ERG ride ends on its clock.
+///
+/// Clamped: a workout of a minute on a monster load would otherwise build a route of a few hundred metres
+/// (too short to be a route at all), and a very long one a line nobody will ever see the end of.
+fn erg_line_m(workout: &crate::erg::ErgWorkout, physics: &Physics) -> f64 {
+    let speed_mps = physics.steady_speed_mps(workout.average_w(), 0.0);
+    (speed_mps * workout.duration_s()).clamp(1_000.0, 300_000.0)
 }
 
 /// The default tile cache lives under the user's cache directory.
@@ -6202,11 +6456,365 @@ mod tests {
             (0, 0),
             "and nothing of the cabinet is left on the screen"
         );
-        // …and on to the line: on a session without a place the map is not in the ring.
+        // …and on through the graph to the line: on a session without a place the map is not in the ring.
+        let _ = frame(&mut app, key_of(egui::Key::V));
+        assert_eq!(app.view, View::Graph, "`v` walks on to the graph");
         let _ = frame(&mut app, key_of(egui::Key::V));
         assert_eq!(app.view, View::Line);
         let _ = frame(&mut app, key_of(egui::Key::V));
         assert_eq!(app.view, View::Arcade, "and round again");
+    }
+
+    /// The graph view draws the **ride's own samples**: what the recorder has written reaches the
+    /// picture, so the view is wired to the ride rather than to a drawing of its own. The watts line —
+    /// the one the rider asked to stand out — is the heaviest thing on it.
+    #[test]
+    fn the_graph_view_draws_the_rides_own_samples() {
+        let mut root = Root::new(
+            test_config("ride-graph"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        root.begin_profile(&crate::profiles::shipped()[0]);
+        let mut app = root.ride.take().expect("the ride is up");
+
+        // The ride's own history: the recorder is opened the way a real ride opens it, and a minute of
+        // samples is written in — the same shape a ridden minute has.
+        app.start_recording();
+        let recorder = app.recorder.as_mut().expect("the recorder is open");
+        for s in 0..=60i16 {
+            let t = f64::from(s);
+            recorder
+                .record(crate::ride::Sample {
+                    wall_s: t,
+                    elapsed_s: t,
+                    distance_m: t * 8.0,
+                    lat: None,
+                    lon: None,
+                    elevation_m: None,
+                    gradient_real_pct: 0.0,
+                    gradient_ridden_pct: 0.0,
+                    speed_kmh: 28.8,
+                    trainer_speed_kmh: 28.8,
+                    power_w: Some(200 + s % 30),
+                    cadence_rpm: Some(88.0),
+                    heart_rate_bpm: Some(150),
+                    paused: false,
+                })
+                .expect("the journal takes the sample");
+        }
+        app.view = View::Graph;
+
+        let ctx = crate::ui::style::headless_context();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1400.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.draw(ui),
+        );
+        output.textures_delta.clear();
+
+        let widths = |colour: egui::Color32| -> Vec<f32> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Path(path)
+                        if matches!(path.stroke.color, egui::epaint::ColorMode::Solid(k) if k == colour) =>
+                    {
+                        Some(path.stroke.width)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        // The watts — the app's amber — are on the picture: the raw line and the average over it, and it is
+        // the average that stands out.
+        let power = widths(crate::ui::style::AMBER);
+        assert_eq!(power.len(), 2, "the raw watts and their average: {power:?}");
+        assert!(
+            power.iter().any(|width| *width > 2.5),
+            "one of the two amber lines is the heavy average: {power:?}"
+        );
+        assert!(
+            widths(crate::ui::style::FAULT).iter().all(|w| *w < 2.0),
+            "the heart's line stays one of the thin ones"
+        );
+        // …and the axis reads the ride's own clock, which only the samples could tell it.
+        let captions: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            captions.iter().any(|t| t == "1:00"),
+            "a minute of samples puts a minute on the axis: {captions:?}"
+        );
+    }
+
+    /// A **workout** ride's screens show the workout itself: the strip along the bottom is the session's own
+    /// prescription (the engine's copy, not a second one), the telemetry asks for a *Target* where a route
+    /// ride has a gradient, and the graph draws the load as dashes over the ridden watts — so the `.erg` the
+    /// rider dropped in reaches every picture the app draws.
+    #[test]
+    fn a_workout_ride_shows_the_workout_on_its_screens() {
+        let mut root = Root::new(
+            test_config("ride-workout"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        let workout = crate::erg::parse(
+            "[COURSE HEADER]\nDESCRIPTION = STEPS\nMINUTES WATTS\n[END COURSE HEADER]\n\
+             [COURSE DATA]\n0.0 150\n2.0 150\n2.0 250\n10.0 250\n[END COURSE DATA]\n",
+            None,
+            None,
+        )
+        .expect("the workout parses");
+        root.begin_erg(&workout);
+        let mut app = root.ride.take().expect("the ride is up");
+
+        // The engine holds **this** workout, and the panel's strip is a window onto it rather than a copy of
+        // the numbers.
+        assert_eq!(app.engine.target_w(), Some(150.0), "the load it starts on");
+        let strip = app
+            .workout_strip()
+            .expect("a workout ride draws the workout");
+        assert_eq!(strip.workout.name, workout.name);
+        assert_eq!(strip.workout.duration_s(), 600.0);
+
+        app.start_recording();
+        let recorder = app.recorder.as_mut().expect("the recorder is open");
+        for s in 0..=120i16 {
+            let t = f64::from(s);
+            recorder
+                .record(crate::ride::Sample {
+                    wall_s: t,
+                    elapsed_s: t,
+                    distance_m: t * 8.0,
+                    lat: None,
+                    lon: None,
+                    elevation_m: None,
+                    gradient_real_pct: 0.0,
+                    gradient_ridden_pct: 0.0,
+                    speed_kmh: 28.8,
+                    trainer_speed_kmh: 28.8,
+                    power_w: Some(240),
+                    cadence_rpm: Some(88.0),
+                    heart_rate_bpm: Some(150),
+                    paused: false,
+                })
+                .expect("the journal takes the sample");
+        }
+        app.view = View::Graph;
+
+        let ctx = crate::ui::style::headless_context();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1400.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.draw(ui),
+        );
+        output.textures_delta.clear();
+
+        // The prescription is on the graph: the dashes are amber segments, and the legend names the load the
+        // session asks for at the end of the ride.
+        let dashes = output
+            .shapes
+            .iter()
+            .filter(|clipped| {
+                matches!(
+                    &clipped.shape,
+                    egui::Shape::LineSegment { stroke, .. }
+                        if stroke.color == crate::ui::style::AMBER
+                )
+            })
+            .count();
+        assert!(dashes >= 10, "the target is drawn as dashes: {dashes}");
+        let texts: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|text| text == "Target 250 W"),
+            "the legend names the prescription: {texts:?}"
+        );
+    }
+
+    /// A workout ride is drawn as the graph and **nothing else**: `v` has no other view to go to and `a` does
+    /// not reach the arcade, whichever view the rider had chosen for routes — and the resistance constant, the
+    /// one knob a road has, is left alone too.
+    #[test]
+    fn a_workout_ride_keeps_the_graph_and_nowhere_else_to_go() {
+        // The rider's own choice, made for routes: the arcade. The launch reads it and a workout overrides
+        // it — so this is a real test of the fallback, not of the default.
+        let mut config = test_config("ride-workout-views");
+        config.ui.view = View::Arcade;
+        let mut root = Root::new(
+            config,
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        let workout = crate::erg::parse(
+            "[COURSE HEADER]\nMINUTES WATTS\n[END COURSE HEADER]\n[COURSE DATA]\n\
+             0.0 150\n2.0 150\n2.0 300\n4.0 300\n[END COURSE DATA]\n",
+            None,
+            None,
+        )
+        .expect("the workout parses");
+        root.begin_erg(&workout);
+        let mut app = root.ride.take().expect("the ride is up");
+        assert_eq!(
+            app.view,
+            View::Graph,
+            "a workout is drawn as the graph whatever was chosen for routes"
+        );
+
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let frame = |app: &mut RustbikeApp, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.draw(ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+
+        for pressed in [egui::Key::V, egui::Key::V, egui::Key::A] {
+            let _ = frame(&mut app, key_of(pressed));
+            assert_eq!(
+                app.view,
+                View::Graph,
+                "{pressed:?} took a workout ride off the graph"
+            );
+        }
+        // The graph is drawn, and only the graph: the arcade's own neon floor is not on the frame.
+        let shown = frame(&mut app, vec![]);
+        let arcade_edges = shown
+            .shapes
+            .iter()
+            .filter(|clipped| match &clipped.shape {
+                egui::Shape::Path(path) if path.points.len() > 4 => matches!(
+                    path.stroke.color,
+                    egui::epaint::ColorMode::Solid(colour)
+                        if colour == crate::ui::arcade::EDGE
+                ),
+                _ => false,
+            })
+            .count();
+        assert_eq!(arcade_edges, 0, "a workout ride drew the arcade");
+        // The tape the graph draws by: the ride's own clock, with the target over it.
+        let texts: Vec<String> = shown
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|text| text.starts_with("Target ")),
+            "the graph is the view it is drawn in: {texts:?}"
+        );
+
+        // And `d`/`D`, the resistance knob: a workout's trainer is asked for a power, not a slope, so the
+        // constant has nothing to act on and is left alone.
+        let before = app.resistance;
+        let _ = frame(&mut app, key_of(egui::Key::D));
+        assert_eq!(
+            app.resistance, before,
+            "the surface constant moved on a workout"
+        );
+
+        // A **route** ride is untouched by all of this: `a` still goes to the arcade.
+        drop(app);
+        root.begin_profile(&crate::profiles::shipped()[0]);
+        let mut other = root.ride.take().expect("the route ride is up");
+        let _ = frame(&mut other, key_of(egui::Key::A));
+        assert_eq!(other.view, View::Arcade, "`a` still reaches the arcade");
+    }
+
+    /// The ride's own history: the recorder is opened the way a real ride opens it, and the two flags the
+    /// archive needs are decided there — a workout ride is written down as a workout, so the ride list can
+    /// mark it afterwards.
+    #[test]
+    fn a_workout_ride_is_recorded_as_one() {
+        let mut root = Root::new(
+            test_config("ride-workout-meta"),
+            Options {
+                sim_speed_kmh: Some(25.0),
+                ..Options::default()
+            },
+        );
+        let workout = crate::erg::parse(
+            "[COURSE HEADER]\nMINUTES WATTS\n[END COURSE HEADER]\n[COURSE DATA]\n\
+             0.0 150\n2.0 150\n2.0 300\n4.0 300\n[END COURSE DATA]\n",
+            None,
+            None,
+        )
+        .expect("the workout parses");
+        root.begin_erg(&workout);
+        let mut app = root.ride.take().expect("the ride is up");
+        app.start_recording();
+        let meta = app
+            .recorder
+            .as_ref()
+            .expect("the recorder is open")
+            .meta()
+            .clone();
+        assert!(meta.workout, "a workout ride says so in its own record");
+        assert_eq!(meta.route_name.as_deref(), Some(workout.name.as_str()));
+        // …and the ride's own record keeps the **prescription**, not just the fact that it was one: the row in
+        // the ride list draws what this ride was ridden to, and the `.erg` may be edited or deleted by then.
+        let kept = meta
+            .prescription
+            .as_ref()
+            .expect("the ride keeps the workout it was ridden against");
+        assert_eq!(kept.marks, workout.marks, "the file's own marks");
+        assert_eq!(kept.name, workout.name);
+        assert_eq!(kept.peak_w(), workout.peak_w());
+
+        // And a ride on a route is not one: the same field, read the other way.
+        drop(app);
+        root.begin_profile(&crate::profiles::shipped()[0]);
+        let mut other = root.ride.take().expect("the route ride is up");
+        other.start_recording();
+        let meta = other
+            .recorder
+            .as_ref()
+            .expect("the recorder is open")
+            .meta()
+            .clone();
+        assert!(!meta.workout, "a route ride is not a workout");
+        assert!(
+            meta.prescription.is_none(),
+            "and it has no prescription to keep"
+        );
     }
 
     /// The cabinet is shown the road the ride is really on: the course it hands the view comes off the

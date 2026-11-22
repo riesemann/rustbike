@@ -1,6 +1,14 @@
 //! The ride engine: it turns the trainer's reported speed into a position on
 //! the route, looks the slope up there and hands the grade back to be sent.
 //!
+//! **A route is one of two things a ride can be driven by.** The other is an `.erg` workout
+//! ([`Drive::Erg`]): a power prescribed over time, which the trainer is asked to hold rather than a slope.
+//! An ERG ride has no road under it — the flat line the engine walks is a formality that gives the sample
+//! its coordinates — so its gradient is always nothing, it ends on the workout's clock instead of at the
+//! end of a distance, and the speed is still integrated from the rider's own watts by the same physics.
+//! Everything else about it is a ride like any other: the same sampling, the same recording, the same
+//! views.
+//!
 //! Everything here is a pure state machine over `tick(dt, inputs)`: no clock, no
 //! Bluetooth, no I/O. That is what makes the engine testable and replayable —
 //! the same code runs against a recorded JSONL of trainer frames (M0) and
@@ -9,6 +17,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::Ride as RideConfig;
+use crate::erg::ErgWorkout;
 use crate::route::profile::ElevationProfile;
 
 /// Where a ride currently is.
@@ -133,12 +142,31 @@ impl Resistance {
     }
 }
 
+/// What drives the ride: the route under the wheels, or a power prescribed over time.
+///
+/// The two are not two settings of one thing — they are two different questions put to the trainer. A route
+/// asks it for a **slope** and the rider's watts are his own; a workout asks it for a **power to hold**, and
+/// what he does with his legs is the trainer's business from then on. Everything the app does downstream —
+/// speed, distance, the recording, the views — is the same either way, which is why this is one field of the
+/// engine and not a second engine.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Drive {
+    /// A route: the gradient at the position is looked up, scaled and sent.
+    Route,
+    /// An `.erg` workout: the load to hold, read off the workout's own clock. The route under the wheels is
+    /// flat, so nothing is prescribed as a slope and the grade sent stays at zero.
+    Erg(ErgWorkout),
+}
+
 /// What one tick produced.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tick {
     /// A grade to send to the trainer (already difficulty-scaled and ramped),
     /// emitted at the configured send rate.
     pub grade: Option<f64>,
+    /// A power to ask the trainer to hold (FTMS `0x05`), emitted at the same cadence — `Some` only while an
+    /// [`Drive::Erg`] workout is driving the ride, and only when it is worth saying (see [`RideEngine::tick`]).
+    pub target_w: Option<i16>,
     /// A sample to record, emitted at 1 Hz.
     pub sample: Option<Sample>,
 }
@@ -181,6 +209,17 @@ pub const GRAVITY: f64 = 9.80665;
 /// stands in. The first second of a ride is the one place the model is approximate.
 const CREEP_MPS: f64 = 1.0;
 
+/// How big a change in the prescribed load is worth sending **between** two regular sends: a step in an
+/// `.erg` file is meant to land on the instant it is written for, and waiting a send interval for it would
+/// turn every interval start into a short ramp.
+const STEP_SEND_W: i16 = 5;
+
+/// Where the search for a balance speed gives up, in m/s (72 km/h): past it the drag has long since won.
+const STEADY_MOST_MPS: f64 = 20.0;
+/// How many halvings that search takes — 40 on a 0.1-to-20 m/s bracket lands within a micrometre a second,
+/// which is far past what a speed on a screen can show.
+const BALANCE_STEPS: usize = 40;
+
 impl Default for Physics {
     /// A rider of 80 kg on a 9 kg bike in the hoods: what a config that has not been tuned means.
     fn default() -> Self {
@@ -213,6 +252,46 @@ impl Physics {
             next
         }
     }
+
+    /// The speed a rider **settles at**, in m/s, holding `power_w` on a slope of `gradient_pct`: the balance
+    /// point of the same equation [`Physics::step`] integrates, `P·η/v = m·g·sin α + ½·ρ·CdA·v²`.
+    ///
+    /// Solved by halving rather than by the closed form: the equation is a cubic, and a
+    /// [`BALANCE_STEPS`]-step bisection on a function that only ever crosses zero once is both shorter to
+    /// read and impossible to get wrong. What it is used for is the **length of the line under an `.erg`
+    /// ride**: a workout has a clock and no distance, so its distance has to be guessed from the load it
+    /// asks for, and this is the same model that will then decide the ridden speed — the guess and the ride
+    /// can therefore not come from two different physics.
+    pub fn steady_speed_mps(&self, power_w: f64, gradient_pct: f64) -> f64 {
+        if power_w <= 0.0 || self.mass_kg <= 0.0 || !self.mass_kg.is_finite() {
+            return 0.0;
+        }
+        let alpha = (gradient_pct / 100.0).atan();
+        let slope = self.mass_kg * GRAVITY * alpha.sin();
+        // Positive while the rider has power to spare at that speed, negative once the resistance wins: it
+        // crosses zero exactly once, because `P/v` only falls and the drag only rises.
+        let residual = |v: f64| {
+            power_w * DRIVE_EFFICIENCY / v.max(CREEP_MPS)
+                - slope
+                - 0.5 * AIR_DENSITY * self.cda_m2 * v * v
+        };
+        let (mut low, mut high) = (CREEP_MPS, STEADY_MOST_MPS);
+        if residual(low) <= 0.0 {
+            return low;
+        }
+        if residual(high) > 0.0 {
+            return high;
+        }
+        for _ in 0..BALANCE_STEPS {
+            let middle = (low + high) / 2.0;
+            if residual(middle) > 0.0 {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        (low + high) / 2.0
+    }
 }
 
 /// The ride engine.
@@ -225,6 +304,8 @@ pub struct RideEngine {
     autopause_watts: f64,
     grade_send_hz: f64,
     record_gps: bool,
+    /// What is driving the ride: the route, or a workout's prescribed power.
+    drive: Drive,
 
     state: RideState,
     position_m: f64,
@@ -234,6 +315,8 @@ pub struct RideEngine {
     elapsed_s: f64,
     /// The grade currently sent, moved towards the target at the ramp rate.
     grade_sent_pct: f64,
+    /// The power last asked of the trainer, so an unchanged load is not re-sent every frame.
+    target_sent_w: Option<i16>,
     since_sample: f64,
     since_grade: f64,
 }
@@ -256,14 +339,34 @@ impl RideEngine {
             autopause_watts: cfg.autopause_watts,
             grade_send_hz: cfg.grade_send_hz.max(0.1),
             record_gps,
+            drive: Drive::Route,
             state: RideState::Idle,
             position_m: 0.0,
             speed_mps: 0.0,
             wall_s: 0.0,
             elapsed_s: 0.0,
             grade_sent_pct: 0.0,
+            target_sent_w: None,
             since_sample: 0.0,
             since_grade: 0.0,
+        }
+    }
+
+    /// Ride an `.erg` workout instead of a route: the trainer is asked to hold the prescribed power, the
+    /// grade sent is nothing, and the ride ends on the workout's own clock.
+    ///
+    /// Set before the ride starts. The route the engine still walks is a formality — an ERG workout has no
+    /// length — so what it is filled with cannot matter: a flat line gives the sample its (placeholder)
+    /// coordinates and the physics its (zero) slope, and nothing else reads it.
+    pub fn set_erg(&mut self, workout: ErgWorkout) {
+        self.drive = Drive::Erg(workout);
+    }
+
+    /// The workout driving this ride, when one is.
+    pub fn erg(&self) -> Option<&ErgWorkout> {
+        match &self.drive {
+            Drive::Route => None,
+            Drive::Erg(workout) => Some(workout),
         }
     }
 
@@ -331,6 +434,7 @@ impl RideEngine {
         self.wall_s = 0.0;
         self.elapsed_s = 0.0;
         self.grade_sent_pct = 0.0;
+        self.target_sent_w = None;
         self.since_sample = 0.0;
         self.since_grade = 0.0;
     }
@@ -362,6 +466,7 @@ impl RideEngine {
         if self.state != RideState::Running || dt <= 0.0 {
             return Tick {
                 grade: None,
+                target_w: None,
                 sample: None,
             };
         }
@@ -371,7 +476,13 @@ impl RideEngine {
         // Where are we, and how steep is it there?
         let reading = self.profile.at_distance(self.position_m);
         let real_gradient_pct = reading.map(|r| r.gradient_pct).unwrap_or(0.0);
-        let target_pct = self.resistance.sent_pct(real_gradient_pct);
+        // What is asked of the trainer. An `.erg` ride asks for a power instead of a slope, so nothing is
+        // prescribed as a gradient and the ramp below has nothing to walk towards: the grade stays at zero,
+        // which is also the slope the physics then uses for the speed.
+        let target_pct = match &self.drive {
+            Drive::Route => self.resistance.sent_pct(real_gradient_pct),
+            Drive::Erg(_) => 0.0,
+        };
 
         // Ramp the sent grade towards the target.
         let max_step = self.ramp_pct_per_s * dt;
@@ -405,12 +516,39 @@ impl RideEngine {
             self.elapsed_s += dt;
         }
 
-        // Send the grade at the configured rate.
+        // Send whatever drives the trainer, at the configured rate: the grade on a route ride, the power to
+        // hold on an ERG one. Both are deduplicated — a load that has not changed is not worth a frame — and
+        // on an ERG ride a **step** is sent at once even between two sends, because a step in the file is
+        // meant to land on the instant: a ramp waits for the next send, a step does not.
         self.since_grade += dt;
+        let due = self.since_grade >= 1.0 / self.grade_send_hz;
         let mut grade = None;
-        if self.since_grade >= 1.0 / self.grade_send_hz {
-            self.since_grade = 0.0;
-            grade = Some(self.grade_sent_pct);
+        let mut target_w = None;
+        match &self.drive {
+            Drive::Route => {
+                if due {
+                    self.since_grade = 0.0;
+                    grade = Some(self.grade_sent_pct);
+                }
+            }
+            Drive::Erg(workout) => {
+                let wanted = workout
+                    .target_w_at(self.elapsed_s)
+                    .round()
+                    .clamp(0.0, 2500.0) as i16;
+                let to_send = match self.target_sent_w {
+                    // Nothing has been asked for yet: the first load goes out with the ride's first tick,
+                    // rather than a send interval into it.
+                    None => true,
+                    // A **step** in the file lands on its instant; a ramp waits for the next regular send.
+                    Some(sent) => (due && sent != wanted) || (sent - wanted).abs() >= STEP_SEND_W,
+                };
+                if to_send {
+                    self.since_grade = 0.0;
+                    self.target_sent_w = Some(wanted);
+                    target_w = Some(wanted);
+                }
+            }
         }
 
         // Record a sample at 1 Hz.
@@ -427,8 +565,14 @@ impl RideEngine {
             ));
         }
 
-        // Finished when the end of the route is reached.
-        if self.position_m >= self.profile.total_distance_m {
+        // Finished when the end of the route is reached — or, on an ERG ride, when the workout's own clock
+        // has run out. A workout prescribes time and watts and has no length; the line under it is a
+        // formality, and ending on it would cut a session short for a rider who is simply fast.
+        let at_the_end = match &self.drive {
+            Drive::Route => self.position_m >= self.profile.total_distance_m,
+            Drive::Erg(workout) => self.elapsed_s >= workout.duration_s(),
+        };
+        if at_the_end {
             self.state = RideState::Finished;
             // Make sure the very last position is recorded even if the 1 Hz
             // boundary did not fall on it.
@@ -443,7 +587,29 @@ impl RideEngine {
             }
         }
 
-        Tick { grade, sample }
+        Tick {
+            grade,
+            target_w,
+            sample,
+        }
+    }
+
+    /// The load the workout driving this ride asks for **now**, in watts — `None` on a route ride.
+    ///
+    /// The same lookup the send uses, deliberately: what a screen shows as the target is what the trainer
+    /// was told, and there is no second answer to disagree with it.
+    pub fn target_w(&self) -> Option<f64> {
+        self.erg()
+            .map(|workout| workout.target_w_at(self.elapsed_s))
+    }
+
+    /// Forget that the current load was sent, so the next tick asks for it again.
+    ///
+    /// For the one case the engine cannot see: the trainer is not ready to be told yet (the FTMS handshake
+    /// takes a few seconds, and an interval can begin inside them). The app calls this when the session
+    /// refused the write, and the load goes out as soon as the trainer takes control.
+    pub fn hold_target_back(&mut self) {
+        self.target_sent_w = None;
     }
 
     fn sample(
@@ -936,5 +1102,96 @@ mod tests {
         assert_eq!(sample.lat, None);
         assert_eq!(sample.lon, None);
         assert_eq!(sample.elevation_m, None);
+    }
+
+    /// A workout for the ERG tests, written the way a file writes one (minutes and watts).
+    fn workout(file: &str) -> ErgWorkout {
+        let text = format!(
+            "[COURSE HEADER]\nMINUTES WATTS\n[END COURSE HEADER]\n[COURSE DATA]\n{file}[END COURSE DATA]\n"
+        );
+        crate::erg::parse(&text, None, None).expect("the test's own workout parses")
+    }
+
+    /// An ERG ride asks the trainer for a **power**, not a slope: its grade is nothing, the load comes off
+    /// the workout's clock, and an unchanged load is not re-sent every second.
+    #[test]
+    fn an_erg_ride_asks_for_a_power_instead_of_a_slope() {
+        let route = ramp_route(0, 100, 0, 4.0, 10.0); // a route with a climb on it, and it is ignored
+        let mut engine = engine(&route, 1.0);
+        engine.set_erg(workout("0.0 200\n2.0 200\n"));
+        engine.start();
+
+        let first = engine.tick(1.0, inputs(30.0));
+        assert_eq!(first.target_w, Some(200), "the workout's load is asked for");
+        assert_eq!(first.grade, None, "and no slope is");
+        assert_eq!(engine.grade_sent_pct(), 0.0, "an ERG ride rides flat");
+        assert_eq!(
+            engine.target_w(),
+            Some(200.0),
+            "and the screens read the same load"
+        );
+
+        let second = engine.tick(1.0, inputs(30.0));
+        assert_eq!(second.grade, None);
+        assert_eq!(
+            second.target_w, None,
+            "a load that has not changed is not re-sent"
+        );
+        assert!(second.sample.is_some(), "but the ride is recorded as usual");
+    }
+
+    /// A **step** in the workout lands on the instant it is written for: waiting for the next regular send
+    /// (a second, here) would turn every interval start into a short ramp.
+    #[test]
+    fn a_step_in_the_workout_is_sent_at_once() {
+        let route = ramp_route(0, 100, 0, 0.0, 10.0);
+        let mut engine = engine(&route, 1.0);
+        // 200 W up to half a minute, then a step to 300 W for a minute: two marks on the same minute.
+        engine.set_erg(workout("0.0 200\n0.5 200\n0.5 300\n1.5 300\n"));
+        engine.start();
+
+        let mut first_300 = None;
+        for _ in 0..320 {
+            let tick = engine.tick(0.1, inputs(30.0));
+            if tick.target_w == Some(300) && first_300.is_none() {
+                first_300 = Some(engine.elapsed_s());
+            }
+        }
+        let at = first_300.expect("the step is sent");
+        assert!(
+            (30.0..=30.5).contains(&at),
+            "a step landing at 30.0 s is sent with it, not up to a send interval later: {at} s"
+        );
+    }
+
+    /// An ERG ride ends on the workout's **clock**, not at the end of the line under it: the line is a
+    /// formality, and a rider who is quick must not have his session cut short by it.
+    #[test]
+    fn an_erg_ride_ends_on_the_workouts_own_clock() {
+        // A hundred metres of road under a five-minute workout: a route ride would be over in seconds.
+        let route = ramp_route(0, 10, 0, 0.0, 10.0);
+        let mut engine = engine(&route, 1.0);
+        engine.set_erg(workout("0.0 250\n5.0 250\n"));
+        engine.start();
+
+        for _ in 0..120 {
+            engine.tick(1.0, inputs(35.0));
+        }
+        assert_eq!(engine.state(), RideState::Running, "two minutes of five");
+        assert!(
+            engine.position_m() > 100.0,
+            "and the distance is ridden all the same: {} m",
+            engine.position_m()
+        );
+
+        for _ in 0..180 {
+            engine.tick(1.0, inputs(35.0));
+        }
+        assert_eq!(engine.state(), RideState::Finished, "five minutes of five");
+        assert!(
+            (engine.elapsed_s() - 300.0).abs() < 1.0,
+            "on the workout's own clock: {}",
+            engine.elapsed_s()
+        );
     }
 }

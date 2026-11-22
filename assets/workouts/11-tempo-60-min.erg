@@ -1,0 +1,19 @@
+; Tempo: forty minutes in one piece, just below where the talking stops. The long
+; unbroken stretch is the session — no breaks to look forward to.
+; Percent of your FTP (see the column line below), so 80 is 80 % of it.
+[COURSE HEADER]
+VERSION = 2
+UNITS = ENGLISH
+DESCRIPTION = TEMPO 60 MIN
+FILE NAME = TEMPO_60_MIN.ERG
+MINUTES  PERCENT
+[END COURSE HEADER]
+[COURSE DATA]
+0.0  50
+10.0  70
+10.0  80
+50.0  80
+50.0  60
+55.0  50
+60.0  45
+[END COURSE DATA]

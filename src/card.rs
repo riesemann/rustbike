@@ -685,6 +685,8 @@ mod tests {
             },
             strava: None,
             handed_over: None,
+            workout: false,
+            prescription: None,
             simulated: false,
         };
         Card::of(
@@ -970,6 +972,8 @@ mod tests {
             },
             strava: None,
             handed_over: None,
+            workout: false,
+            prescription: None,
             simulated: false,
         };
         std::fs::write(

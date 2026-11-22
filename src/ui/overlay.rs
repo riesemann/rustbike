@@ -356,8 +356,17 @@ fn handle_rects(area: Rect, hole: Rect) -> Vec<Rect> {
 /// back — the small button in the corner is the escape hatch that has to exist, because a
 /// click-through window cannot be left by clicking on it.
 ///
+/// What the HUD's strip under the numbers shows: the ride's own profile, or the workout it is riding.
+///
+/// One enum rather than two arguments, because the HUD draws **one** strip and the ride has **one** thing
+/// to say about what is ahead of it: a route says it with a gradient, a workout with a load.
+pub enum ProgressStrip<'a> {
+    Route(ProfileStrip<'a>),
+    Workout(crate::ui::workout::Strip<'a>),
+}
+
 /// `strip` is the progress line under the numbers; `None` draws a HUD of numbers only.
-pub fn show(ui: &mut egui::Ui, hud: &Hud, strip: Option<&ProfileStrip>) -> bool {
+pub fn show(ui: &mut egui::Ui, hud: &Hud, strip: Option<&ProgressStrip>) -> bool {
     let mut leave = false;
     // The plate **is** the window: painted here instead of by a `Frame`, because a frame takes its
     // size from its content — and then the plate ends above the window's bottom edge (leaving a
@@ -426,21 +435,28 @@ pub fn show(ui: &mut egui::Ui, hud: &Hud, strip: Option<&ProfileStrip>) -> bool 
                     }
                 });
 
-                // The progress line, under the numbers: the ride's own profile with a marker where the rider is.
+                // The progress line, under the numbers: the ride's own profile with a marker where the rider is
+                // — or, on a workout ride, the load the session prescribes with the rider's own line over it.
                 // It takes whatever room the window has left, so a HUD the rider has dragged small shows a thin
                 // strip rather than none — and the mode's own minimum is what keeps it worth looking at.
                 if let Some(strip) = strip {
                     let room = ui.available_height() - STRIP_GAP;
                     if room >= STRIP_LEAST_H {
                         ui.add_space(STRIP_GAP);
-                        crate::ui::profile::strip(
-                            ui,
-                            strip.profile,
-                            strip.steep_max_pct,
-                            strip.marks,
-                            strip.view,
-                            room.min(STRIP_MOST_H),
-                        );
+                        let height = room.min(STRIP_MOST_H);
+                        match strip {
+                            ProgressStrip::Route(route) => crate::ui::profile::strip(
+                                ui,
+                                route.profile,
+                                route.steep_max_pct,
+                                route.marks,
+                                route.view,
+                                height,
+                            ),
+                            ProgressStrip::Workout(workout) => {
+                                crate::ui::workout::small(ui, workout, height)
+                            }
+                        }
                     }
                 }
             });
@@ -775,7 +791,7 @@ mod tests {
             ),
             &crate::config::Profile::default(),
         );
-        let strip = ProfileStrip {
+        let strip = ProgressStrip::Route(ProfileStrip {
             profile: &profile,
             steep_max_pct: 8.0,
             marks: crate::ui::profile::Marks {
@@ -784,7 +800,7 @@ mod tests {
                 route_color: Color32::from_rgb(230, 60, 60),
             },
             view: crate::ui::profile::View::Gradient,
-        };
+        });
         let frame = |with_strip: bool| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -987,7 +1003,7 @@ mod tests {
             &crate::training::route(&crate::profiles::shipped()[0]),
             &crate::config::Profile::default(),
         );
-        let strip = ProfileStrip {
+        let strip = ProgressStrip::Route(ProfileStrip {
             profile: &profile,
             steep_max_pct: 8.0,
             marks: crate::ui::profile::Marks {
@@ -995,7 +1011,7 @@ mod tests {
                 ..Default::default()
             },
             view: crate::ui::profile::View::Gradient,
-        };
+        });
         let full = Hud {
             heart_rate_bpm: Some(141),
             ..hud()

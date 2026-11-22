@@ -23,13 +23,34 @@ there is no second index anywhere that could disagree with what is on disk. The 
 from the built-in profile when the ride was one, otherwise from the ride's own recorded track
 (read once, then kept).
 
+**A workout ride says so — and it says so with its picture, not with a colour.** A ride on an `.erg` file was
+not a road, so what marks it is the shape in its picture: the prescription it was ridden to, where a route ride
+has its gradients. The **name** was written in the app's amber for a while and that was taken back out: the
+picked row *is* the amber plate, so an amber name on it was yellow on yellow. For the one case a picture cannot
+cover — a ride whose prescription is not in its files, because it was recorded before the app kept one — the row
+says what it was in its own tip on the hover.
+
+**A workout ride's picture is its own prescription.** A route's picture is its gradients — from the session's
+definition, or read back out of the ride's own TCX. A workout has no gradients, so the same picture the strip
+under the ride draws stands in its row: the prescribed load as a filled shape, blue wash under the amber edge.
+The marks come out of the ride's **own sidecar** (`RideMeta::prescription`, written when the ride started),
+because the `.erg` in the routes folder may have been edited or deleted by the time the archive is opened — and
+a file edited afterwards would put today's prescription on a ride ridden to another one. A ride recorded before
+the app kept the marks wears the flag and has no picture: it says so in its tip, and there is nothing else to
+show.
+
+**Picking a row is picking what the ride was.** A ride that was a workout becomes that workout **again** — the
+prescription out of the ride's own files, so the home screen shows the prescription picture and the ride is a
+workout ride, exactly as if the `.erg` had been picked — and every other ride its recorded track. Only a workout
+whose files kept no prescription falls back to the track, and the foot of the home screen says why.
+
 **What you can do**
 
 | Key / mouse | Does |
 | --- | --- |
 | `up` / `down` | move through the rows |
 | click | pick a row |
-| double click, `enter` | take that route |
+| double click, `enter` | take that route over to the home screen — a ride that was a **workout** is taken over as that workout again |
 | the *Choose* button | the same, for the row the cursor is on |
 | the row's own **upload** square | upload that ride to Strava — it asks first (a ride the app drove wears a **lock** instead, and does nothing) |
 | the row's own **manual** square | show that ride's file in the file manager and open Strava's upload page |

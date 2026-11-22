@@ -16,7 +16,7 @@ and when you stop, the ride is on your own disk.
 Free, no account, no cloud: routes come from a folder you choose, rides are saved
 locally, and nothing leaves the machine unless you press the Strava button
 yourself. It talks to a trainer that speaks FTMS (a Wahoo KICKR CORE 2 here),
-records to TCX, and offers four views — Map, Distance, Arcade and Glider — plus a
+records to TCX, and offers five views — Map, Distance, Arcade, Glider and Graph — plus a
 compact HUD for laying the numbers over a cycling video. Optional extras: a fan
 that follows your watts, shifting from a Zwift Click or a handlebar remote, and
 rustbike as a device in Home Assistant.
@@ -102,7 +102,8 @@ for whoever reads the code.
 * [Getting started](docs/getting-started.md) — what you need, build, first ride, where the data lives.
 * [Installing](docs/installing.md) — per platform: the release's one-line installer and tarball, what the binary
   needs, uninstalling, and building from source. Linux is the one that is built today.
-* [Routes](docs/routes.md) — GPX/TCX, the routes directory, and the virtual routes (training sessions).
+* [Routes](docs/routes.md) — GPX/TCX, the routes directory, the virtual routes (training sessions) and the
+  `.erg` workouts that live beside them.
 * [Configuration](docs/configuration.md) — the config file, section by section.
 * [Home Assistant](docs/home-assistant.md) — rustbike as an MQTT device, a ready-to-paste automation that
   runs a fan from the pedalled watts and the ridden speed (or let rustbike drive a **SwitchBot fan itself**,
@@ -224,8 +225,8 @@ e        end the ride here: it asks whether to keep it ("save ride?" — the fil
          would be at the finish line), and the end screen comes up with what was ridden
 t        the compact HUD and back — a small, borderless, transparent window with the few
          numbers, for laying over something else (see "A HUD over a video")
-v        the next view: map → distance → arcade → glider → map (a session with no place behind
-         it skips the map)
+v        the next view: map → distance → arcade → glider → graph → map (a session with no place
+         behind it skips the map)
 a        straight to the arcade view — an 80s cabinet's floor of lines, and a sign with the
          kilometre on it every five kilometres (see "The arcade view")
 ```
@@ -442,6 +443,15 @@ numbers, so a session looks the same in both lists — and a ride on a file's fr
 its own TCX, because a sidecar carries the ride's distance and its climb but not
 the shape of it. That file is read back **once ever** and kept, so a directory of
 rides costs what it costs the first time.
+
+A **workout** ride has no gradients to draw, so its picture is the prescription
+it was ridden to — the same filled shape, blue wash under the amber edge, that
+the strip under the ride draws. The marks come out of the ride's **own sidecar**,
+written when the ride started: not out of the `.erg` in the routes folder, which
+may have been edited or deleted since, and which would then put today's
+prescription on yesterday's ride. Rides recorded before the app kept the marks
+have the workout flag and no picture — they are still marked as workouts, they
+just have no shape to show.
 
 Each ride
 is measured against the fastest complete ride on the same route: the best one is
@@ -737,8 +747,13 @@ becomes the ride by being picked on its own page and named here, which is why th
   *with the reason* instead of silently going missing, and picking it says why rather than opening a ride
   over it. The picker opens on the first route that can actually be ridden.
 * **Virtual route** (`v`) — the sessions that come with the app: no track of your own, no place, just a shape.
+* **Workout** (`w`) — the `.erg` files in the same folder: a **load prescribed over time** instead of a shape. A
+  list of its own, with its own two numbers (how long it runs, the load it averages) and the bin, because a
+  rider looking for a prescription is not looking for a road. Its picture is the prescription itself — the same
+  blue wash under the same amber edge that the strip under the ride draws, so a step is a step in the list, on
+  the page and on the ride.
 
-Both are **tables**, drawn by the same code as the ride list: a picture of the route, the name in the one
+All three are **tables**, drawn by the same code as the ride list: a picture of the route, the name in the one
 column that gives way, and the numbers right-aligned beside it under a heading row. A date and a duration
 only appear where the files have them — a route drawn by hand carries no timestamps, and a column of
 dashes would only take room from the name.
@@ -758,7 +773,12 @@ list does — a hundred rides scroll, the two buttons never leave — and `Back`
 all go back to the home screen, which is where every ride starts. A ride on a built-in
 session comes back as that session; a ride on a file comes back as **the ride's own TCX**,
 which is the route that was ridden, exactly, and sits right next to the sidecar — so a route
-file the rider has since moved or deleted is no reason for the list to be useless. The
+file the rider has since moved or deleted is no reason for the list to be useless. The one
+exception is a ride that was a **workout**: the recorded track of a workout is not a road, so
+that row comes back as the workout it was ridden to — the prescription out of the ride's own
+files, which is also the picture the home screen then shows. A workout recorded before the app
+kept the prescription has no such file to come back as; that row falls back to its track, and
+the foot says so. The
 surface and difficulty it is ridden with are the ones the home screen is showing, as for any
 other route picked there. Inside a ride (`h` in the keys above) the list is read and not
 picked: `enter` there would mean ending the ride in progress.
@@ -894,12 +914,16 @@ read is a **row that says why**. One file is a name, an optional note and its st
 percent — `stretches = [{ km = 3.0, pct = 1.0 }, { km = 8.0, pct = 1.0 }]` — and the file name names the
 route when the file does not name itself. The eight above carry a number in front (`01-flat-20-km.toml` …)
 because the list runs easiest first and a directory has no order of its own. They are written into the
-folder **on the first start only**, so deleting one stays deleted. **Designing one is a page**: `n` in the
+folder **on the first start only**, so deleting one stays deleted; **six workouts come with them** in the same
+folder (`09-easy-spin-20-min.erg` … `14-vo2-max-5-x-3.erg`, an easy spin and then sweet spot, tempo, threshold,
+over-unders and VO2 — all in percent of your FTP, so they adapt to your own threshold instead of carrying
+somebody else's watts). **Designing one is a page**: `n` in the
 virtual-route picker (or *New route* in its foot) opens the editor — name, note, stretches, and the shape drawn
 under them, which can be dragged: a stretch up and down for its gradient, a boundary sideways for where it ends,
 `ctrl+z` to take a change back — and the two squares at the right end of a row open that file for changing
 (`e`) or delete it after asking (`d`; the file *is* the route). It writes the same `.toml` a hand would, into that folder; the settings put the
-eight that come with the app back if one is missed. The picker draws the selected route's shape page-wide above its foot, so a choice is made by
+files that come with the app back if one is missed (*Restore the shipped files* — nothing that is still there is
+overwritten, because a file you edited is yours). The picker draws the selected route's shape page-wide above its foot, so a choice is made by
 looking at the shape and not only at the numbers. A route in that folder is a route like any other: best time,
 ghost, history, because its identity is the shape it has. See [Routes](docs/routes.md#the-virtual-routes-folder) and
 [the editor](docs/views/editor-page.md).
@@ -907,7 +931,30 @@ ghost, history, because its identity is the shape it has. See [Routes](docs/rout
 They are the rides for **not shifting**: the gradient is chosen rather than found, so the gear
 stays where it is and the effort is the thing you set. That is also what makes them the thing to
 ride in the compact HUD, where there is no map to watch — the profile panel and the five numbers
-are the whole ride. The rows carry a name, the distance, the metres climbed and what the session is —
+are the whole ride.
+
+**The same folder takes a workout, too — and six of them come with the app.** An **`.erg`** file — what a
+training platform exports when the
+workout is written in watts rather than in gradient, or in percent of your FTP (the `.mrc` flavour), which is
+read with `[rider] ftp_w` when the file does not carry a threshold of its own — is dropped into
+`<data_dir>/virtual-routes/` and appears in a **list of its own** (`w`, or the *Workout* button beside the
+other two), with its length and its average load under the headings *time* and *load* — and the bin, since a
+`.erg` is a file of the rider's own. The app's own six (`09-easy-spin-20-min.erg` … `14-vo2-max-5-x-3.erg`) are
+written into that folder on the first start beside the routes, all in **percent of your FTP**: an easy spin,
+then sweet spot, tempo, threshold, over-unders and VO2 — each one a session rather than a single number.
+Riding one is not riding a road: the trainer is sent
+a **power target instead of a slope**, so there is nothing to shift and no gradient to read, the ride ends on
+the workout's own clock, and the strip along the bottom is the **prescription** — a blue wash with its own top
+edge in the app's amber, so the white line of what you actually held reads on it. In the telemetry row the
+gradient cell becomes the **target**, the side column says what the
+session asks for now, how much of it is left and what it changes to next, and the graph view draws the
+prescription as a dashed line over your own watts — and the graph is the **only** view a workout has: a load over
+time has no place behind it and no road under it, so the other four chips are disabled with that as their reason,
+and the surface and difficulty rows are switched off with theirs (its trainer is asked for a power, not a slope).
+See
+[Routes → Workouts](docs/routes.md#workouts-erg-files).
+
+The rows carry a name, the distance, the metres climbed and what the session is —
 and in front of the name a small picture of the session: `[graph | name …]`. That picture is the same
 gradient on the same fixed axis and in the same colours as the strip above, one column per pixel, so a
 row can be told apart without being read: level stretches are the flat line, the steeper the climb the
@@ -1148,7 +1195,7 @@ freezes when the pedals stop. That is the whole difference between a picture of 
   after a mark its number is also announced across the sky.
 - It fits **both** kinds of ride — a training profile and a file — because a distance is all it needs, and
   nothing about the ride changes in it: same route, same grade on the trainer, same recording.
-- **Where it is chosen**: on the home screen (*View*: Map, Distance, Arcade, Glider) before the ride, `v` in the
+- **Where it is chosen**: on the home screen (*View*: Map, Distance, Arcade, Glider, Graph) before the ride, `v` in the
   ride to cycle, `a` for this one directly. The choice is kept in `[ui] view`; the map is only offered
   where the route is a place, so a built-in session rides on *Distance*.
 
@@ -1187,6 +1234,43 @@ so the answer stays readable until the picture's own edge. A gate arriving slide
 moment its leading edge crosses the right rim and brought up to full strength over a short stretch (the fade-out
 takes several times as long), rather than appearing as a hard edge half-way in. Touching the ground is a stall, not a death: **a view
 may not end a ride**, and a rider mid-interval must not be thrown out of it by a game.
+
+## The graph view
+
+The ride's own numbers as lines over time: the one view that shows the **shape** of the effort instead of a
+place (Map, Distance) or an amusement (Arcade, Glider). Four lines walk left to right as the ride runs —
+
+* the three **raw** measurements, drawn alike and thin: **power** in the app's amber, **heart rate** in the
+  fault red (the colour a heart already has on every other screen), **cadence** in a pale blue of its own (the
+  app's navy means *position*, and a third meaning on it would read as "this is where I am");
+* the **averaged power** — the same amber, and the one heavy line on the picture, drawn over the others. It is
+  an average over a **15-second** window: not the watts the ride flickered at, but the watts it *held*.
+
+Behind that average lies the **span** the raw watts stayed inside over the same window, as a band in a
+step-lighter background tone — `#303030` against the page's own dark. Nothing is filled from the bottom: the
+band is a background rather than a block, so the two curves it brackets stay readable inside it, and the eye
+reads the trend first and the raw wiggle second.
+
+The legend across the top names the three measurements and shows the value each is at **now**; the time axis
+under it is the ride's own clock, from its start to the second the frame is drawn in.
+
+Every line is drawn as a **soft curve** through its own points rather than as the saw that a one-second
+polyline really is: a *monotone* cubic (Fritsch–Carlson, `smooth` in `src/ui/graph.rs`), cut into short
+pieces. It passes **through** every value that was ridden — the curve is a drawing of the data and not a
+fitted line beside it — and its slope is limited at every point, so it can never swing above a peak or below a
+trough: the picture shows no watt nobody pedalled.
+
+**The three lines do not share a y axis**, and they cannot: watts, beats and turns are three different
+quantities, and one axis for all three would be a lie about every one of them. So each line is scaled to its
+own window — the smallest and largest value *it* has read, centred, and no narrower than a floor (100 W, 40 bpm,
+20 rpm) so a steady line stays a steady line instead of its own sensor noise stretched to the full height. The
+legend carries the numbers the shapes cannot, and a value the ride never measured (no power meter, no belt) is a
+dash with **no line drawn for it** — a gap says "not measured", where a line along zero would say something
+false about the ride.
+
+It fits **both** kinds of ride, because it needs no place and no road: the samples are the recorder's own (the
+one owner of the ride's history, written at one hertz), so the picture grows with the ride and is the very data
+the TCX will carry.
 
 ## Headless check (no hardware, no window)
 

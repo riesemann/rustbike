@@ -1,0 +1,17 @@
+; An easy twenty minutes: the spin to do on a day when the legs are heavy, or the
+; warm-up in front of something harder that this app does not prescribe.
+; The column line says PERCENT, so 60 is 60 % of the FTP in your settings.
+[COURSE HEADER]
+VERSION = 2
+UNITS = ENGLISH
+DESCRIPTION = EASY SPIN 20 MIN
+FILE NAME = EASY_SPIN_20_MIN.ERG
+MINUTES  PERCENT
+[END COURSE HEADER]
+[COURSE DATA]
+0.0  45
+5.0  60
+12.0  65
+18.0  70
+20.0  45
+[END COURSE DATA]

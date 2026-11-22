@@ -1,17 +1,17 @@
 # Route picker
 
-The page `r` (real routes) or `v` (virtual routes) opens on the home screen. It takes the place of
-the home screen, and it hands the route you pick straight back there — it never starts a ride.
+The page `r` (real routes), `v` (virtual routes) or `w` (workouts) opens on the home screen. It takes the
+place of the home screen, and it hands the route you pick straight back there — it never starts a ride.
 
 <!-- screenshot: docs/views/screenshots/route-picker.png -->
 
-Both pickers run under the app's own style, like every other page — the list, its scroll bar and its
+All three pickers run under the app's own style, like every other page — the list, its scroll bar and its
 separators wear the same navy as the settings page's controls.
 
-Both pickers are **tables**, drawn the way the ride list is drawn ([history.md](history.md)): a picture
+All three are **tables**, drawn the way the ride list is drawn ([history.md](history.md)): a picture
 of the route in the first column, its name in the one column that gives way — cut with an ellipsis
 when the window is narrow — and the numbers right-aligned beside it under a heading row that stays put
-while the list scrolls. One drawing lives in `ui::table` and serves all three lists, so a column cannot
+while the list scrolls. One drawing lives in `ui::table` and serves all of them, so a column cannot
 line up in one place and not in another.
 
 **The route the marker stands on is drawn big above the foot** — the same picture as the row's thumbnail, at
@@ -39,6 +39,21 @@ editor draws the same picture from the same samples, so a route looks the same i
   (`d`) that asks before the file goes. The file *is* the route, so the question names it and the answer is a
   box; a square is not a row, so pressing one never also picks the route. A deleted route is gone — nothing is
   seeded again — and a file that came with the app can be put back from the settings.
+* **Workout** (`w`) — the `.erg` files in the same folder, in a list of their own: **six of the app's own** come
+  with it, and yours join them. A workout is a load
+  prescribed over time rather than a gradient over a distance, so its row has no distance: its two numbers are
+  **how long it runs** and **the load it averages**, under headings of their own (*time*, *load*). Its picture
+  is the **prescription itself** — the same filled shape, in the same blue wash under the same amber edge, that
+  the strip under the ride draws ([workout views](ride-view.md)): a step is a step, a ramp is a ramp, on the
+  workout's own watt axis. One thing cannot look like two things on two screens, so the row, the picture above
+  the foot and the ride are that one drawing. The bin is there — the file is the rider's own, and dropping it
+  is dropping it — but not the pencil: the editor draws routes, and `n`/`e` are not offered on this page at all
+  rather than offered and refused.
+
+**Every row that has a picture is drawn at the same width** — a route's gradients, a workout's prescription —
+because it is one table: the column is the table's, and which drawing goes in it is the list's own answer (the
+table is handed the shape and draws it). A file that cannot be read has neither: its row is in the fault colour
+and the reason is on the hover.
 
 **Both tables run the full width** of the drawing area, as the ride list does. A measured width for the
 sessions' three columns was tried — on the theory that three numbers stretched across a wide window sit a

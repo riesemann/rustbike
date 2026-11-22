@@ -37,17 +37,18 @@ pub fn surface(kind: SurfaceKind) -> MaterialIcon {
     }
 }
 
-/// The pictogram of a **view**: the four ways the ride can be watched.
+/// The pictogram of a **view**: the five ways the ride can be watched.
 ///
 /// A pin for the map, a ruler for the distance line, a circuit for the arcade floor, a canopy for the
-/// glider. The glider's is deliberately its *activity* (paragliding) rather than a bird: the view was
-/// renamed from "Bird" to "Glider", and a bird would be the old name drawn again.
+/// glider, a rising line for the graph. The glider's is deliberately its *activity* (paragliding) rather
+/// than a bird: the view was renamed from "Bird" to "Glider", and a bird would be the old name drawn again.
 pub fn view(view: View) -> MaterialIcon {
     match view {
         View::Map => icons::ICON_PIN_DROP,
         View::Line => icons::ICON_STRAIGHTEN,
         View::Arcade => icons::ICON_SPORTS_MOTORSPORTS,
         View::Glider => icons::ICON_PARAGLIDING,
+        View::Graph => icons::ICON_SHOW_CHART,
     }
 }
 
@@ -80,6 +81,12 @@ pub const ROUTE_FILE: MaterialIcon = icons::ICON_ROUTE;
 
 /// A **built-in session**: a stretch of road the app generates, ridden for its metres.
 pub const SESSION: MaterialIcon = icons::ICON_TIMER;
+
+/// A **workout**: a prescription in watts over time, from a program of the rider's own (see [`crate::erg`]).
+///
+/// Material's *exercise* — a dumbbell — rather than a list or a chart: a list of numbers reads as text at
+/// 18 px, and the chart is the graph view's own mark.
+pub const WORKOUT: MaterialIcon = icons::ICON_FITNESS_CENTER;
 
 /// Deleting the row the marker is on.
 pub const DELETE: MaterialIcon = icons::ICON_DELETE;
@@ -197,6 +204,7 @@ mod tests {
             (view(View::Line), "\u{e41c}"),
             (view(View::Arcade), "\u{ea2d}"),
             (view(View::Glider), "\u{e50f}"),
+            (view(View::Graph), "\u{e6e1}"),
         ] {
             assert_eq!(
                 mark.codepoint, codepoint,

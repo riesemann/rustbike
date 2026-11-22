@@ -1407,12 +1407,12 @@ impl SettingsScreen {
                 {
                     asked.action = SettingsAction::Import;
                 }
-                // The way back for a route that came with the app and was deleted: the eight live in
-                // the binary, so the page can be told to put the missing ones back.
+                // The way back for a file that came with the app and was deleted: the routes **and** the
+                // workouts live in the binary, so the page can be told to put the missing ones back.
                 if crate::ui::style::plain_with_icon(
                     ui,
                     crate::ui::icons::RESTORE,
-                    "Restore the shipped routes",
+                    "Restore the shipped files",
                 )
                 .clicked()
                 {

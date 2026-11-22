@@ -5,13 +5,14 @@ One page per view. The screens the app puts up are:
 | View | How to get there | Page |
 | --- | --- | --- |
 | Home screen (the start screen) | `cargo run` | [home-screen.md](home-screen.md) |
-| Route picker | `r` or `v` on the home screen | [route-picker.md](route-picker.md) |
+| Route picker (`r`, `v`, `w`) | `r`, `v` or `w` on the home screen | [route-picker.md](route-picker.md) |
 | Route editor | `n` (new) or `e` (edit) in the virtual-route picker | [editor-page.md](editor-page.md) |
 | Ride view | pick a route, or `cargo run -- route.gpx` | [ride-view.md](ride-view.md) |
 | Navigation view | `n` in the ride | [navigation-view.md](navigation-view.md) |
 | Compact HUD | `t` in the ride, or `--overlay` | [compact-hud.md](compact-hud.md) |
 | Arcade view | `a` in the ride, or *Arcade* on the home screen | [arcade-view.md](arcade-view.md) |
 | Glider view | `v` in the ride, or *Glider* on the home screen | [glider-view.md](glider-view.md) |
+| Graph view | `v` in the ride, or *Graph* on the home screen | [graph-view.md](graph-view.md) |
 | History | `h` on the home screen, or `h` in the ride | [history.md](history.md) |
 | End of a ride | the ride reaches the finish line, or `e` | [end-screen.md](end-screen.md) |
 | Settings | `c` on the home screen | [settings-page.md](settings-page.md) |

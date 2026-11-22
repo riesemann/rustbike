@@ -1,0 +1,57 @@
+; Over-unders: three blocks that step between just above and just below threshold,
+; one minute at a time. The load never comes off, which is the point of them.
+; Percent of your FTP (see the column line below), so 105 is over it, 90 under.
+[COURSE HEADER]
+VERSION = 2
+UNITS = ENGLISH
+DESCRIPTION = OVER-UNDERS 3 X 9
+FILE NAME = OVER_UNDERS_3_X_9.ERG
+MINUTES  PERCENT
+[END COURSE HEADER]
+[COURSE DATA]
+0.0  50
+15.0  70
+15.0  105
+16.0  105
+16.0  90
+18.0  90
+18.0  105
+19.0  105
+19.0  90
+21.0  90
+21.0  105
+22.0  105
+22.0  90
+24.0  90
+24.0  55
+29.0  55
+29.0  105
+30.0  105
+30.0  90
+32.0  90
+32.0  105
+33.0  105
+33.0  90
+35.0  90
+35.0  105
+36.0  105
+36.0  90
+38.0  90
+38.0  55
+43.0  55
+43.0  105
+44.0  105
+44.0  90
+46.0  90
+46.0  105
+47.0  105
+47.0  90
+49.0  90
+49.0  105
+50.0  105
+50.0  90
+52.0  90
+52.0  55
+56.0  50
+60.0  45
+[END COURSE DATA]

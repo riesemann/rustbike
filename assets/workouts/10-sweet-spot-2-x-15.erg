@@ -1,0 +1,22 @@
+; Sweet spot: the load a rider can hold for a long time without the cost of
+; threshold work, and the shape most training plans are built on.
+; Percent of your FTP (see the column line below), so 88 is 88 % of it.
+[COURSE HEADER]
+VERSION = 2
+UNITS = ENGLISH
+DESCRIPTION = SWEET SPOT 2 X 15
+FILE NAME = SWEET_SPOT_2_X_15.ERG
+MINUTES  PERCENT
+[END COURSE HEADER]
+[COURSE DATA]
+0.0  50
+10.0  70
+10.0  88
+25.0  88
+25.0  60
+30.0  60
+30.0  88
+45.0  88
+45.0  60
+50.0  50
+[END COURSE DATA]

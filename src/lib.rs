@@ -11,6 +11,7 @@ pub mod cli;
 pub mod compare;
 pub mod config;
 pub mod desktop;
+pub mod erg;
 pub mod fan;
 pub mod geo;
 pub mod history;

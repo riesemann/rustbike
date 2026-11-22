@@ -89,6 +89,9 @@ pub struct Session {
     phase: Phase,
     /// The grade last sent, so a repeated value is not re-sent.
     last_grade: Option<f64>,
+    /// The power last asked the trainer to hold (FTMS `0x05`), so a repeated load is not re-sent either.
+    /// `Some` is also what says the trainer is in **ERG mode** — see [`Session::clear_target_power`].
+    last_target_w: Option<i16>,
     /// Rolling resistance and wind coefficient for FTMS opcode 0x11: the baseline from
     /// `[trainer.sim]`, with the crr replaced by the ride's surface
     /// ([`Session::set_sim_crr`]) — the surface is what the rider is on, and it belongs
@@ -165,6 +168,7 @@ impl Session {
             pucks: config.shifting.pucks,
             phase: Phase::Scanning,
             last_grade: None,
+            last_target_w: None,
             sim_crr: f64::from(config.trainer.sim.crr) / 10_000.0,
             sim_cw: f64::from(config.trainer.sim.cf_wind) / 100.0,
             last_hr: None,
@@ -260,6 +264,49 @@ impl Session {
         self.sim_crr = crr.max(0.0);
     }
 
+    /// Ask the trainer to hold a power (FTMS `0x05`, ERG mode), if it changed.
+    ///
+    /// The other way of driving a trainer, and the one an `.erg` workout needs: instead of a slope it is
+    /// given a load, and it holds it whatever the rider does with his gears. The requests are deduplicated
+    /// here as the grades are — and, like the grade, nothing goes out before the handshake is through.
+    ///
+    /// Returns whether the trainer was actually told: `false` means nothing was written (no session yet, or
+    /// the handshake is not through), and the caller is expected to ask again rather than to drop the load —
+    /// a workout that began during the handshake would otherwise never be prescribed at all.
+    pub fn set_target_power(&mut self, watts: i16) -> bool {
+        if !self.is_ready() {
+            return false;
+        }
+        if self.last_target_w == Some(watts) {
+            return false;
+        }
+        self.last_target_w = Some(watts);
+        self.ble.send_now(Command::Write {
+            uuid: uuids::FTMS_CONTROL_POINT,
+            value: ftms::set_target_power(watts),
+        });
+        true
+    }
+
+    /// Come **out** of ERG mode, if the trainer is in it: put it back on the slope model at 0 %, which is
+    /// what every ride that is not prescribing watts expects to find.
+    ///
+    /// Called when a workout ride ends and the connection is handed back (the start screen keeps it, so the
+    /// next route starts on the same link). Without it a trainer left in ERG mode keeps holding the last
+    /// load it was asked for — the rider stops pedalling and the resistance he meets on the next ride is the
+    /// one the *last* workout ended on. The grade is forgotten at the same time, so the next ride's first
+    /// slope is sent even if it happens to be 0 %.
+    pub fn clear_target_power(&mut self) {
+        if self.last_target_w.take().is_none() || !self.is_ready() {
+            return;
+        }
+        self.last_grade = Some(0.0);
+        self.ble.send_now(Command::Write {
+            uuid: uuids::FTMS_CONTROL_POINT,
+            value: ftms::set_simulation_parameters(0.0, 0.0, self.sim_crr, self.sim_cw),
+        });
+    }
+
     /// Stop the trainer and end the session.
     pub fn stop(&mut self) {
         self.ble.send_now(Command::Write {
@@ -276,6 +323,7 @@ impl Session {
         self.peers.clear();
         self.phase = Phase::Scanning;
         self.last_grade = None;
+        self.last_target_w = None;
         self.shifter.set_controllers(Vec::new());
         // Whether a shell is still missing is decided by the next
         // `connect_group`, from what the new scan actually found — an

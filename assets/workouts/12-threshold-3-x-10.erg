@@ -1,0 +1,28 @@
+; Threshold: three ten-minute blocks at the load you could just about hold for an
+; hour. The four minutes between them are short on purpose — the point is to start
+; the next one with the legs still complaining.
+; Percent of your FTP (see the column line below), so 100 is your threshold.
+[COURSE HEADER]
+VERSION = 2
+UNITS = ENGLISH
+DESCRIPTION = THRESHOLD 3 X 10
+FILE NAME = THRESHOLD_3_X_10.ERG
+MINUTES  PERCENT
+[END COURSE HEADER]
+[COURSE DATA]
+0.0  50
+12.0  70
+12.0  100
+22.0  100
+22.0  55
+26.0  55
+26.0  100
+36.0  100
+36.0  55
+40.0  55
+40.0  100
+50.0  100
+50.0  55
+56.0  55
+60.0  45
+[END COURSE DATA]

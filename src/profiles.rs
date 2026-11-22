@@ -28,9 +28,25 @@ use crate::training::{Stretch, TrainingProfile};
 /// The folder the virtual routes live in, under `<data_dir>` — a sibling of `routes/`.
 pub const DIR: &str = "virtual-routes";
 
-/// The only extension the folder is read for. Anything else in it is left alone (a note, an editor's
-/// backup), the way the library ignores what is not a route file.
+/// The extension of a route the app designs itself: the route's file, in TOML. Anything else in the folder
+/// that is not listed by [`is_listed`] is left alone (a note, an editor's backup), the way the library
+/// ignores what is not a route file.
 const EXTENSION: &str = "toml";
+
+/// The extension of a **workout** a rider brings from elsewhere: an `.erg`, the format the training
+/// platforms write (see [`crate::erg`]). It lives in the same folder as the routes and is listed in the same
+/// list, because from the rider's side it is the same wish — "ride this" — even though the two are different
+/// objects underneath (see [`VirtualRoute`]).
+const WORKOUT_EXTENSION: &str = "erg";
+
+/// Is this file one of the folder's own — a route to ride, or a workout to ride?
+fn is_listed(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        let extension = extension.to_string_lossy();
+        extension.eq_ignore_ascii_case(EXTENSION)
+            || extension.eq_ignore_ascii_case(WORKOUT_EXTENSION)
+    })
+}
 
 /// The routes the app ships with: file name and the file's own bytes. Written into the rider's folder on
 /// the first start, and the one source of truth for "what comes with the app" — the list is not repeated
@@ -70,6 +86,44 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
     ),
 ];
 
+/// The **workouts** the app ships with: file name and the file's own bytes, seeded into the same folder as the
+/// routes and never written down twice — the same rule [`SHIPPED`] follows.
+///
+/// Every one of them is written in **percent of FTP** rather than in watts, because a prescription is a share
+/// of the rider's own threshold: shipping `250 W` would ship this author's FTP as if it were the rider's. They
+/// are read with the `ftp_w` from the rider's settings — which is the one thing a percent file cannot say
+/// itself, and the reason the folder reader carries one (`Profiles::ftp_w`).
+pub(crate) const SHIPPED_WORKOUTS: &[(&str, &str)] = &[
+    (
+        "09-easy-spin-20-min.erg",
+        include_str!("../assets/workouts/09-easy-spin-20-min.erg"),
+    ),
+    (
+        "10-sweet-spot-2-x-15.erg",
+        include_str!("../assets/workouts/10-sweet-spot-2-x-15.erg"),
+    ),
+    (
+        "11-tempo-60-min.erg",
+        include_str!("../assets/workouts/11-tempo-60-min.erg"),
+    ),
+    (
+        "12-threshold-3-x-10.erg",
+        include_str!("../assets/workouts/12-threshold-3-x-10.erg"),
+    ),
+    (
+        "13-over-unders-3-x-9.erg",
+        include_str!("../assets/workouts/13-over-unders-3-x-9.erg"),
+    ),
+    (
+        "14-vo2-max-5-x-3.erg",
+        include_str!("../assets/workouts/14-vo2-max-5-x-3.erg"),
+    ),
+];
+
+/// Every file a first start writes into the folder, both lists — the one place the seeding and the restoring
+/// walk, so a file cannot be in one of them and missing from the other.
+pub(crate) const SHIPPED_ALL: &[&[(&str, &str)]] = &[SHIPPED, SHIPPED_WORKOUTS];
+
 /// What a file the app writes starts with: two lines, the same the shipped ones carry, so a route opened in
 /// an editor explains itself.
 const FILE_HEADER: &str = "\
@@ -104,15 +158,47 @@ fn slug_of(name: &str) -> String {
 /// place: a file, an editor field and a test should not disagree about what a gradient is.
 pub const GRADE_LIMIT_PCT: (f64, f64) = (-10.0, 15.0);
 
-/// One file of the folder: a route, or the reason it is not one.
+/// What a file in the folder **is**.
+///
+/// Told apart by the file's name and not by whether it read: a `.erg` that cannot be parsed is still a
+/// workout, and belongs in the workouts' list *with its reason* rather than among the routes as a file that
+/// happens to be broken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    /// A route the app designed: stretches of gradient, in TOML.
+    Route,
+    /// A workout from another program: a load prescribed over time (see [`crate::erg`]).
+    Workout,
+}
+
+/// The kind of file a path is, by its extension — the same two the folder is read for.
+fn file_kind(path: &Path) -> FileKind {
+    if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(WORKOUT_EXTENSION))
+    {
+        FileKind::Workout
+    } else {
+        FileKind::Route
+    }
+}
+
+/// One file of the folder: a route, a workout, or the reason it is neither.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VirtualRoute {
     pub path: PathBuf,
     /// What the list calls it: the file's `name` key, or the file's own name for a file that has none (or
     /// that could not be read at all).
     pub name: String,
-    /// The route itself — `None` exactly when [`Self::error`] says why not.
+    /// Which of the folder's two kinds of file this is — the list a row belongs in.
+    pub kind: FileKind,
+    /// The route itself — `None` exactly when [`Self::error`] says why not, or when the file is a
+    /// **workout** instead ([`Self::workout`]): a graph of time over load and a graph of the road are
+    /// different objects, and one type cannot hold both without lying about one of them.
     pub profile: Option<TrainingProfile>,
+    /// The workout, when the file is one (`.erg`). A prescription in watts over time: no place, no
+    /// gradient, nothing that can be drawn as a road — but a session a rider can ride.
+    pub workout: Option<crate::erg::ErgWorkout>,
     /// Why the file cannot be used, in the words the row shows in red instead of numbers.
     pub error: Option<String>,
 }
@@ -122,11 +208,25 @@ impl VirtualRoute {
     pub fn session(&self) -> Option<&TrainingProfile> {
         self.profile.as_ref()
     }
+
+    /// The workout, when that is what the file holds.
+    pub fn erg(&self) -> Option<&crate::erg::ErgWorkout> {
+        self.workout.as_ref()
+    }
+
+    /// Whether this row is a workout — asked of the **file**, not of whether it read (see [`FileKind`]).
+    pub fn is_workout(&self) -> bool {
+        self.kind == FileKind::Workout
+    }
 }
 
 /// The folder, read: the routes in it, in the order their file names give.
 pub struct Profiles {
     dir: PathBuf,
+    /// The rider's threshold, kept for one reason: a workout file written in **percent** of FTP cannot say
+    /// what its own percent means (see [`crate::erg`]), and the rider's configuration is where that number
+    /// lives. The folder is read by whoever loaded the config, so the number travels with the book.
+    ftp_w: u16,
     routes: Vec<VirtualRoute>,
     /// A fault of the **folder** rather than of one file (it could not be created, or not be read). A
     /// broken file is a row of the list and says so there.
@@ -138,6 +238,7 @@ impl Profiles {
     pub fn load(config: &Config) -> Self {
         let mut book = Self {
             dir: config.data_dir().join(DIR),
+            ftp_w: config.rider.ftp_w,
             routes: Vec::new(),
             problems: Vec::new(),
         };
@@ -178,6 +279,11 @@ impl Profiles {
 
     pub fn iter(&self) -> impl Iterator<Item = &VirtualRoute> {
         self.routes.iter()
+    }
+
+    /// The rows of one kind the folder holds, in the folder's own order — what one of the two lists shows.
+    pub fn of_kind(&self, kind: FileKind) -> impl Iterator<Item = &VirtualRoute> {
+        self.routes.iter().filter(move |route| route.kind == kind)
     }
 
     /// The routes that can be ridden, which is what the route lookup and the list's own rows care about.
@@ -230,16 +336,16 @@ impl Profiles {
         Ok(())
     }
 
-    /// Put the shipped routes back that are **missing**, and say how many that was.
+    /// Put the shipped routes **and workouts** back that are **missing**, and say how many that was.
     ///
     /// Only the missing ones: a file that is there is the rider's, even when it came with the app — it may
     /// have been edited since, and this is not an update. What it is for is the one thing deleting a shipped
-    /// route costs: it does not come back on its own (the folder exists, so nothing is seeded again).
+    /// file costs: it does not come back on its own (the folder exists, so nothing is seeded again).
     pub fn restore_shipped(&mut self) -> Result<usize> {
         std::fs::create_dir_all(&self.dir)
             .with_context(|| format!("creating {}", self.dir.display()))?;
         let mut written = 0;
-        for (name, body) in SHIPPED {
+        for (name, body) in SHIPPED_ALL.iter().flat_map(|list| list.iter()) {
             let path = self.dir.join(name);
             if path.exists() {
                 continue;
@@ -251,10 +357,14 @@ impl Profiles {
         Ok(written)
     }
 
+    /// Where a route the app writes goes: after **every** file already in the folder, both lists.
+    ///
+    /// The leading number orders the folder — one series for the folder, and each list is read in that order
+    /// — so a new route belongs at the end of it rather than in the middle of the shipped ones.
     fn free_path(&self, name: &str) -> PathBuf {
         let slug = slug_of(name);
         // After the routes that are already there: the list is ordered by these numbers, and a new route
-        // belongs at the end of the rider's own, not in the middle of the shipped eight.
+        // belongs at the end of the rider's own, not in the middle of the ones that came with the app.
         let mut number = 1 + self
             .routes
             .iter()
@@ -307,12 +417,7 @@ impl Profiles {
         let mut files: Vec<PathBuf> = entries
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| {
-                path.is_file()
-                    && path
-                        .extension()
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case(EXTENSION))
-            })
+            .filter(|path| path.is_file() && is_listed(path))
             .collect();
         // By file name: the list is read, not searched, and a directory has no order of its own to keep
         // the ease-first one in — the leading number in the name does.
@@ -322,7 +427,7 @@ impl Profiles {
                 .unwrap_or_default()
         });
         for path in files {
-            self.routes.push(read_one(&path));
+            self.routes.push(read_one(&path, self.ftp_w));
         }
     }
 }
@@ -330,7 +435,7 @@ impl Profiles {
 /// Put the shipped files into `dir`, creating it. Used once, on the first start.
 fn write_shipped(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    for (name, body) in SHIPPED {
+    for (name, body) in SHIPPED_ALL.iter().flat_map(|list| list.iter()) {
         let path = dir.join(name);
         std::fs::write(&path, body).with_context(|| format!("writing {}", path.display()))?;
     }
@@ -357,16 +462,46 @@ pub fn shipped() -> Vec<TrainingProfile> {
         .collect()
 }
 
-/// One file of the folder, read into a row — a route, or the reason it is not one.
-fn read_one(path: &Path) -> VirtualRoute {
+/// One file of the folder, read into a row — a route, a workout, or the reason it is neither. `ftp_w` is what
+/// a percent-based workout is read with, for the one thing such a file cannot say itself.
+fn read_one(path: &Path, ftp_w: u16) -> VirtualRoute {
     let fallback = name_from_file(path);
+    let kind = file_kind(path);
+    if kind == FileKind::Workout {
+        // A workout is read by the module that owns the format — including *why* it cannot be read, which
+        // is the whole point of a row that is in the list and carries a fault.
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        return match crate::erg::parse_file(path, Some(ftp_w)) {
+            Ok(workout) => VirtualRoute {
+                path: path.to_path_buf(),
+                name: workout.name.clone(),
+                kind,
+                profile: None,
+                workout: Some(workout),
+                error: None,
+            },
+            Err(err) => VirtualRoute {
+                path: path.to_path_buf(),
+                name: fallback,
+                kind,
+                profile: None,
+                workout: None,
+                error: Some(format!("{name}: {err:#}")),
+            },
+        };
+    }
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(err) => {
             return VirtualRoute {
                 path: path.to_path_buf(),
                 name: fallback,
+                kind,
                 profile: None,
+                workout: None,
                 error: Some(err.to_string()),
             };
         }
@@ -379,13 +514,17 @@ fn read_one(path: &Path) -> VirtualRoute {
         Ok(profile) => VirtualRoute {
             path: path.to_path_buf(),
             name: profile.name.clone(),
+            kind,
             profile: Some(profile),
+            workout: None,
             error: None,
         },
         Err(err) => VirtualRoute {
             path: path.to_path_buf(),
             name: fallback,
+            kind,
             profile: None,
+            workout: None,
             // The file's own name first: a list of rows is read down, and *which* file is wrong is the
             // thing to fix.
             error: Some(format!("{file_name}: {err:#}")),
@@ -506,6 +645,10 @@ fn checked(profile: TrainingProfile) -> Result<TrainingProfile> {
 
 #[cfg(test)]
 mod tests {
+    /// How many files a first start writes: the routes and the workouts, because they are two lists in **one**
+    /// folder — and the folder's own order (by file name) is what both of them are read in.
+    const SHIPPED_FILES: usize = SHIPPED.len() + SHIPPED_WORKOUTS.len();
+
     use super::*;
 
     /// A data directory of this test's own, so nothing lands in the rider's folder.
@@ -538,22 +681,185 @@ mod tests {
         let config = config("first-start");
         let book = Profiles::load(&config);
         assert!(book.problems().is_empty(), "{:?}", book.problems());
-        assert_eq!(book.len(), SHIPPED.len());
+        assert_eq!(book.len(), SHIPPED_FILES);
 
         let files = std::fs::read_dir(book.dir())
             .expect("the folder")
             .flatten()
             .count();
-        assert_eq!(files, SHIPPED.len(), "one file per route");
+        assert_eq!(files, SHIPPED_FILES, "one file per route");
 
         // What the folder says and what the assets say are the same list — the point of seeding bytes
         // instead of writing the routes down twice.
         let from_folder: Vec<TrainingProfile> = book.sessions().cloned().collect();
         assert_eq!(from_folder, shipped());
+
+        // And the **workouts** come with it: the same folder, their own list, and none of them a session.
+        let workouts: Vec<&VirtualRoute> =
+            book.of_kind(crate::profiles::FileKind::Workout).collect();
+        assert_eq!(
+            workouts.len(),
+            SHIPPED_WORKOUTS.len(),
+            "one row per shipped workout: {:?}",
+            workouts.iter().map(|row| &row.name).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            book.iter().filter(|row| row.error.is_some()).count(),
+            0,
+            "and every one of them reads: {:?}",
+            book.problems()
+        );
+        for row in &workouts {
+            let workout = row.erg().unwrap_or_else(|| {
+                panic!("{} is not a workout: {:?}", row.name, row.error);
+            });
+            assert!(workout.duration_s() > 0.0, "{} has no length", row.name);
+            assert_eq!(
+                workout.ftp_w,
+                Some(f64::from(config.rider.ftp_w)),
+                "{} is in percent of the rider's own threshold",
+                row.name
+            );
+        }
+    }
+
+    /// The shipped workouts are files like any other: they have to parse, they have to be **workouts** by their
+    /// extension (a typed name would put them in the routes' list), and every one of them asks for its load in
+    /// percent of the rider's FTP — the one thing such a file may not bake in.
+    #[test]
+    fn the_shipped_workouts_are_workouts_and_read_as_percent() {
+        assert_eq!(
+            SHIPPED_WORKOUTS.len(),
+            6,
+            "the set the app ships, grown on purpose rather than by accident"
+        );
+        for (name, body) in SHIPPED_WORKOUTS {
+            assert!(
+                name.ends_with(&format!(".{WORKOUT_EXTENSION}")),
+                "{name} would be listed as a route"
+            );
+            let workout = crate::erg::parse(body, Some(name), Some(250))
+                .unwrap_or_else(|err| panic!("the shipped workout {name} does not parse: {err:#}"));
+            assert!(!workout.name.is_empty(), "{name} carries no name");
+            assert!(
+                workout.name.len() <= 24,
+                "{} is too long for a row to show",
+                workout.name
+            );
+            let minutes = workout.duration_s() / 60.0;
+            assert!(
+                (15.0..=90.0).contains(&minutes),
+                "{name} runs {minutes:.0} minutes"
+            );
+            assert!(
+                workout
+                    .marks
+                    .iter()
+                    .all(|mark| (100.0..=300.0).contains(&mark.watts)),
+                "{name} asks for a load outside what a share of a threshold looks like: {:?}",
+                workout
+                    .marks
+                    .iter()
+                    .map(|mark| mark.watts)
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                workout.ftp_w,
+                Some(250.0),
+                "{name} has to be read with the rider's FTP, not carry one of its own"
+            );
+            // A warm-up that ramps up and a load that holds somewhere: not one flat block, which would be a
+            // number rather than a session.
+            assert!(
+                workout.peak_w() > workout.average_w(),
+                "{name} is one flat block"
+            );
+            assert!(
+                workout.segments().len() >= 3,
+                "{name} has {} block(s): a shipped workout is a session, not a line",
+                workout.segments().len()
+            );
+        }
+    }
+
+    /// An `.erg` dropped into the folder is a **row of the same list** — but a workout, not a route: it has
+    /// the load a session prescribes and no road at all, and the list says where it landed either way.
+    #[test]
+    fn an_erg_in_the_folder_is_a_workout_row() {
+        let config = config("erg-row");
+        let book = Profiles::load(&config);
+        std::fs::write(
+            book.dir().join("intervals.erg"),
+            "[COURSE HEADER]\nDESCRIPTION = INTERVALS\nMINUTES WATTS\n[END COURSE HEADER]\n\
+             [COURSE DATA]\n0.0 150\n2.0 150\n2.0 300\n4.0 300\n[END COURSE DATA]\n",
+        )
+        .expect("the workout file");
+        let mut book = book;
+        book.reload();
+
+        let route = book
+            .iter()
+            .find(|route| route.name == "INTERVALS")
+            .expect("the workout is a row, under the name the file gives it");
+        assert!(route.session().is_none(), "a workout has no route to ride");
+        let workout = route.erg().expect("it is the workout");
+        assert_eq!(workout.duration_s(), 240.0);
+        assert_eq!(workout.average_w(), 225.0, "two minutes at each load");
+
+        // And the sessions the rest of the app walks stay routes: a workout is not one of them.
+        assert_eq!(book.sessions().count(), SHIPPED.len());
+    }
+
+    /// A workout written in **percent** of FTP is read with the rider's threshold — the one thing such a file
+    /// cannot say itself, and the reason the book carries it.
+    #[test]
+    fn a_percent_workout_is_read_with_the_riders_ftp() {
+        let mut config = config("erg-percent");
+        config.rider.ftp_w = 200;
+        let book = Profiles::load(&config);
+        std::fs::write(
+            book.dir().join("sweet-spot.erg"),
+            "[COURSE HEADER]\nMINUTES PERCENT\n[END COURSE HEADER]\n[COURSE DATA]\n\
+             0.0 90\n20.0 90\n[END COURSE DATA]\n",
+        )
+        .expect("the workout file");
+        let mut book = book;
+        book.reload();
+
+        // Its own file, found by name: the shipped workouts are in the same folder now, and the first workout
+        // in the list is not this one any more.
+        let workout = book
+            .iter()
+            .find(|route| route.path.ends_with("sweet-spot.erg"))
+            .and_then(VirtualRoute::erg)
+            .expect("the workout");
+        assert_eq!(workout.target_w_at(60.0), 180.0, "90 % of 200 W");
+        assert_eq!(workout.ftp_w, Some(200.0));
+    }
+
+    /// A workout that cannot be read is a row like a broken route: in the list, carrying the reason — a file
+    /// that silently vanishes from the folder is a file nobody can fix.
+    #[test]
+    fn an_erg_that_cannot_be_read_says_why() {
+        let config = config("erg-broken");
+        let book = Profiles::load(&config);
+        std::fs::write(book.dir().join("broken.erg"), "[COURSE DATA]\n0.0 150\n")
+            .expect("the file");
+        let mut book = book;
+        book.reload();
+
+        let route = book
+            .iter()
+            .find(|route| route.path.ends_with("broken.erg"))
+            .expect("it is in the list");
+        assert!(route.erg().is_none(), "there is no workout to ride");
+        let reason = route.error.clone().expect("with the reason");
+        assert!(reason.starts_with("broken.erg:"), "{reason}");
     }
 
     /// The list's order is the file names' — easiest first, because the number in front of the name is what
-    /// carries an order a directory does not have.
+    /// carries an order a directory does not have. One folder, one order: the routes come first because they
+    /// are numbered first, and the workouts follow them in it.
     #[test]
     fn the_order_is_the_file_names() {
         let book = Profiles::load(&config("order"));
@@ -569,6 +875,12 @@ mod tests {
                 "Two Climbs 20 km",
                 "Two Climbs 10 km",
                 "Ramp 10 km",
+                "EASY SPIN 20 MIN",
+                "SWEET SPOT 2 X 15",
+                "TEMPO 60 MIN",
+                "THRESHOLD 3 X 10",
+                "OVER-UNDERS 3 X 9",
+                "VO2 MAX 5 X 3",
             ]
         );
     }
@@ -579,11 +891,11 @@ mod tests {
     fn a_deleted_route_does_not_come_back() {
         let config = config("deleted");
         let mut book = Profiles::load(&config);
-        assert_eq!(book.len(), SHIPPED.len());
+        assert_eq!(book.len(), SHIPPED_FILES);
 
         std::fs::remove_file(book.dir().join("01-flat-20-km.toml")).expect("removed");
         book.reload();
-        assert_eq!(book.len(), SHIPPED.len() - 1);
+        assert_eq!(book.len(), SHIPPED_FILES - 1);
         assert!(
             book.iter().all(|route| route.name != "Flat 20 km"),
             "the deleted route stayed deleted"
@@ -602,7 +914,7 @@ mod tests {
         std::fs::remove_dir_all(book.dir()).expect("removed");
         let mut again = Profiles::load(&config);
         again.reload();
-        assert_eq!(again.len(), SHIPPED.len());
+        assert_eq!(again.len(), SHIPPED_FILES);
     }
 
     /// A file dropped into the folder is a route on the next read — and it does not need to name itself:
@@ -618,15 +930,16 @@ mod tests {
         .expect("a route file");
 
         book.reload();
-        assert_eq!(book.len(), SHIPPED.len() + 1);
-        let last = book.get(book.len() - 1).expect("the last row");
+        assert_eq!(book.len(), SHIPPED_FILES + 1);
+        // Found by what it is called, not by where it sits: the folder's order is by file name, and the
+        // shipped files are not this test's to move around.
+        let dropped = book
+            .iter()
+            .find(|route| route.name == "evening 12 km")
+            .expect("the dropped file is a row");
+        assert!(dropped.error.is_none(), "{:?}", dropped.error);
         assert_eq!(
-            last.name, "evening 12 km",
-            "a file without a `name` is called what its file name says"
-        );
-        assert!(last.error.is_none(), "{:?}", last.error);
-        assert_eq!(
-            last.session().map(TrainingProfile::distance_m),
+            dropped.session().map(TrainingProfile::distance_m),
             Some(4_000.0)
         );
     }
@@ -649,7 +962,7 @@ mod tests {
         book.reload();
         assert_eq!(
             book.len(),
-            SHIPPED.len() + 2,
+            SHIPPED_FILES + 2,
             "the two broken files are still rows"
         );
         assert_eq!(
@@ -657,18 +970,21 @@ mod tests {
             SHIPPED.len(),
             "and neither of them is rideable"
         );
-        let unreadable = book.get(SHIPPED.len()).expect("the first broken row");
+        let unreadable = book
+            .iter()
+            .find(|route| {
+                route
+                    .error
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("09-half-a.toml")
+            })
+            .expect("the unreadable file is a row that names itself");
         assert!(unreadable.session().is_none());
-        assert!(
-            unreadable
-                .error
-                .as_deref()
-                .unwrap_or("")
-                .contains("09-half-a.toml"),
-            "the reason names the file: {:?}",
-            unreadable.error
-        );
-        let wall = book.get(SHIPPED.len() + 1).expect("the second broken row");
+        let wall = book
+            .iter()
+            .find(|route| route.error.as_deref().unwrap_or("").contains("42"))
+            .expect("the wall is a row");
         assert!(
             wall.error.as_deref().unwrap_or("").contains("42"),
             "the reason says what is wrong: {:?}",
@@ -801,15 +1117,22 @@ mod tests {
                 },
             ],
         };
+        // Numbered after **every** file already in the folder — the number orders the folder, and both lists
+        // are read out of that one order. Read before the save, because the new file is about to be one of them.
+        let highest = std::fs::read_dir(book.dir())
+            .expect("the folder")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter_map(|name| name.split_once('-').map(|(head, _)| head.to_string()))
+            .filter_map(|head| head.parse::<u32>().ok())
+            .max()
+            .expect("the shipped files carry numbers");
         let path = book.save(&route, None).expect("the route was written");
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        assert_eq!(
-            name, "09-evening-12-km.toml",
-            "numbered after the shipped eight"
-        );
+        assert_eq!(name, format!("{}-evening-12-km.toml", highest + 1));
 
         // The list has it, and the file reads back as the same route.
-        assert_eq!(book.len(), SHIPPED.len() + 1);
+        assert_eq!(book.len(), SHIPPED_FILES + 1);
         let last = book.get(book.len() - 1).expect("the last row");
         assert_eq!(last.name, "Evening 12 km");
         assert_eq!(last.session(), Some(&route));
@@ -821,9 +1144,9 @@ mod tests {
         let path = book.save(&route, None).expect("the second one");
         assert_eq!(
             path.file_name().unwrap().to_string_lossy(),
-            "10-evening-12-km.toml"
+            format!("{}-evening-12-km.toml", highest + 2)
         );
-        assert_eq!(book.len(), SHIPPED.len() + 2);
+        assert_eq!(book.len(), SHIPPED_FILES + 2);
     }
 
     /// An edit writes **the file it came from** — no second route, no renamed one.
@@ -842,7 +1165,7 @@ mod tests {
 
         let written = book.save(&edited, Some(&path)).expect("the edit");
         assert_eq!(written, path, "the same file");
-        assert_eq!(book.len(), SHIPPED.len(), "no new route appeared");
+        assert_eq!(book.len(), SHIPPED_FILES, "no new route appeared");
         let again = book.get(0).expect("still the first row");
         assert_eq!(again.name, "Flat 20 km, easier");
         assert_eq!(again.session().map(TrainingProfile::gain_m), Some(100.0));

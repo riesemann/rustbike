@@ -59,6 +59,25 @@ pub struct RideMeta {
     /// every sidecar written before this existed has no such field, and "no field" means "never handed over".
     #[serde(default)]
     pub handed_over: Option<HandOver>,
+    /// Whether this ride was a **workout**: an `.erg` file's prescription rather than a road.
+    ///
+    /// In the sidecar because the sidecar **is** the archive's index: the ride list says which rows were
+    /// workouts from this field and nothing else — a workout has no place behind it, and its name is a
+    /// prescription, so a list that could not tell the two apart would show them as if they were the same kind
+    /// of ride. `default`, and the default is the honest reading of "no field": every sidecar written before
+    /// workouts existed is a route ride.
+    #[serde(default)]
+    pub workout: bool,
+    /// The prescription this ride was ridden to, when it was a **workout**: the `.erg` file's own marks.
+    ///
+    /// The flag above says *what the ride was*; this says *what it was ridden to*, and it is here rather than
+    /// read back out of the `.erg` when the archive is opened, for two reasons: the file may be gone by then,
+    /// and a file edited afterwards would hang today's prescription on a ride ridden to another one. The ride's
+    /// own files are this archive's truth, so the prescription is one of them. `default`, because rides
+    /// recorded before the app kept it carry the flag and no marks — those rows are marked as workouts and have
+    /// no picture to draw.
+    #[serde(default)]
+    pub prescription: Option<crate::erg::ErgWorkout>,
     /// Whether the **app drove** this ride rather than a rider riding it: a headless `--simulate`, or a
     /// window ride without hardware (`--no-ble`, which is where `--speed` and the 180 W demo live).
     ///
@@ -136,6 +155,8 @@ impl RideMeta {
             summary: RideSummary::default(),
             strava: None,
             handed_over: None,
+            workout: false,
+            prescription: None,
             simulated: false,
         }
     }
@@ -148,6 +169,24 @@ impl RideMeta {
     /// `RideMeta::new(...).simulated()`.
     pub fn simulated(mut self) -> Self {
         self.simulated = true;
+        self
+    }
+
+    /// Mark this ride as a **workout** — a load prescribed over time rather than a road (see
+    /// [`crate::erg`]). Written once, when the recording is opened, and read back by the ride list.
+    pub fn workout(mut self) -> Self {
+        self.workout = true;
+        self
+    }
+
+    /// The **prescription** this ride is being ridden to, from the workout the engine holds.
+    ///
+    /// Set beside [`Self::workout`] and at the same moment — the start of the ride — because that is when both
+    /// are known and neither can be recovered afterwards: the `.erg` may be gone or edited by the time the
+    /// archive is opened. A ride with the flag and no prescription is a workout recorded before the app kept
+    /// one, and it says so by having no marks.
+    pub fn prescription(mut self, workout: Option<&crate::erg::ErgWorkout>) -> Self {
+        self.prescription = workout.cloned();
         self
     }
 }
@@ -287,6 +326,15 @@ impl Recorder {
         Ok(())
     }
 
+    /// What this recording says about the ride: the route's id and name, what it was ridden with, and the two
+    /// flags the archive needs — `simulated` (the app drove it) and `workout` (an `.erg` prescription rather
+    /// than a road). Readable while the ride runs, because those flags are decided at the start and a screen
+    /// may legitimately want to say so before the end.
+    pub fn meta(&self) -> &RideMeta {
+        &self.meta
+    }
+
+    /// The samples recorded so far, in order.
     pub fn samples(&self) -> &[Sample] {
         &self.samples
     }

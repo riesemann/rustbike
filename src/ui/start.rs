@@ -47,6 +47,12 @@ pub enum StartAction {
     Ride(PathBuf, Resistance),
     /// Ride a training session (a built-in one, or one the rider designed) with this resistance.
     Profile(TrainingProfile, Resistance),
+    /// Ride a **workout** from a file (`crate::erg`) with this resistance.
+    ///
+    /// Its own variant and not a `Profile`: a session is a list of distances and gradients, and a workout is
+    /// a list of loads over time. Handing one to the code that rides the other would mean inventing the
+    /// gradient a rider is not riding.
+    Workout(crate::erg::ErgWorkout, Resistance),
     /// Give the Strava worker this job.
     ///
     /// The screen does not upload anything itself, and that is not a detail: the worker belongs to the app
@@ -63,6 +69,11 @@ pub enum Kind {
     Real,
     /// A built-in training session: a generated line with no place behind it.
     Virtual,
+    /// A **workout** from a file (`.erg`): a load prescribed over time, with no place and no road behind it.
+    ///
+    /// A list of its own rather than a row among the sessions, because it is a different thing to pick: not a
+    /// shape to ride for its metres, but a prescription to hold for its minutes.
+    Workout,
 }
 
 impl Kind {
@@ -71,6 +82,7 @@ impl Kind {
         match self {
             Kind::Real => "r",
             Kind::Virtual => "v",
+            Kind::Workout => "w",
         }
     }
 
@@ -79,11 +91,45 @@ impl Kind {
         match self {
             Kind::Real => "Real route",
             Kind::Virtual => "Virtual route",
+            Kind::Workout => "Workout",
+        }
+    }
+
+    /// The pictogram of the button that opens this list.
+    fn icon(self) -> egui_material_icons::MaterialIcon {
+        match self {
+            Kind::Real => crate::ui::icons::ROUTE_FILE,
+            Kind::Virtual => crate::ui::icons::SESSION,
+            Kind::Workout => crate::ui::icons::WORKOUT,
+        }
+    }
+
+    /// Which kind of **file** this list shows. The two folder lists are two windows onto one folder.
+    fn file_kind(self) -> crate::profiles::FileKind {
+        match self {
+            Kind::Workout => crate::profiles::FileKind::Workout,
+            _ => crate::profiles::FileKind::Route,
+        }
+    }
+
+    /// Whether this list's rows carry the **editor's** squares and keys (a pencil, `n`, `e`) as well as the
+    /// bin. The sessions do — a built-in session is a file like any other. The workouts do not: the editor
+    /// draws routes, and a workout is a file from another program.
+    fn edits(self) -> bool {
+        self == Kind::Virtual
+    }
+
+    /// The squares a row of this list carries.
+    fn controls(self) -> RouteControls {
+        match self {
+            Kind::Virtual => RouteControls::SESSION,
+            Kind::Workout => RouteControls::WORKOUT,
+            Kind::Real => RouteControls::NONE,
         }
     }
 }
 
-/// The built-in sessions: no climb count (the picture *is* the shape), and the session's own sentence is the
+/// The sessions' list: no climb count (the picture *is* the shape), and the session's own sentence is the
 /// row's tooltip, because a table has no column for a sentence.
 const VIRTUAL_COLUMNS: [crate::ui::table::Column; 5] = [
     crate::ui::table::name("session"),
@@ -95,18 +141,55 @@ const VIRTUAL_COLUMNS: [crate::ui::table::Column; 5] = [
     crate::ui::table::action("delete"),
 ];
 
-/// The two squares a virtual route carries at the right end of its row: the page that designs it, and the bin.
+/// The workouts' list: what a workout has instead of a road — how long it runs and the load it averages —
+/// and the bin.
+///
+/// No pencil: the editor draws routes, and a workout is a file from another program, so the square that
+/// would open a page full of nothing is not drawn at all rather than drawn and refused.
+const WORKOUT_COLUMNS: [crate::ui::table::Column; 4] = [
+    crate::ui::table::name("workout"),
+    crate::ui::table::number("time"),
+    crate::ui::table::number("load"),
+    crate::ui::table::action("delete"),
+];
+
+/// What a picker's rows carry at the right end: the squares a row of *that* list has.
 ///
 /// Painted rather than widgets, like the ride list's: the row is one allocated rect with a click sense, and
 /// the table owns where a control sits — this only says what it looks like and what it is for. A picker of
-/// real routes carries none (`routes` is false), because a GPX file is not something this app edits.
+/// real routes carries none (`edit` and `delete` both false), because a GPX file is not something this app
+/// edits; a workout carries the bin alone, because its file is a rider's own file to drop.
 struct RouteControls {
-    routes: bool,
+    edit: bool,
+    delete: bool,
+}
+
+impl RouteControls {
+    /// The two squares a session carries.
+    const SESSION: Self = Self {
+        edit: true,
+        delete: true,
+    };
+    /// None: a GPX file is not something this app edits.
+    const NONE: Self = Self {
+        edit: false,
+        delete: false,
+    };
+    /// The bin alone: a workout file can be dropped, but not opened in a route editor.
+    const WORKOUT: Self = Self {
+        edit: false,
+        delete: true,
+    };
+
+    /// Which square index `control` is: the pencil is 0 when it is drawn, and the bin follows it.
+    fn is_edit(&self, control: usize) -> bool {
+        self.edit && control == 0
+    }
 }
 
 impl crate::ui::table::RowControls for RouteControls {
     fn count(&self) -> usize {
-        if self.routes { 2 } else { 0 }
+        usize::from(self.edit) + usize::from(self.delete)
     }
 
     fn width(&self, _ui: &Ui, scale: f32, _control: usize) -> f32 {
@@ -120,9 +203,10 @@ impl crate::ui::table::RowControls for RouteControls {
     }
 
     fn tip(&self, _row: usize, control: usize) -> Option<String> {
-        Some(match control {
-            0 => "Changes this route - the editor, opened on its stretches".to_string(),
-            _ => "Deletes this route's file - it asks first".to_string(),
+        Some(if self.is_edit(control) {
+            "Changes this route - the editor, opened on its stretches".to_string()
+        } else {
+            "Deletes this file - it asks first".to_string()
         })
     }
 
@@ -145,9 +229,10 @@ impl crate::ui::table::RowControls for RouteControls {
                 Plate::Resting
             },
         );
-        let (mark, colour) = match control {
-            0 => (crate::ui::icons::EDIT, crate::ui::style::GREY),
-            _ => (crate::ui::icons::DELETE, crate::ui::style::FAULT),
+        let (mark, colour) = if self.is_edit(control) {
+            (crate::ui::icons::EDIT, crate::ui::style::GREY)
+        } else {
+            (crate::ui::icons::DELETE, crate::ui::style::FAULT)
         };
         crate::ui::style::control_mark(painter, rect, mark, ROW_PT * scale, colour);
     }
@@ -174,6 +259,9 @@ enum Choice {
     /// from can be reloaded and written to, and a route picked before that must not change under the
     /// rider (see [`crate::profiles::Profiles`]).
     Profile(TrainingProfile),
+    /// A **workout** out of the same folder: a `.erg` file's prescription, with no road under it. Its own
+    /// variant, because it is what the ride is asked for rather than what is under the wheels.
+    Workout(crate::erg::ErgWorkout),
     /// One of the rider's own files, by its place in the library. An index rather than the path, so a
     /// file that was replaced under the choice is caught by [`StartScreen::start`] instead of being
     /// ridden as something else.
@@ -210,6 +298,17 @@ fn profile_line(profile: &TrainingProfile) -> String {
             Some(profile.gain_m())
         ),
         profile.note
+    )
+}
+
+/// The same line for a **workout**: what it is called, how long it runs and the load it averages — the
+/// numbers a rider decides by, in the order the row shows them.
+fn workout_line(workout: &crate::erg::ErgWorkout) -> String {
+    format!(
+        "{}  -  {} at an average of {:.0} W",
+        workout.name,
+        Units::format_duration(workout.duration_s()),
+        workout.average_w()
     )
 }
 
@@ -278,6 +377,8 @@ pub struct StartScreen {
     choice: Option<Choice>,
     /// Where each picker's cursor stands, so returning to a list does not lose the rider's place.
     profile_cursor: usize,
+    /// Where the workouts' list stands — its own cursor, because the folder's two lists are read apart.
+    workout_cursor: usize,
     file_cursor: usize,
     /// The settings page, while it is open. `None` means the home screen is what is up.
     settings: Option<SettingsScreen>,
@@ -398,6 +499,7 @@ impl StartScreen {
             // is what was highlighted when the window opened is a ride nobody chose.
             choice: None,
             profile_cursor: 0,
+            workout_cursor: 0,
             file_cursor,
             library,
             profiles,
@@ -454,7 +556,14 @@ impl StartScreen {
 
     /// The view this ride will be shown in, and the one that actually works on the route picked.
     pub fn view(&self) -> View {
-        self.view.for_ride(self.has_place())
+        self.view.for_ride(self.has_place(), self.is_workout())
+    }
+
+    /// Whether the route picked is a **workout** (an `.erg`): a load prescribed over time, with no gradient
+    /// and no place. Everything that only means something on a road is switched off for it — asked here, in
+    /// one place, so the chips and the keys cannot disagree about it.
+    pub fn is_workout(&self) -> bool {
+        matches!(self.choice, Some(Choice::Workout(_)))
     }
 
     /// Whether the route picked is a place that exists — only then is there a map to draw.
@@ -736,6 +845,12 @@ impl StartScreen {
     /// One line describing the current choice — the screen and the terminal get the
     /// same text, so a screenshot and a log cannot disagree.
     pub fn choice_line(&self) -> String {
+        // A workout asks the trainer for a **power** rather than a slope, so the surface is not sent at all.
+        // Said plainly instead of naming a surface that nothing would use.
+        if self.is_workout() {
+            return "surface - not sent on a workout: its trainer is asked for a power, not a slope"
+                .to_string();
+        }
         let crr = self.surface.crr_of(self.kind);
         match self.surface.mode {
             SurfaceMode::Grade => format!(
@@ -893,9 +1008,18 @@ impl StartScreen {
             HistoryAction::Close => leave = true,
             // Picking a row does not start anything: the route is taken over to the home screen, where the
             // rider sees what is about to be ridden and starts it — the same two steps as a picker, so
-            // every way to a route behaves alike.
-            HistoryAction::Pick(Picked::File { path, name }) => {
-                picked = Some(Choice::RideFile { path, name });
+            // every way to a route behaves alike. A ride that was a **workout** is taken over as that
+            // workout: the recorded track of one is not a road, and the prescription is in the ride's own
+            // files — so the screen, the ride and the list all say the same thing about it.
+            HistoryAction::Pick(Picked::File {
+                path,
+                name,
+                workout,
+                prescription,
+            }) => {
+                let (choice, note) = taken_over(path, name, workout, prescription);
+                self.status = note;
+                picked = Some(choice);
             }
             HistoryAction::Pick(Picked::Profile(profile)) => {
                 picked = Some(Choice::Profile(profile));
@@ -1214,8 +1338,27 @@ impl StartScreen {
     fn picker_len(&self, kind: Kind) -> usize {
         match kind {
             Kind::Real => self.library.routes.len(),
-            Kind::Virtual => self.profiles.len(),
+            // The two folder lists are two windows onto **one** folder: each counts its own kind of file,
+            // which is what makes a workout a row of its own list and not a guest in the sessions'.
+            Kind::Virtual | Kind::Workout => self.profiles.of_kind(kind.file_kind()).count(),
         }
+    }
+
+    /// The folder row a list row points at — the row of the folder that this list's row `list_row` shows, or
+    /// `None` when the folder changed under the list (a file dropped or deleted while it was open).
+    fn folder_route(&self, kind: Kind, list_row: usize) -> Option<&crate::profiles::VirtualRoute> {
+        self.profiles.of_kind(kind.file_kind()).nth(list_row)
+    }
+
+    /// The folder's own index of a list row — for the two things that work on the **folder** rather than on one
+    /// list: the editor, and the delete.
+    fn folder_index(&self, kind: Kind, list_row: usize) -> Option<usize> {
+        self.profiles
+            .iter()
+            .enumerate()
+            .filter(|(_, route)| route.kind == kind.file_kind())
+            .nth(list_row)
+            .map(|(index, _)| index)
     }
 
     /// Where the cursor of a picker stands.
@@ -1223,6 +1366,7 @@ impl StartScreen {
         match kind {
             Kind::Real => self.file_cursor,
             Kind::Virtual => self.profile_cursor,
+            Kind::Workout => self.workout_cursor,
         }
     }
 
@@ -1233,6 +1377,7 @@ impl StartScreen {
         match kind {
             Kind::Real => self.file_cursor = row,
             Kind::Virtual => self.profile_cursor = row,
+            Kind::Workout => self.workout_cursor = row,
         }
     }
 
@@ -1269,6 +1414,11 @@ impl StartScreen {
                 self.profiles.reload();
                 self.profile_cursor = 0;
             }
+            Kind::Workout => {
+                // …and the same read for the workouts: one folder, two lists.
+                self.profiles.reload();
+                self.workout_cursor = 0;
+            }
         }
         self.picker = Some(kind);
     }
@@ -1282,12 +1432,18 @@ impl StartScreen {
         let picked = match kind {
             // A file that cannot be read is a row like any other, so picking it has to *say* why instead of
             // doing nothing: the row's own reason, which is the file's name and what is wrong with it.
-            Kind::Virtual => self.profiles.get(row).map(|route| match route.session() {
-                Some(session) => Ok(Choice::Profile(session.clone())),
-                None => Err(route
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| format!("{} cannot be read", route.name))),
+            Kind::Virtual | Kind::Workout => self.folder_route(kind, row).map(|route| {
+                // A workout first: a file is one or the other, and a `.erg` has no stretches to ride.
+                if let Some(workout) = route.erg() {
+                    return Ok(Choice::Workout(workout.clone()));
+                }
+                match route.session() {
+                    Some(session) => Ok(Choice::Profile(session.clone())),
+                    None => Err(route
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| format!("{} cannot be read", route.name))),
+                }
             }),
             Kind::Real => self.file_at(row).map(|_| Ok(Choice::Library(row))),
         };
@@ -1299,6 +1455,7 @@ impl StartScreen {
                 match kind {
                     Kind::Real => "route",
                     Kind::Virtual => "session",
+                    Kind::Workout => "workout",
                 }
             )),
         }
@@ -1325,6 +1482,7 @@ impl StartScreen {
     fn choice_summary(&self) -> String {
         match &self.choice {
             Some(Choice::Profile(profile)) => profile_line(profile),
+            Some(Choice::Workout(workout)) => workout_line(workout),
             Some(Choice::Library(row)) => self.file_at(*row).map(file_line).unwrap_or_default(),
             Some(Choice::RideFile { name, .. }) => {
                 format!("{name}  -  the track out of your rides")
@@ -1333,11 +1491,14 @@ impl StartScreen {
         }
     }
 
-    /// The small picture of the route that is picked — what the home screen draws in front of its name.
+    /// The **gradients** of what is picked, for the small picture the home screen draws in front of its name.
     ///
     /// The same shape, the same fixed axis and the same colours as the row's thumbnail it was picked from, and
-    /// the same samples: a session is arithmetic, a file comes out of the cache the picker already filled.
-    fn chosen_picture(&mut self) -> Option<Vec<f64>> {
+    /// the same samples: a session is arithmetic, a file comes out of the cache the picker already filled. A
+    /// **workout** has no gradients — it is load over time — and it is the caller that hands its prescription to
+    /// the same drawing job instead ([`crate::ui::table::Thumb::Workout`]): no route, no gradients, and no
+    /// second picture of a workout written here.
+    fn chosen_grades(&mut self) -> Option<Vec<f64>> {
         enum Source {
             Grades(Vec<f64>),
             Path(PathBuf),
@@ -1350,6 +1511,7 @@ impl StartScreen {
             )),
             Some(Choice::Library(row)) => Source::Path(self.library.routes.get(*row)?.path.clone()),
             Some(Choice::RideFile { path, .. }) => Source::Path(path.clone()),
+            Some(Choice::Workout(_)) => return None,
             None => return None,
         };
         let grades = match source {
@@ -1369,6 +1531,15 @@ impl StartScreen {
     /// when it is not.
     fn view_line(&self) -> String {
         let view = self.view();
+        if self.is_workout() {
+            // One view for a workout, and it is not a fallback: the line says what the ride *is* drawn as
+            // instead of what it cannot be drawn as.
+            return format!(
+                "{} - a workout is a load over time, and this is the view that draws it: the ride's own \
+                 power, heart rate and cadence, with the prescribed load dashed over them",
+                View::Graph.label()
+            );
+        }
         if view != self.view {
             // The fallback, said plainly: it is either a route not picked yet or a route with no place.
             return match self.choice {
@@ -1392,6 +1563,10 @@ impl StartScreen {
             }
             View::Glider => {
                 "a side-scroller flown by the watts: over the target climbs, under it sinks"
+                    .to_string()
+            }
+            View::Graph => {
+                "the ride's own power, heart rate and cadence over time, the averaged watts drawn heaviest"
                     .to_string()
             }
         }
@@ -1430,6 +1605,7 @@ impl StartScreen {
         });
         match choice {
             Choice::Profile(profile) => StartAction::Profile(profile, resistance),
+            Choice::Workout(workout) => StartAction::Workout(workout, resistance),
             Choice::Library(row) => match self.file_at(row) {
                 Some(route) => StartAction::Ride(route.path.clone(), resistance),
                 None => StartAction::None,
@@ -1568,6 +1744,7 @@ impl StartScreen {
         let mut open_settings = false;
         let mut open_history = false;
         let mut toggle_connection = false;
+        let mut refused_for_workout = false;
         ui.input(|input| {
             if input.key_pressed(egui::Key::Escape) || input.key_pressed(egui::Key::Q) {
                 action = StartAction::Quit;
@@ -1577,6 +1754,11 @@ impl StartScreen {
             }
             if input.key_pressed(egui::Key::V) {
                 open_picker = Some(Kind::Virtual);
+            }
+            // `w` for the **workouts**: the folder's other list. A key of its own and not a page inside the
+            // sessions' list, because a rider who wants to hold a prescribed load is not looking for a road.
+            if input.key_pressed(egui::Key::W) {
+                open_picker = Some(Kind::Workout);
             }
             if input.key_pressed(egui::Key::C) {
                 open_settings = true;
@@ -1591,20 +1773,36 @@ impl StartScreen {
             if input.key_pressed(egui::Key::O) {
                 toggle_connection = true;
             }
+            // The surface and the difficulty are things a **road** has. A workout's trainer is asked for a
+            // power rather than a slope, so neither has anything to act on there: the keys are refused, and
+            // the status line says why — a key that does nothing looks broken.
+            let mut surface_key: Option<SurfaceKind> = None;
             for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
                 if let Some((key, _)) = SURFACE_KEYS.get(index)
                     && input.key_pressed(*key)
                 {
-                    self.kind = *kind;
+                    surface_key = Some(*kind);
                 }
             }
             // The same keys the ride view uses for the gears, because they mean the
             // same thing here: how hard this is going to be.
-            if input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals) {
-                self.difficulty = crate::config::stepped_difficulty(self.difficulty, 1);
-            }
-            if input.key_pressed(egui::Key::Minus) {
-                self.difficulty = crate::config::stepped_difficulty(self.difficulty, -1);
+            let difficulty_step =
+                if input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals) {
+                    Some(1)
+                } else if input.key_pressed(egui::Key::Minus) {
+                    Some(-1)
+                } else {
+                    None
+                };
+            if self.is_workout() {
+                refused_for_workout = surface_key.is_some() || difficulty_step.is_some();
+            } else {
+                if let Some(kind) = surface_key {
+                    self.kind = kind;
+                }
+                if let Some(step) = difficulty_step {
+                    self.difficulty = crate::config::stepped_difficulty(self.difficulty, step);
+                }
             }
             if input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space) {
                 // Whatever is picked: a built-in session or a file of the rider's. Either way it is
@@ -1623,6 +1821,13 @@ impl StartScreen {
                 }
             }
         });
+        if refused_for_workout {
+            self.say(
+                "a workout asks the trainer for a power, not a slope - the surface and the difficulty have \
+                 nothing to act on"
+                    .into(),
+            );
+        }
         if let Some(kind) = open_picker {
             self.open_picker(kind);
         }
@@ -1662,19 +1867,20 @@ impl StartScreen {
             if input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space) {
                 choose = true;
             }
-            // The two keys of the editor, on the page that lists what it makes. A built-in session is a file
-            // like any other, so `e` opens it the same way — and a file that cannot be read has nothing to
-            // edit, which `open_editor` says.
-            if kind == Kind::Virtual {
+            // The editor's keys, on the pages that list what it makes: `n` makes a route, and `e`/`d` change or
+            // drop the row under the marker. The **workouts'** list takes `d` alone — a workout is not a route
+            // with stretches in it, so `e`/`n` would open a page with nothing on it (see [`Kind::edit`]).
+            if kind.edits() {
                 if input.key_pressed(egui::Key::N) {
                     new = true;
                 }
                 if input.key_pressed(egui::Key::E) {
                     edit = true;
                 }
-                if input.key_pressed(egui::Key::D) {
-                    delete = true;
-                }
+            }
+            // …and `d` alone on the workouts' list: dropping a file is dropping a file, whatever it holds.
+            if (kind.edits() || kind == Kind::Workout) && input.key_pressed(egui::Key::D) {
+                delete = true;
             }
         });
         if choose {
@@ -1694,7 +1900,7 @@ impl StartScreen {
             self.open_editor(Some(row));
         }
         if delete {
-            self.ask_delete();
+            self.ask_delete(kind, self.cursor(kind));
         }
         StartAction::None
     }
@@ -1947,12 +2153,13 @@ impl StartScreen {
         }
     }
 
-    /// Ask before a route's file is deleted: the file **is** the route, and a wing is no place to read that.
+    /// Ask before a file is deleted: the file **is** the route (or the workout), and a wing is no place to read
+    /// that.
     ///
     /// Asked even for a file that cannot be read — that is exactly the row a rider wants to drop, and the
     /// question is the only place it can happen.
-    fn ask_delete(&mut self) {
-        let Some(route) = self.profiles.get(self.cursor(Kind::Virtual)) else {
+    fn ask_delete(&mut self, kind: Kind, list_row: usize) {
+        let Some(route) = self.folder_route(kind, list_row) else {
             return;
         };
         let name = route.name.clone();
@@ -1975,34 +2182,34 @@ impl StartScreen {
     fn restore_shipped(&mut self) {
         let answer = match self.profiles.restore_shipped() {
             Ok(0) => Some((
-                "Routes",
-                "Nothing was missing — all the routes that come with the app are there."
-                    .to_string(),
+                "Shipped files",
+                "Nothing was missing — everything that comes with the app is there.".to_string(),
             )),
-            Ok(1) => Some(("Route restored", "1 route written back.".to_string())),
-            Ok(written) => Some(("Routes restored", format!("{written} routes written back."))),
-            Err(err) => Some(("Routes not restored", format!("{err:#}"))),
+            Ok(1) => Some(("File restored", "1 file written back.".to_string())),
+            Ok(written) => Some(("Files restored", format!("{written} files written back."))),
+            Err(err) => Some(("Files not restored", format!("{err:#}"))),
         };
         if let Some((title, message)) = answer {
             self.dialog = Some((Dialog::notice(title, message), Ask::Nothing));
         }
     }
 
-    /// Delete a route's file, as asked and confirmed — and say what happened in a box, like a save.
+    /// Delete a file of the folder, as asked and confirmed — and say what happened in a box, like a save.
     fn delete_route(&mut self, path: &std::path::Path, name: &str) {
         match self.profiles.remove(path) {
             Ok(()) => {
-                // The list is one row shorter; keep the picker's marker on a row that still exists.
-                self.picker = Some(Kind::Virtual);
-                self.set_cursor(Kind::Virtual, self.cursor(Kind::Virtual));
+                // The list is one row shorter: keep the picker on the list the delete came from, with its
+                // marker on a row that still exists.
+                let kind = self.picker.unwrap_or(Kind::Virtual);
+                self.set_cursor(kind, self.cursor(kind));
                 self.dialog = Some((
-                    Dialog::notice("Route deleted", format!("{name}\n\n{}", path.display())),
+                    Dialog::notice("File deleted", format!("{name}\n\n{}", path.display())),
                     Ask::Nothing,
                 ));
             }
             Err(err) => {
                 self.dialog = Some((
-                    Dialog::notice("Route not deleted", format!("{name}\n\n{err:#}")),
+                    Dialog::notice("File not deleted", format!("{name}\n\n{err:#}")),
                     Ask::Nothing,
                 ));
             }
@@ -2010,17 +2217,36 @@ impl StartScreen {
     }
 
     /// Open the editor: on a new route, or on the row of the picker the cursor stands on.
-    fn open_editor(&mut self, row: Option<usize>) {
-        match row {
+    /// Open the editor: a **new** route, or the row of the open picker's list the rider pointed at.
+    ///
+    /// The row is the **list's** own, and it is translated into the folder's order here — the one place that
+    /// knows both — because the two are no longer the same once the folder holds two kinds of file. A caller
+    /// that did its own arithmetic would be a second place able to get it wrong.
+    fn open_editor(&mut self, list_row: Option<usize>) {
+        match list_row {
             None => self.editor = Some(crate::ui::editor::EditorScreen::new_route()),
-            Some(row) => {
-                let Some(route) = self.profiles.get(row) else {
+            Some(list_row) => {
+                let kind = self.picker.unwrap_or(Kind::Virtual);
+                let Some(index) = self.folder_index(kind, list_row) else {
+                    return;
+                };
+                let Some(route) = self.profiles.get(index) else {
                     return;
                 };
                 // A file that cannot be read has no stretches to show in the editor — the reason it is in the
                 // list in the fault colour is the only thing there is to say about it.
                 if let Some(error) = route.error.clone() {
                     self.complain(error);
+                    return;
+                }
+                // A workout is not a route with stretches in it: it came from another platform in its own
+                // format, and the editor has nothing to say about it. Said plainly rather than opening an
+                // empty editor over it.
+                if route.erg().is_some() {
+                    self.complain(format!(
+                        "{} is a workout from another program - the editor draws routes, not workouts",
+                        route.name
+                    ));
                     return;
                 }
                 self.editor = Some(crate::ui::editor::EditorScreen::edit(route));
@@ -2276,26 +2502,31 @@ impl StartScreen {
                 let summary = self.choice_summary();
                 if picked {
                     // What is about to be ridden is the answer this whole screen is for, so it is the one
-                    // line in white — and in front of it **its own shape**, the little picture the route's
-                    // row in the picker already carries: a name says which route, the shape says what it is.
-                    // The triangle that used to stand here is the fallback for a file with no shape at all.
+                    // line in white — and in front of it **its own picture**, the same one the route's row in
+                    // the picker carries, drawn by the same job the rows use: a name says which route, the
+                    // picture says what it is. A route brings its gradients, a **workout its prescription** —
+                    // the same filled shape the strip under the ride draws. The triangle is the fallback for
+                    // the one thing with no picture at all.
                     // The app's amber, the colour a chosen chip is filled with: "this is the one" is one
                     // colour on the whole screen.
                     let marker_colour = crate::ui::style::AMBER;
-                    let picture = self.chosen_picture();
+                    let grades = self.chosen_grades();
+                    let picture = match (grades.as_deref(), &self.choice) {
+                        (Some(grades), _) => Some(crate::ui::table::Thumb::Grades(grades)),
+                        (None, Some(Choice::Workout(workout))) => {
+                            Some(crate::ui::table::Thumb::Workout(workout))
+                        }
+                        _ => None,
+                    }
+                    .filter(|picture| !picture.is_empty());
                     ui.horizontal(|ui| {
                         match &picture {
-                            Some(grades) => {
-                                let size = egui::vec2(
-                                    crate::ui::profile::PREVIEW.x,
-                                    crate::ui::profile::PREVIEW.y,
-                                ) * scale;
+                            Some(picture) => {
+                                let size = crate::ui::profile::PREVIEW * scale;
                                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                                let painter = ui.painter_at(rect);
-                                crate::ui::profile::preview(
-                                    &painter,
+                                picture.draw(
+                                    &ui.painter_at(rect),
                                     rect,
-                                    grades,
                                     self.config.profile.steep_max_pct,
                                 );
                             }
@@ -2316,18 +2547,14 @@ impl StartScreen {
                 let mut open: Option<Kind> = None;
                 let mut open_history = false;
                 ui.horizontal(|ui| {
-                    for kind in [Kind::Real, Kind::Virtual] {
+                    for kind in [Kind::Real, Kind::Virtual, Kind::Workout] {
                         // The label is the kind of route; the key that opens it is in the tooltip — the
                         // wording is [`Kind::key`]'s, so a label and its key cannot drift apart.
-                        let mark = match kind {
-                            Kind::Real => crate::ui::icons::ROUTE_FILE,
-                            Kind::Virtual => crate::ui::icons::SESSION,
-                        };
                         if crate::ui::style::shortcut(
                             crate::ui::style::button_with_icon(
                                 ui,
                                 crate::ui::style::Variant::Secondary,
-                                mark,
+                                kind.icon(),
                                 kind.title(),
                                 CONTROL_PT * scale,
                             ),
@@ -2365,28 +2592,37 @@ impl StartScreen {
                 // --- the surface -----------------------------------------------------
                 // The same three choices as everywhere else, in the same order, each named plainly: the keys
                 // are in the foot line, where every other key of the screen is.
+                //
+                // Switched off on a workout: its trainer is sent a **power**, not a slope, so the surface is
+                // not part of that ride at all (it only enters the modelled speed). Shown and disabled with
+                // the reason, like the map chip on a session — a choice that comes and goes with another one
+                // is a choice the rider has to go looking for.
+                let workout = self.is_workout();
                 crate::ui::style::section_label(ui, "SURFACE", scale);
                 let mut picked_surface: Option<SurfaceKind> = None;
-                crate::ui::style::choice_row(ui, |ui| {
-                    for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
-                        // The name alone on the button — a digit on every one is a second place to read the
-                        // same thing — and the key it answers to in its tooltip, which is the one place a
-                        // rider can find it at all now that the foot's keys line is gone. The pictogram says
-                        // which surface it is before the word is read, and it wears the ink of its button.
-                        let response = crate::ui::style::choice(
-                            ui,
-                            *kind == self.kind,
-                            crate::ui::icons::surface(*kind),
-                            kind.as_str(),
-                        );
-                        let response = match SURFACE_KEYS.get(index) {
-                            Some((_, key)) => crate::ui::style::shortcut(response, key, scale),
-                            None => response,
-                        };
-                        if response.clicked() {
-                            picked_surface = Some(*kind);
+                ui.add_enabled_ui(!workout, |ui| {
+                    crate::ui::style::choice_row(ui, |ui| {
+                        for (index, kind) in SurfaceKind::ALL.iter().enumerate() {
+                            // The name alone on the button — a digit on every one is a second place to read
+                            // the same thing — and the key it answers to in its tooltip, which is the one
+                            // place a rider can find it at all now that the foot's keys line is gone. The
+                            // pictogram says which surface it is before the word is read, and it wears the
+                            // ink of its button.
+                            let response = crate::ui::style::choice(
+                                ui,
+                                *kind == self.kind,
+                                crate::ui::icons::surface(*kind),
+                                kind.as_str(),
+                            );
+                            let response = match SURFACE_KEYS.get(index) {
+                                Some((_, key)) => crate::ui::style::shortcut(response, key, scale),
+                                None => response,
+                            };
+                            if response.clicked() {
+                                picked_surface = Some(*kind);
+                            }
                         }
-                    }
+                    });
                 });
                 if let Some(kind) = picked_surface {
                     self.kind = kind;
@@ -2412,24 +2648,37 @@ impl StartScreen {
                 // Drawn as the **settings page draws its slider** — the same body size, the same control height
                 // for the rail and the same padding on the value beside it — because that is the row he said
                 // fits ("siehe config ... dort passt es"). Only the width is this page's own.
-                crate::ui::style::scoped(ui, crate::ui::style::ROOT_PT, |ui| {
-                    // Wider than egui's default 100 px: the row has nothing else in it, and 0.10…3.00 in
-                    // steps of 0.05 is 58 positions — on a hundred pixels a step is under two, and a slider
-                    // the rider cannot land on a step with is a slider that changes the value by accident.
-                    ui.spacing_mut().slider_width = 220.0;
-                    let response = ui.add(
-                        egui::Slider::new(&mut difficulty, least..=most)
-                            .step_by(crate::config::DIFFICULTY_STEP)
-                            .fixed_decimals(2)
-                            .suffix(" x"),
-                    );
+                //
+                // On a workout it is switched off: the difficulty scales a *gradient*, and a workout has none
+                // — the load is the file's own. The reason stands on it as a tooltip, because a row that is
+                // greyed out with no explanation is a row the rider will think is broken.
+                let slider = ui.add_enabled_ui(!workout, |ui| {
+                    crate::ui::style::scoped(ui, crate::ui::style::ROOT_PT, |ui| {
+                        // Wider than egui's default 100 px: the row has nothing else in it, and 0.10…3.00 in
+                        // steps of 0.05 is 58 positions — on a hundred pixels a step is under two, and a slider
+                        // the rider cannot land on a step with is a slider that changes the value by accident.
+                        ui.spacing_mut().slider_width = 220.0;
+                        let response = ui.add(
+                            egui::Slider::new(&mut difficulty, least..=most)
+                                .step_by(crate::config::DIFFICULTY_STEP)
+                                .fixed_decimals(2)
+                                .suffix(" x"),
+                        );
+                        let _ = crate::ui::style::tip(
+                            response,
+                            "what the ride costs: the route's gradient, scaled - 1.00 rides the route as it is \
+                             written, and +/- step it by 0.05",
+                            crate::ui::style::TIP_PT * scale,
+                        );
+                    });
+                });
+                if workout {
                     let _ = crate::ui::style::tip(
-                        response,
-                        "what the ride costs: the route's gradient, scaled - 1.00 rides the route as it is \
-                         written, and +/- step it by 0.05",
+                        slider.response,
+                        "a workout prescribes the load itself - there is no gradient to scale",
                         crate::ui::style::TIP_PT * scale,
                     );
-                });
+                }
                 if (difficulty - self.difficulty).abs() > 1e-9 {
                     self.difficulty = difficulty;
                 }
@@ -2445,10 +2694,11 @@ impl StartScreen {
                 // another one is a choice the rider has to go looking for).
                 crate::ui::style::section_label(ui, "VIEW", scale);
                 let has_place = self.has_place();
+                let workout = self.is_workout();
                 let mut picked_view: Option<View> = None;
                 crate::ui::style::choice_row(ui, |ui| {
                     for view in View::ALL {
-                        let available = has_place || !view.needs_place();
+                        let available = view.reachable(has_place, workout);
                         let chosen = view == self.view();
                         let response = ui.add_enabled_ui(available, |ui| {
                             crate::ui::style::choice(
@@ -2459,10 +2709,17 @@ impl StartScreen {
                             )
                         });
                         if !available {
+                            // One disabled chip, two reasons — and the reason is the whole point of showing
+                            // it rather than hiding it.
+                            let reason = if workout {
+                                "a workout is a load over time - the graph is the view it has"
+                            } else {
+                                "a route from a file only - a built-in session has no place to draw"
+                            };
                             // The same tooltip shape the app's keys use — one look for every tooltip.
                             let _ = crate::ui::style::tip(
                                 response.inner.clone(),
-                                "a route from a file only - a built-in session has no place to draw",
+                                reason,
                                 crate::ui::style::TIP_PT * scale,
                             );
                         } else if response.inner.clicked() {
@@ -2576,7 +2833,10 @@ impl StartScreen {
         // The shape of the route the marker stands on, pinned above the foot: a row carries a thumbnail, the
         // page says what the rider is about to ride. The room is reserved here and not with a nested panel —
         // a panel inside a page sizes itself from its content and draws over the foot when it does not fit.
-        let shape = self.selected_shape(kind);
+        let shape = self.selection(kind);
+        // What a row of this list carries at its right end — one answer for the table below and for the square
+        // the table reports back.
+        let controls = kind.controls();
         let full = ui.available_rect_before_wrap();
         let line_h = ROW_PT * scale * 1.8;
         let strip_h = if shape.is_some() {
@@ -2629,16 +2889,14 @@ impl StartScreen {
                         ui.visuals().weak_text_color(),
                         self.config.profile.steep_max_pct,
                         // The rider's own routes run the whole width, as the ride list's table does — with
-                        // six columns and a date in them, they earn it. The built-in sessions do not: three
-                        // columns stretched across the window would put their numbers a hand's width away
-                        // from the names they belong to.
+                        // six columns and a date in them, they earn it. The sessions and the workouts do
+                        // not: three columns stretched across the window would put their numbers a hand's
+                        // width away from the names they belong to.
                         f32::INFINITY,
                         &mut self.picker_widths,
-                        // A virtual route's row carries its own two squares; a real one carries none (a GPX
-                        // file is not something this app edits).
-                        &RouteControls {
-                            routes: kind == Kind::Virtual,
-                        },
+                        // What a row of **this** list carries: a session its two squares, a workout the bin,
+                        // a GPX file nothing (see [`Kind::controls`]).
+                        &controls,
                     );
                     if let Some(row) = outcome.clicked {
                         self.set_cursor(kind, row);
@@ -2657,24 +2915,17 @@ impl StartScreen {
             });
         });
 
-        // The selected route's own shape, in the app's own picture of a gradient over a distance: the same
-        // columns, colours and fixed axis as a row's thumbnail and as the editor's picture, so a route cannot
-        // look like two different routes on two screens. Its name and its numbers stand under it.
+        // The selected route's own shape — or a workout's prescription — in the app's own picture of a
+        // gradient (or of a load) on a fixed axis: the same columns, colours and axis as a row's thumbnail and
+        // as the ride's own strip, so one thing cannot look like two on two screens. Its name and its numbers
+        // stand under it.
         if let Some(shape) = &shape {
             let picture = egui::Rect::from_min_max(
                 strip.min,
                 egui::pos2(strip.right(), strip.bottom() - line_h - 6.0 * scale),
             );
             let painter = ui.painter_at(picture);
-            crate::ui::profile::preview(
-                &painter,
-                picture,
-                &shape.grades,
-                self.config.profile.steep_max_pct,
-            );
-            // The same kilometre marks the editor draws: a shape without a scale is a shape you cannot
-            // measure a stretch on.
-            crate::ui::profile::kilometre_lines(&painter, picture, shape.distance_m);
+            shape.draw(&painter, picture, self.config.profile.steep_max_pct);
             let units = Units::from_name(&self.config.ui.units);
             ui.put(
                 egui::Rect::from_min_max(
@@ -2682,24 +2933,19 @@ impl StartScreen {
                     strip.max,
                 ),
                 egui::Label::new(
-                    RichText::new(format!(
-                        "{}  -  {}  -  {} up",
-                        shape.name,
-                        units.format_distance(shape.distance_m),
-                        units.format_elevation(shape.gain_m),
-                    ))
-                    .size(ROW_PT * scale)
-                    .color(crate::ui::style::GREY),
+                    RichText::new(shape.line(&units))
+                        .size(ROW_PT * scale)
+                        .color(crate::ui::style::GREY),
                 ),
             );
         }
 
         if let Some((row, control)) = square {
-            self.set_cursor(Kind::Virtual, row);
-            if control == 0 {
+            self.set_cursor(kind, row);
+            if controls.is_edit(control) {
                 self.open_editor(Some(row));
             } else {
-                self.ask_delete();
+                self.ask_delete(kind, row);
             }
             return StartAction::None;
         }
@@ -2719,6 +2965,9 @@ impl StartScreen {
         let units = Units::from_name(&self.config.ui.units);
         let columns = match kind {
             Kind::Virtual => VIRTUAL_COLUMNS.to_vec(),
+            // The workouts' own list: their length and their load, where a route's row has a distance and a
+            // climb. Two columns that belong to one kind of file and would be empty on every route's row.
+            Kind::Workout => WORKOUT_COLUMNS.to_vec(),
             Kind::Real => {
                 // A column is drawn only where the files fill it: a route drawn but never ridden carries no
                 // timestamps, and a column of dashes says less than no column at all. "Und auch ein Datum,
@@ -2739,45 +2988,10 @@ impl StartScreen {
             }
         };
         let rows = match kind {
-            Kind::Virtual => self
+            Kind::Virtual | Kind::Workout => self
                 .profiles
-                .iter()
-                .map(|route| {
-                    // A file that cannot be read says so in the column the numbers would have started in,
-                    // and carries its reason as the fault — the same rule the library follows.
-                    let session = route.session();
-                    let cells = match session {
-                        Some(session) => vec![
-                            route.name.clone(),
-                            units.format_distance(session.distance_m()),
-                            units.format_elevation(session.gain_m()),
-                        ],
-                        None => vec![route.name.clone(), "unreadable".to_string(), String::new()],
-                    };
-                    PickerRow {
-                        cells,
-                        picture: session.map_or_else(Vec::new, |session| {
-                            crate::ui::profile::decimate(
-                                &crate::ui::profile::grades_over(
-                                    session.distance_m().max(1.0),
-                                    crate::ui::profile::WIDE_COLUMNS,
-                                    |distance| session.grade_at(distance),
-                                ),
-                                crate::ui::profile::PREVIEW_COLUMNS,
-                            )
-                        }),
-                        fault: route.error.clone(),
-                        hint: match (&route.error, session) {
-                            (Some(reason), _) => Some(reason.clone()),
-                            (None, Some(session)) if !session.note.is_empty() => {
-                                Some(session.note.clone())
-                            }
-                            // A file with nothing to say about itself says where it is instead: the one
-                            // thing a rider who wants to change it needs.
-                            _ => Some(route.path.display().to_string()),
-                        },
-                    }
-                })
+                .of_kind(kind.file_kind())
+                .map(|route| folder_row(&units, route))
                 .collect(),
             Kind::Real => {
                 // A copy of the rows, so that reading a picture (which parses a file and caches it) can take
@@ -2842,6 +3056,8 @@ impl StartScreen {
                     rows.push(PickerRow {
                         cells,
                         picture,
+                        // A file of the rider's own is a route: only the folder's `.erg` files are workouts.
+                        workout: None,
                         fault: route.error.clone(),
                         hint: Some(
                             route
@@ -2892,14 +3108,36 @@ impl StartScreen {
         picture
     }
 
+    /// What the page draws **above its foot** for the row the marker stands on: a route's shape, or a
+    /// workout's prescription.
+    ///
+    /// One at a time — the marker stands on one row — and the page draws whatever it is handed, which is what
+    /// keeps a route and a workout from needing two blocks of drawing code.
+    fn selection(&mut self, kind: Kind) -> Option<Selection> {
+        if kind == Kind::Workout {
+            // The workout itself, cloned out of the folder row: its prescription is the picture, exactly as
+            // the ride's own strip draws it.
+            let workout = self.folder_route(kind, self.cursor(kind))?.erg()?.clone();
+            return Some(Selection::Workout(workout));
+        }
+        self.selected_shape(kind).map(Selection::Route)
+    }
+
     /// The shape of the route the marker stands on: what the strip above the foot draws.
     ///
     /// `None` where there is nothing to draw — no row, or a file that cannot be read (its row says so, and a
     /// picture of a route that does not parse would be a picture of a guess).
     fn selected_shape(&mut self, kind: Kind) -> Option<RouteShape> {
+        // A workout has no shape to draw in a gradient picture — a load over time is not a gradient over a
+        // distance — so the strip above the foot is not drawn for its list at all.
+        if kind == Kind::Workout {
+            return None;
+        }
         match kind {
             Kind::Virtual => {
-                let route = self.profiles.get(self.cursor(kind))?;
+                // The **list's** cursor through the folder: the sessions' list is one of the folder's two
+                // windows, so its row 3 is not the folder's row 3.
+                let route = self.folder_route(kind, self.cursor(kind))?;
                 let session = route.session()?;
                 Some(RouteShape {
                     name: route.name.clone(),
@@ -2918,6 +3156,7 @@ impl StartScreen {
                 let row = self.cursor(kind);
                 // Taken out of the row before the picture is read: reading one parses a file and takes
                 // `&mut self`, and the row is borrowed from the library.
+                // (A workout never reaches here: its list has no shape to draw.)
                 let (name, distance_m, gain_m, path) = {
                     let route = self.library.routes.get(row)?;
                     if route.error.is_some() {
@@ -2941,6 +3180,9 @@ impl StartScreen {
                     grades,
                 })
             }
+            // Never reached (the list has no strip, and that is checked at the top), and written out so that a
+            // third list cannot be added without deciding what its strip draws.
+            Kind::Workout => None,
         }
     }
 }
@@ -2949,7 +3191,12 @@ impl StartScreen {
 /// what is wrong with it (a file that cannot be read: the row in the fault colour, the reason on hover).
 struct PickerRow {
     cells: Vec<String>,
+    /// The shape a **route** is drawn by: its gradients, one per column of the picture. Empty for a workout
+    /// (whose picture is its prescription) and for a file that cannot be read.
     picture: Vec<f64>,
+    /// The **workout** this row is, when it is one: what its picture is drawn from — the load it prescribes,
+    /// read straight from the file, exactly as the strip under the ride draws it.
+    workout: Option<crate::erg::ErgWorkout>,
     fault: Option<String>,
     /// The sentence the table has no column for — a session's own note.
     hint: Option<String>,
@@ -2964,8 +3211,14 @@ impl crate::ui::table::Rows for Vec<PickerRow> {
         &self[row].cells
     }
 
-    fn picture(&self, row: usize) -> &[f64] {
-        &self[row].picture
+    fn thumb(&self, row: usize) -> crate::ui::table::Thumb<'_> {
+        // One answer from the row's own data: a workout is pictured by its prescription, a route by its
+        // gradients. Two rows of two different lists never share a picture shape, and neither does one list's
+        // row.
+        match &self[row].workout {
+            Some(workout) => crate::ui::table::Thumb::Workout(workout),
+            None => crate::ui::table::Thumb::Grades(&self[row].picture),
+        }
     }
 
     fn row_colour(&self, row: usize) -> Option<Color32> {
@@ -2987,6 +3240,46 @@ struct RouteShape {
     distance_m: f64,
     gain_m: f64,
     grades: Vec<f64>,
+}
+
+/// What a picker page draws above its foot: the thing the marker is standing on.
+///
+/// A route is a shape over a distance, a workout is a load over time — the same two things a row's own
+/// picture can be ([`crate::ui::table::Thumb`]), and the same two drawings: the picture above the foot is the
+/// row's thumbnail at page width, so what a rider selects is what he saw in the list.
+enum Selection {
+    Route(RouteShape),
+    Workout(crate::erg::ErgWorkout),
+}
+
+impl Selection {
+    /// The picture itself, at page width.
+    fn draw(&self, painter: &egui::Painter, rect: egui::Rect, steep_max_pct: f64) {
+        match self {
+            Selection::Route(shape) => {
+                crate::ui::profile::preview(painter, rect, &shape.grades, steep_max_pct);
+                // The same kilometre marks the editor draws: a shape without a scale is a shape you cannot
+                // measure a stretch on.
+                crate::ui::profile::kilometre_lines(painter, rect, shape.distance_m);
+            }
+            Selection::Workout(workout) => crate::ui::workout::thumb(painter, rect, workout),
+        }
+    }
+
+    /// What the thing *is*, in the one line under the picture — read off the same values the row shows, so
+    /// the page and the list cannot name the same thing with two different sentences.
+    fn line(&self, units: &Units) -> String {
+        match self {
+            Selection::Route(shape) => format!(
+                "{}  -  {}  -  {} up",
+                shape.name,
+                units.format_distance(shape.distance_m),
+                units.format_elevation(shape.gain_m),
+            ),
+            // The workout's own sentence, the one its row carries as a tip.
+            Selection::Workout(workout) => workout_line(workout),
+        }
+    }
 }
 
 /// Which digit each surface answers to, in the order of [`SurfaceKind::ALL`] — one list for both, so the key
@@ -3076,6 +3369,85 @@ const MARKER_OF_LINE: f32 = 0.62;
 const MARKER_ASPECT: f32 = 0.68;
 /// How far below the row's centre the marker sits, as a fraction of the line's height.
 const MARKER_DROP: f32 = 0.14;
+
+/// What a row of the **archive** is taken over as when the rider picks it.
+///
+/// A ride that was a **workout** is that workout again — the prescription is in the ride's own files, and the
+/// recorded track of a workout is not a road, so riding the track would be riding something nobody asked for.
+/// Everything else is the ride's own track: the file is the route.
+///
+/// The second half of the answer is what to say in the foot, and there is only one thing to say: a ride that
+/// *was* a workout whose files do not hold the prescription (recorded before the app kept one) falls back to
+/// its track, and a rider is owed the reason rather than a silent flat road.
+fn taken_over(
+    path: PathBuf,
+    name: String,
+    workout: bool,
+    prescription: Option<crate::erg::ErgWorkout>,
+) -> (Choice, Option<String>) {
+    if let Some(workout) = prescription {
+        return (Choice::Workout(workout), None);
+    }
+    let note = workout.then(|| {
+        format!(
+            "{name} was a workout, and its own files do not hold the prescription it was ridden to - riding \
+             the recorded track instead"
+        )
+    });
+    (Choice::RideFile { path, name }, note)
+}
+
+/// One row of a folder list: a session's numbers and its shape, a workout's length and its load, or the reason
+/// a file of either kind could not be read.
+///
+/// One function for both lists, because the *row* is the same object in both — a file of the folder — and the
+/// only thing that differs is what its columns are called. A file that cannot be read says so in the column the
+/// numbers would have started in, and carries its reason as the fault: the same rule the library follows.
+fn folder_row(units: &Units, route: &crate::profiles::VirtualRoute) -> PickerRow {
+    let session = route.session();
+    let workout = route.erg();
+    let cells = match (session, workout) {
+        (Some(session), _) => vec![
+            route.name.clone(),
+            units.format_distance(session.distance_m()),
+            units.format_elevation(session.gain_m()),
+        ],
+        // A workout's own two numbers, where a route's row has a distance and a climb.
+        (None, Some(workout)) => vec![
+            route.name.clone(),
+            Units::format_duration(workout.duration_s()),
+            format!("{:.0} W", workout.average_w()),
+        ],
+        (None, None) => vec![route.name.clone(), "unreadable".to_string(), String::new()],
+    };
+    PickerRow {
+        cells,
+        // A route is pictured by its gradients; a workout keeps its own prescription for its picture, and
+        // its `picture` stays empty — the two are drawn by two different jobs (see `table::Thumb`).
+        picture: session.map_or_else(Vec::new, |session| {
+            crate::ui::profile::decimate(
+                &crate::ui::profile::grades_over(
+                    session.distance_m().max(1.0),
+                    crate::ui::profile::WIDE_COLUMNS,
+                    |distance| session.grade_at(distance),
+                ),
+                crate::ui::profile::PREVIEW_COLUMNS,
+            )
+        }),
+        workout: workout.cloned(),
+        fault: route.error.clone(),
+        hint: match (&route.error, session, workout) {
+            (Some(reason), _, _) => Some(reason.clone()),
+            (None, Some(session), _) if !session.note.is_empty() => Some(session.note.clone()),
+            // The workout's own sentence: what a rider wants to know before he starts it is how long it is and
+            // how hard, which is what its line says.
+            (None, None, Some(workout)) => Some(workout_line(workout)),
+            // A file with nothing to say about itself says where it is instead: the one thing a rider who wants
+            // to change it needs.
+            _ => Some(route.path.display().to_string()),
+        },
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -6451,7 +6823,7 @@ mod tests {
         let route = screen.profiles.get(2).expect("a route").clone();
         let path = route.path.clone();
 
-        screen.ask_delete();
+        screen.ask_delete(Kind::Virtual, 2);
         assert!(path.exists(), "asking deletes nothing");
         let (dialog, ask) = screen.dialog.as_ref().expect("a question");
         assert!(
@@ -7073,18 +7445,28 @@ mod tests {
             .path
             .clone();
         screen.profiles.remove(&path).expect("deleting one");
+        // And one of the app's own **workouts**, which the same button has to bring back.
+        let workout = screen
+            .profiles
+            .of_kind(crate::profiles::FileKind::Workout)
+            .next()
+            .expect("a shipped workout")
+            .path
+            .clone();
+        screen.profiles.remove(&workout).expect("deleting one");
 
         screen.restore_shipped();
         assert!(path.exists(), "the file is back");
+        assert!(workout.exists(), "and so is the workout");
         let (dialog, _) = screen.dialog.as_ref().expect("news");
-        assert_eq!(dialog.title(), "Route restored");
-        assert!(dialog.message().contains('1'), "{:?}", dialog.message());
+        assert_eq!(dialog.title(), "Files restored");
+        assert!(dialog.message().contains('2'), "{:?}", dialog.message());
 
         // Nothing missing: the page says so instead of pretending to work.
         screen.dialog = None;
         screen.restore_shipped();
         let (dialog, _) = screen.dialog.as_ref().expect("news");
-        assert_eq!(dialog.title(), "Routes");
+        assert_eq!(dialog.title(), "Shipped files");
         assert!(dialog.message().contains("Nothing was missing"));
     }
 
@@ -7176,7 +7558,13 @@ mod tests {
             "and goes back to the list it came from"
         );
         assert_eq!(screen.picker_len(Kind::Virtual), before + 1);
-        let last = screen.profiles.get(before).expect("the new row");
+        // By name, not by position: the folder holds the app's own workouts as well, and the row a route of
+        // the rider's lands on is the folder's business, not this test's.
+        let last = screen
+            .profiles
+            .iter()
+            .find(|route| route.name == "Evening 6 km")
+            .expect("the new row");
         assert_eq!(last.name, "Evening 6 km");
         assert_eq!(
             last.session().map(|profile| profile.distance_m()),
@@ -7189,11 +7577,27 @@ mod tests {
             ),
             "a save answers with a box"
         );
-        // The file is where the box says: numbered after the eight that come with the app.
-        let path = config
-            .data_dir()
-            .join("virtual-routes/09-evening-6-km.toml");
-        assert!(path.exists(), "{} was not written", path.display());
+        // The file is where the box says: numbered after the files that come with the app — read out of the
+        // folder rather than guessed at, because how many the app ships is not this test's business.
+        let written = std::fs::read_dir(config.data_dir().join("virtual-routes"))
+            .expect("the folder")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .find(|name| name.ends_with("-evening-6-km.toml"))
+            .unwrap_or_else(|| panic!("no evening-6-km file was written"));
+        assert!(
+            last.path.ends_with(&written),
+            "the row and the file are the same one"
+        );
+        let box_text = screen
+            .dialog
+            .as_ref()
+            .map(|(dialog, _)| dialog.message().to_string())
+            .unwrap_or_default();
+        assert!(
+            box_text.contains(&written),
+            "the box names the file it wrote: {box_text}"
+        );
     }
 
     /// A draft that cannot be a route yet stops at the page: the reason is a line in its foot, nothing is
@@ -7521,8 +7925,471 @@ mod tests {
         );
     }
 
-    /// Setting the difficulty or the surface "by feel" is written back to the config —
-    /// and nothing is written when the rider left the screen's defaults alone.
+    /// A workout dropped into the folder is a row of **its own list** — its length and load under headings of
+    /// their own, its own sentence as the row's hint, no thumbnail — and picking it and starting it is the
+    /// workout's own action. The sessions' list stays exactly what it was: routes, with a distance and a climb.
+    #[test]
+    fn an_erg_file_is_a_row_of_the_workouts_list() {
+        let (config, config_path, _library, _) = scratch("erg-row");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        // Dropped where the app reads for sessions — the same folder the routes live in.
+        let folder = screen.profiles.dir().to_path_buf();
+        std::fs::write(
+            folder.join("intervals.erg"),
+            "[COURSE HEADER]\nDESCRIPTION = INTERVALS\nMINUTES WATTS\n[END COURSE HEADER]\n\
+             [COURSE DATA]\n0.0 150\n2.0 150\n2.0 300\n4.0 300\n[END COURSE DATA]\n",
+        )
+        .unwrap();
+        // The picker reads the folder when it opens, as it does in the app.
+        screen.open_picker(Kind::Workout);
+
+        let (columns, rows) = screen.picker_table(Kind::Workout);
+        let headings: Vec<&str> = columns.iter().map(|column| column.heading).collect();
+        assert_eq!(
+            headings,
+            ["workout", "time", "load", "delete"],
+            "the workouts' own columns - and the bin, but no pencil"
+        );
+        let row = rows
+            .iter()
+            .find(|row| row.cells.first().is_some_and(|cell| cell == "INTERVALS"))
+            .expect("the workout is a row, under the name the file gives it");
+        let length = Units::format_duration(240.0);
+        assert_eq!(row.cells, ["INTERVALS", length.as_str(), "225 W"]);
+        assert!(
+            row.picture.is_empty(),
+            "a load over time is not a gradient over a distance"
+        );
+        assert!(
+            row.hint.as_deref().is_some_and(|hint| hint.contains('4')),
+            "the row says what the workout is: {:?}",
+            row.hint
+        );
+
+        // And the sessions' list is untouched by it: its own columns, and not one workout row.
+        let (columns, rows) = screen.picker_table(Kind::Virtual);
+        let headings: Vec<&str> = columns.iter().map(|column| column.heading).collect();
+        assert_eq!(
+            headings,
+            ["session", "distance", "up", "edit", "delete"],
+            "a workout is not a guest in the sessions' list"
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.cells.first().is_some_and(|cell| cell == "INTERVALS")),
+            "the workout is not in the sessions' list"
+        );
+
+        // Enter on the row: a workout, not a session — and starting it hands the app the workout's own
+        // action. The **dropped** workout is the row this is about, and the app's own shipped workouts share
+        // the list with it, so it is found by name.
+        let row = (0..screen.picker_len(Kind::Workout))
+            .find(|index| {
+                screen
+                    .folder_route(Kind::Workout, *index)
+                    .is_some_and(|route| route.name == "INTERVALS")
+            })
+            .expect("the dropped workout is a row");
+        screen.set_cursor(Kind::Workout, row);
+        screen.choose(Kind::Workout);
+        let Some(Choice::Workout(workout)) = screen.choice.clone() else {
+            panic!("a workout was picked: {:?}", screen.choice);
+        };
+        assert_eq!(workout.duration_s(), 240.0);
+        assert!(matches!(screen.start(), StartAction::Workout(_, _)));
+    }
+
+    /// The workouts' list is a list of a rider's **files**, so it carries the bin and nothing else: the editor
+    /// draws routes, and a pencil that opened a page of nothing would be a lie about what `e` does.
+    #[test]
+    fn the_workout_list_offers_the_bin_and_not_the_editor() {
+        let (config, config_path, _library, _) = scratch("erg-controls");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let folder = screen.profiles.dir().to_path_buf();
+        std::fs::write(
+            folder.join("intervals.erg"),
+            "[COURSE HEADER]\nMINUTES WATTS\n[END COURSE HEADER]\n[COURSE DATA]\n\
+             0.0 150\n2.0 150\n2.0 300\n4.0 300\n[END COURSE DATA]\n",
+        )
+        .unwrap();
+        screen.open_picker(Kind::Workout);
+
+        use crate::ui::table::RowControls;
+        let controls = Kind::Workout.controls();
+        assert_eq!(controls.count(), 1, "one square: the bin");
+        assert!(!controls.is_edit(0), "and it is not the pencil");
+        assert!(
+            controls
+                .tip(0, 0)
+                .is_some_and(|tip| tip.starts_with("Deletes")),
+            "whose tooltip says what it does"
+        );
+        // A session's row keeps both squares, and its pencil is the pencil.
+        assert_eq!(Kind::Virtual.controls().count(), 2);
+        assert!(Kind::Virtual.controls().is_edit(0));
+
+        // And even handed the row of the workouts' list, the editor refuses a workout rather than opening over
+        // it: the row is the **list's** own, and the editor makes the translation itself.
+        screen.open_editor(Some(0));
+        assert!(screen.editor.is_none(), "no editor over a workout");
+        let said = screen.status.clone().unwrap_or_default();
+        assert!(said.contains("workout"), "{said}");
+    }
+
+    /// A ride picked out of the **history** is taken over as what it was: a ride that was a workout becomes
+    /// that workout again (its own prescription, so the home screen shows the prescription picture and the
+    /// ride is a workout ride, exactly as if the `.erg` had been picked), a plain ride its recorded track.
+    /// The one case that falls back is a workout whose files hold no prescription, and that says why.
+    #[test]
+    fn a_ride_from_the_history_is_taken_over_as_what_it_was() {
+        let workout = crate::erg::parse(
+            "[COURSE HEADER]\nDESCRIPTION = SWEET SPOT\nMINUTES WATTS\n[END COURSE HEADER]\n\
+             [COURSE DATA]\n0.0 150\n10.0 150\n10.0 220\n20.0 220\n[END COURSE DATA]\n",
+            None,
+            None,
+        )
+        .expect("the workout parses");
+        let path = PathBuf::from("/tmp/a-ride.tcx");
+
+        // A workout ride with its prescription: the workout, and nothing to explain.
+        let (choice, note) = taken_over(
+            path.clone(),
+            "SWEET SPOT".into(),
+            true,
+            Some(workout.clone()),
+        );
+        match choice {
+            Choice::Workout(kept) => {
+                assert_eq!(kept.marks, workout.marks, "the ride's own prescription");
+                assert_eq!(kept.name, "SWEET SPOT");
+            }
+            other => panic!("a workout ride has to be that workout again: {other:?}"),
+        }
+        assert_eq!(note, None, "nothing to explain");
+
+        // The flag without the prescription: the track is ridden, and the foot says why.
+        let (choice, note) = taken_over(path.clone(), "OLD INTERVALS".into(), true, None);
+        assert!(
+            matches!(choice, Choice::RideFile { .. }),
+            "without a prescription there is only the track: {choice:?}"
+        );
+        let said = note.expect("a workout with no prescription says so");
+        assert!(
+            said.contains("OLD INTERVALS") && said.contains("workout"),
+            "{said}"
+        );
+
+        // A plain ride: the track is the route, and there is nothing to say about it.
+        let (choice, note) = taken_over(path.clone(), "Flat 20 km".into(), false, None);
+        assert!(matches!(choice, Choice::RideFile { .. }), "{choice:?}");
+        assert_eq!(note, None);
+    }
+
+    /// The **picked** line on the home screen carries the same picture the row it was picked from carries: a
+    /// route its gradients, a **workout its prescription** — not the amber triangle. The triangle is left for
+    /// the one thing with no picture at all.
+    #[test]
+    fn the_picked_line_is_pictured_like_the_row_it_came_from() {
+        let (config, config_path, _library, _) = scratch("picked-picture");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let folder = screen.profiles.dir().to_path_buf();
+        std::fs::write(
+            folder.join("shape.erg"),
+            "[COURSE HEADER]\nDESCRIPTION = INTERVALS\nMINUTES WATTS\n[END COURSE HEADER]\n\
+             [COURSE DATA]\n0.0 150\n2.0 150\n2.0 300\n4.0 300\n[END COURSE DATA]\n",
+        )
+        .unwrap();
+        screen.open_picker(Kind::Workout);
+
+        let row = (0..screen.picker_len(Kind::Workout))
+            .find(|index| {
+                screen
+                    .folder_route(Kind::Workout, *index)
+                    .is_some_and(|route| route.name == "INTERVALS")
+            })
+            .expect("the workout is a row");
+        screen.set_cursor(Kind::Workout, row);
+        screen.choose(Kind::Workout);
+        assert!(
+            matches!(screen.choice, Some(Choice::Workout(_))),
+            "the workout is what is picked: {:?}",
+            screen.choice
+        );
+        assert!(
+            screen.chosen_grades().is_none(),
+            "a workout has no gradients — it is the picture of its prescription that stands for it"
+        );
+
+        // Drawn: the riding line carries a **filled** picture (a mesh), not the triangle, and the workout's
+        // own summary stands beside it.
+        let frame = |screen: &mut StartScreen| {
+            let ctx = crate::ui::style::headless_context();
+            let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        };
+        let shapes = frame(&mut screen);
+        let meshes: Vec<egui::Rect> = shapes
+            .iter()
+            .filter(|clipped| matches!(clipped.shape, egui::Shape::Mesh(_)))
+            .map(|clipped| clipped.shape.visual_bounding_rect())
+            .collect();
+        assert_eq!(
+            meshes.len(),
+            1,
+            "one picture on the home screen: {meshes:?}"
+        );
+        let picture = meshes[0];
+        assert!(
+            picture.width() > picture.height(),
+            "a picture plate, not a marker: {picture:?}"
+        );
+        let name_x = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().contains("INTERVALS") => {
+                    Some(clipped.shape.visual_bounding_rect().left())
+                }
+                _ => None,
+            })
+            .next()
+            .expect("the workout's name is on the line");
+        assert!(
+            picture.right() <= name_x,
+            "the picture stands **in front of** the name ({picture:?} against {name_x})"
+        );
+        let texts: Vec<String> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|text| text.contains("INTERVALS")),
+            "and its name is on the line: {texts:?}"
+        );
+
+        // A picked file with no shape keeps the triangle: there is nothing to draw, and a marker says so.
+        let (config, config_path, _library, _) = scratch("picked-picture-empty");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let rides = config.data_dir().join("rides");
+        std::fs::create_dir_all(&rides).expect("the rides folder");
+        std::fs::write(rides.join("nothing.tcx"), "not a route")
+            .expect("a file that is not a route");
+        screen.choice = Some(Choice::RideFile {
+            path: rides.join("nothing.tcx"),
+            name: "nothing".to_string(),
+        });
+        assert!(
+            screen.chosen_grades().is_none(),
+            "nothing to draw in a gradient picture"
+        );
+        let shapes = frame(&mut screen);
+        let triangles = shapes
+            .iter()
+            .filter(|clipped| matches!(clipped.shape, egui::Shape::Path(_)))
+            .count();
+        assert!(
+            shapes
+                .iter()
+                .all(|clipped| !matches!(clipped.shape, egui::Shape::Mesh(_))),
+            "no picture, no filled shape: {triangles} path(s), the triangle among them"
+        );
+    }
+
+    /// A workout row carries its own **picture** — the table is handed the prescription, not a series of
+    /// gradients — and the page above the foot draws the same thing at page width, with the workout's own line
+    /// under it. The two lists answer differently, which is the point: one list, one kind of picture.
+    #[test]
+    fn a_workout_row_and_the_page_above_its_foot_are_pictured() {
+        use crate::ui::table::{Rows, Thumb};
+        let (config, config_path, _library, _) = scratch("workout-thumb");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        let folder = screen.profiles.dir().to_path_buf();
+        std::fs::write(
+            folder.join("intervals.erg"),
+            "[COURSE HEADER]\nDESCRIPTION = INTERVALS\nMINUTES WATTS\n[END COURSE HEADER]\n\
+             [COURSE DATA]\n0.0 150\n2.0 150\n2.0 300\n4.0 300\n[END COURSE DATA]\n",
+        )
+        .unwrap();
+        screen.open_picker(Kind::Workout);
+
+        let (_, rows) = screen.picker_table(Kind::Workout);
+        let row = rows
+            .iter()
+            .position(|row| row.cells.first().is_some_and(|cell| cell == "INTERVALS"))
+            .expect("the workout is a row");
+        assert!(
+            matches!(rows.thumb(row), Thumb::Workout(_)),
+            "a workout's row is pictured by its prescription"
+        );
+        assert!(
+            rows[row].picture.is_empty(),
+            "and not by a series of gradients"
+        );
+
+        // A session's row is the other answer, on the same table.
+        let (_, sessions) = screen.picker_table(Kind::Virtual);
+        assert!(
+            matches!(sessions.thumb(0), Thumb::Grades(_)),
+            "a session is still pictured by its gradient shape"
+        );
+
+        // The page above the foot: the prescription, and the workout's own line under it.
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = screen.ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        // The page's picture is the **wide, tall** one; a row's own thumbnail is a few dozen pixels across.
+        // Both are meshes, so the test has to tell them apart by size — that is what "big above the foot"
+        // means, and it is what an assertion on "a mesh exists" would have missed.
+        let meshes: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter(|clipped| matches!(clipped.shape, egui::Shape::Mesh(_)))
+            .map(|clipped| clipped.shape.visual_bounding_rect())
+            .collect();
+        assert!(
+            meshes
+                .iter()
+                .any(|rect| rect.width() > 400.0 && rect.height() > 60.0),
+            "the prescription is drawn big above the foot: {meshes:?}"
+        );
+        let texts: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|text| text.contains("at an average of")),
+            "the workout's own line stands under it: {texts:?}"
+        );
+    }
+
+    /// A **workout** picked on the home screen: the graph is the view it is drawn in whatever was chosen
+    /// before, the surface and the difficulty are switched off (and say why), and their keys are refused —
+    /// while the rider's *stored* view choice stays untouched for the next route.
+    #[test]
+    fn a_workout_switches_the_road_rows_off() {
+        let (config, config_path, _library, _shelf) = scratch("workout-home");
+        let mut screen = StartScreen::new(&config, &config_path, None, None);
+        // The rider's own choice before the workout: the map. It has to survive all of this.
+        screen.view = View::Map;
+        let workout = crate::erg::parse(
+            "[COURSE HEADER]\nMINUTES WATTS\n[END COURSE HEADER]\n[COURSE DATA]\n\
+             0.0 150\n2.0 150\n2.0 300\n4.0 300\n[END COURSE DATA]\n",
+            None,
+            None,
+        )
+        .expect("the workout parses");
+        screen.take_route(Choice::Workout(workout));
+
+        assert!(screen.is_workout());
+        assert!(!screen.has_place());
+        assert_eq!(
+            screen.view(),
+            View::Graph,
+            "a workout is drawn as the graph, not on the map"
+        );
+        assert_eq!(screen.view, View::Map, "and the rider's own choice is kept");
+        // The two lines under those rows: what the ride is drawn as, and that the surface is not sent.
+        assert!(
+            screen.view_line().starts_with("Graph"),
+            "{}",
+            screen.view_line()
+        );
+        assert!(
+            screen.choice_line().starts_with("surface - not sent"),
+            "{}",
+            screen.choice_line()
+        );
+
+        // The keys of both rows are refused — with the reason in the status line, not silence.
+        let ctx = crate::ui::style::headless_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let key = |key: egui::Key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }]
+        };
+        let frame = |screen: &mut StartScreen, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = screen.ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let kind = screen.kind;
+        let difficulty = screen.difficulty;
+        for pressed in [
+            key(egui::Key::Num1),
+            key(egui::Key::Num3),
+            key(egui::Key::Plus),
+            key(egui::Key::Minus),
+        ] {
+            let _ = frame(&mut screen, pressed);
+            assert_eq!(screen.kind, kind, "the surface key did something");
+            assert!(
+                (screen.difficulty - difficulty).abs() < 1e-9,
+                "the difficulty key did something"
+            );
+            let said = screen.status.clone().unwrap_or_default();
+            assert!(said.contains("power, not a slope"), "{said}");
+        }
+
+        // And the difficulty row is drawn disabled: the row's own rail is painted in the disabled ink.
+        let output = frame(&mut screen, vec![]);
+        let texts: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains("not sent on a workout")),
+            "the surface row says why it is off: {texts:?}"
+        );
+    }
+
+    /// Setting the difficulty or the surface "by hand" is written back to the config — and nothing is
+    /// written when the rider left the screen's defaults alone.
     #[test]
     fn a_difficulty_set_by_hand_is_saved_and_left_alone_when_it_is_not() {
         let (config, config_path, library, _) = scratch("save-feel");
@@ -7628,7 +8495,7 @@ mod tests {
 
         // Every choice is **named** — the key it answers to is in its tooltip, never in the label.
         for name in [
-            "street", "gravel", "mtb", "Map", "Distance", "Arcade", "Glider",
+            "street", "gravel", "mtb", "Map", "Distance", "Arcade", "Glider", "Graph",
         ] {
             assert!(
                 texts.iter().any(|text| text == name),

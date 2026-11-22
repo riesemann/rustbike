@@ -1,0 +1,35 @@
+; VO2 max: five short blocks well above threshold, with as much rest between them
+; as they last. Three minutes is long enough to hurt and short enough to repeat.
+; Percent of your FTP (see the column line below), so 115 is a bit above it.
+[COURSE HEADER]
+VERSION = 2
+UNITS = ENGLISH
+DESCRIPTION = VO2 MAX 5 X 3
+FILE NAME = VO2_MAX_5_X_3.ERG
+MINUTES  PERCENT
+[END COURSE HEADER]
+[COURSE DATA]
+0.0  50
+15.0  70
+15.0  115
+18.0  115
+18.0  50
+21.0  50
+21.0  115
+24.0  115
+24.0  50
+27.0  50
+27.0  115
+30.0  115
+30.0  50
+33.0  50
+33.0  115
+36.0  115
+36.0  50
+39.0  50
+39.0  115
+42.0  115
+42.0  50
+45.0  50
+50.0  45
+[END COURSE DATA]

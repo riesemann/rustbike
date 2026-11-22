@@ -212,7 +212,7 @@ impl Config {
              follow_map = {}\n\
              emojis = {}\n\
              text_scale = {}   # multiplier for the telemetry/status text\n\
-             view = \"{}\"   # map | line | arcade | glider - chosen on the home screen, `v` in the ride\n\
+             view = \"{}\"   # map | line | arcade | glider | graph - chosen on the home screen, `v` in the ride\n\
              side_panel_width = {}  # width of the right-hand \"what is ahead\" column\n\
              keep_awake = {}   # hold the screen awake while riding\n\
              overlay_width = {}   # compact HUD (`T` in the ride, or --overlay)\n\
@@ -569,11 +569,21 @@ pub enum View {
     /// way, and a stored choice that stops parsing is a rider's ride opening in the wrong view.
     #[serde(alias = "bird")]
     Glider,
+    /// The graph: the ride's own power, heart rate and cadence as lines over time — the watts drawn
+    /// strongest. A view that shows the *shape* of the effort rather than a place or an amusement: what it
+    /// answers is "how hard have I been going", which nothing else on the screen does while the ride runs.
+    Graph,
 }
 
 impl View {
     /// Every view, in the order the home screen offers them.
-    pub const ALL: [View; 4] = [View::Map, View::Line, View::Arcade, View::Glider];
+    pub const ALL: [View; 5] = [
+        View::Map,
+        View::Line,
+        View::Arcade,
+        View::Glider,
+        View::Graph,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -581,6 +591,7 @@ impl View {
             Self::Line => "line",
             Self::Arcade => "arcade",
             Self::Glider => "glider",
+            Self::Graph => "graph",
         }
     }
 
@@ -591,6 +602,7 @@ impl View {
             Self::Line => "Distance",
             Self::Arcade => "Arcade",
             Self::Glider => "Glider",
+            Self::Graph => "Graph",
         }
     }
 
@@ -600,20 +612,36 @@ impl View {
     }
 
     /// The view a ride of this kind is actually shown in: the chosen one, or the nearest thing that works on
-    /// a route with no place behind it.
-    pub fn for_ride(self, has_place: bool) -> Self {
-        if self.needs_place() && !has_place {
-            Self::Line
-        } else {
-            self
+    /// it.
+    ///
+    /// A ride with no place behind it cannot be drawn as a map (the screen's own reason: a session has no
+    /// place), and a **workout** — a load prescribed over time — has no road under it either, so the graph is
+    /// the one view that means anything for it. What falls back is a fallback: the choice itself is not
+    /// rewritten, so picking a route again brings the rider's own view back.
+    pub fn for_ride(self, has_place: bool, workout: bool) -> Self {
+        if self.reachable(has_place, workout) {
+            return self;
         }
+        if workout { Self::Graph } else { Self::Line }
+    }
+
+    /// Can a ride of this kind be shown in this view at all?
+    ///
+    /// One question with one answer, asked by the home screen's chips and by `v` in the ride, so that what
+    /// the screen offers and what the key does cannot drift apart.
+    pub fn reachable(self, has_place: bool, workout: bool) -> bool {
+        if workout {
+            // A workout has neither a place nor a road: only the graph draws something true about it.
+            return self == Self::Graph;
+        }
+        !self.needs_place() || has_place
     }
 
     /// The next view the rider can actually reach from this one — what `v` in the ride does.
-    pub fn next(self, has_place: bool) -> Self {
+    pub fn next(self, has_place: bool, workout: bool) -> Self {
         let all: Vec<View> = Self::ALL
             .into_iter()
-            .filter(|view| has_place || !view.needs_place())
+            .filter(|view| view.reachable(has_place, workout))
             .collect();
         let at = all.iter().position(|view| *view == self).unwrap_or(0);
         all[(at + 1) % all.len()]
@@ -1675,6 +1703,7 @@ mod tests {
             "a config written before the view existed opens on the map"
         );
         assert_eq!("line".parse::<View>(), Ok(View::Line));
+        assert_eq!("graph".parse::<View>(), Ok(View::Graph), "the new view");
         assert!("outrun".parse::<View>().is_err(), "no invented views");
         let renamed: Config =
             toml::from_str("[ui]\nview = \"bird\"\n").expect("the view's former name still parses");
@@ -1694,24 +1723,63 @@ mod tests {
     /// only ever cycles through what can actually be drawn.
     #[test]
     fn the_map_is_only_offered_where_there_is_a_place() {
-        assert_eq!(View::Map.for_ride(true), View::Map);
-        assert_eq!(View::Map.for_ride(false), View::Line);
-        assert_eq!(View::Arcade.for_ride(false), View::Arcade);
+        assert_eq!(View::Map.for_ride(true, false), View::Map);
+        assert_eq!(View::Map.for_ride(false, false), View::Line);
+        assert_eq!(View::Arcade.for_ride(false, false), View::Arcade);
         assert_eq!(
-            View::Map.next(true),
+            View::Graph.for_ride(false, false),
+            View::Graph,
+            "the graph needs no place: it draws the ride's own numbers, not its road"
+        );
+        assert_eq!(
+            View::Map.next(true, false),
             View::Line,
             "with a place, `v` goes map → line"
         );
-        assert_eq!(View::Line.next(true), View::Arcade);
-        assert_eq!(View::Arcade.next(true), View::Glider);
-        assert_eq!(View::Glider.next(true), View::Map, "and round again");
+        assert_eq!(View::Line.next(true, false), View::Arcade);
+        assert_eq!(View::Arcade.next(true, false), View::Glider);
+        assert_eq!(View::Glider.next(true, false), View::Graph);
+        assert_eq!(View::Graph.next(true, false), View::Map, "and round again");
         assert_eq!(
-            View::Line.next(false),
+            View::Line.next(false, false),
             View::Arcade,
             "without a place, the map is skipped"
         );
-        assert_eq!(View::Arcade.next(false), View::Glider);
-        assert_eq!(View::Glider.next(false), View::Line);
+        assert_eq!(View::Arcade.next(false, false), View::Glider);
+        assert_eq!(View::Glider.next(false, false), View::Graph);
+        assert_eq!(
+            View::Graph.next(false, false),
+            View::Line,
+            "and round again without ever meeting the map"
+        );
+    }
+
+    /// A **workout** is a load prescribed over time: no place, no road, no gradient. The graph is the one view
+    /// that draws something true about it, so every other one falls back to it and `v` has nowhere else to go.
+    #[test]
+    fn a_workout_is_drawn_as_the_graph_and_nowhere_else() {
+        for view in View::ALL {
+            assert_eq!(
+                view.reachable(true, true),
+                view == View::Graph,
+                "{view:?} on a workout"
+            );
+            assert_eq!(
+                view.for_ride(true, true),
+                View::Graph,
+                "{view:?} on a workout falls back to the graph"
+            );
+            assert_eq!(
+                view.next(true, true),
+                View::Graph,
+                "`v` on a workout has nowhere to go from {view:?}"
+            );
+            // And the graph is *chosen* as it stands: no fallback, so the screen's line can say "this is the
+            // view it has" rather than "this is what it cannot draw".
+            assert!(View::Graph.reachable(true, true));
+        }
+        // A plain ride with no place is unchanged by all of this: it still cycles through four views.
+        assert_eq!(View::Line.next(false, false), View::Arcade);
     }
 
     #[test]

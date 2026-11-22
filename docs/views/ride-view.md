@@ -33,10 +33,20 @@ connected while the next route is chosen — is the normal case, not a fault.
   own colour where that ride was at this moment — the same mark, from the same figure, that the map
   draws on the ground and the distance bar draws on its line. It is drawn *under* the playhead, so a
   rider who has caught the reference is never hidden by it; a route with no finished ride on it yet has
-  no ring, and the side column says so.
+  no ring, and the side column says so. **On a workout ride this strip is the workout's own**: the load the
+  session prescribes as a filled shape — a **blue** wash, so the white line over it reads — stepped and ramped
+  exactly as the file is, with its top edge in the app's amber (the amber is what this app says "what is asked
+  of you" in, and that belongs on the line rather than on the area behind it), what was actually
+  ridden over it as one thin pale line, and the same playhead walking across it. There is no road to draw
+  there — a workout has no gradient — so the picture is the prescription instead of the profile, in the same
+  place and in the same tones.
 * **The telemetry row** — time, distance, speed, power, cadence, heart rate and the gradient, spread
   across the window, driven by `[ui] text_scale`; the **gear** closes the row at its right end, because it is
-  the one value the rider changes while riding. The **speed** is computed from the rider's power, not read
+  the one value the rider changes while riding. **On a workout ride the gradient cell is the *Target*
+  instead** — the load the session asks for, in watts, in the same slot and at the same size. It is the same
+  question asked twice ("what am I supposed to be doing"), and the honest answer to it on a workout is watts:
+  the gradient is nothing by definition there, so a `0.0 %` in that cell would be a number that means
+  nothing. The **speed** is computed from the rider's power, not read
   from the trainer: `m·dv/dt = P·η/v − m·g·sin α − ½·ρ·CdA·v²`, with `m` from `[rider]`, `CdA` from
   `[rider] cda_m2` and a cap on the descent (`[rider] max_descent_kmh`). The trainer's own reported speed is
   slope-blind — the same number climbing as on the flat — so it is not the one on the screen; it travels with
@@ -47,7 +57,11 @@ connected while the next route is chosen — is the normal case, not a fault.
 * **The side column** — what the road ahead does: the gradient in the next metres, the shifting
   hint with its excerpt of the profile, and the best-time comparison (a ring that shows "ahead
   of you" or "behind you", with the reference's best time and its date). Until a ride on this
-  route exists, it says so.
+  route exists, it says so. **On a workout ride the same column answers the workout's version of the same
+  question**: the load being asked for now (large, in the app's amber) with how far into the session the ride
+  is and how much of it is left, then what it changes to next and in how long, then the session's average and
+  peak. A `.erg` has no gradient to look ahead at, but "how hard, for how long, and what comes after" is the
+  same question — which is why it is the same place on the screen and not a panel of its own.
 * **The *Distance* view** — the ride as one picture. A built-in session has no place behind it, so it is drawn
   as a **line**: the kilometres as ticks with their captions, the finish as a heavier tick, the rider as an
   arrow over it, the reference ride as a ring, and the two numbers (`x km / y km`, what is left) on a row of
@@ -70,10 +84,10 @@ was.
 | --- | --- |
 | `space` | pause and resume — a paused ride is not auto-paused, it is *your* pause |
 | `+` `-` | one gear harder / easier |
-| `d` `D` | the "this feels wrong" knob: 0.1 % of rolling resistance off / on |
+| `d` `D` | the "this feels wrong" knob: 0.1 % of rolling resistance off / on (not on a workout: its trainer is asked for a power, not a slope) |
 | `e` | end the ride here (it asks whether to keep it) → [end-screen.md](end-screen.md) |
-| `v` | the next view: map → distance → arcade → glider → map (a session without a place skips the map) |
-| `a` | straight to the arcade view → [arcade-view.md](arcade-view.md) |
+| `v` | the next view: map → distance → arcade → glider → graph → map (a session without a place skips the map; a **workout** is drawn as the graph and has nothing to cycle to, which the status line says) |
+| `a` | straight to the arcade view → [arcade-view.md](arcade-view.md) (not on a workout: it has no road) |
 | `t` | the compact HUD → [compact-hud.md](compact-hud.md) |
 | `n` | the navigation view → [navigation-view.md](navigation-view.md) |
 | `f` | fit the whole route into the map (leaves the navigation view) |
