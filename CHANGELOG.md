@@ -5,6 +5,122 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-11-22
+
+### Added
+
+- **A workout is a ride of its own: the `.erg` files a training platform hands over.** An `.erg` is a
+  prescription over time — a list of time marks, where two marks on the *same* minute are a **step** and two
+  marks with different minutes **ramp** between them. Dropped into `<data_dir>/virtual-routes/` it is a ride:
+  the trainer is sent a **power target instead of a slope**, so there is nothing to shift and no gradient to
+  read, and the ride ends on the workout's own clock. The telemetry row's gradient cell becomes the
+  **target**, the strip along the bottom is the **prescription** (a blue wash with its own top edge in the
+  app's amber, so the white line of what was actually held reads on it), and the side column says what the
+  session is asking for now, how much of it is left and what it changes to next. The trainer is let **out** of
+  that mode when the ride ends, so the next route starts on the slope model rather than on the last load a
+  workout asked for. A file written in **percent of FTP** (the `.mrc` flavour) is read with `[rider] ftp_w`
+  — and a percent file with no threshold anywhere is refused **with that reason** instead of being read as
+  watts, which would make the workout four times harder than it was written. The route editor refuses a
+  workout in a sentence of its own rather than opening an empty page over it.
+- **Workouts are a list of their own** — `w` on the home screen, or the *Workout* button beside the other
+  two. It is the same folder as the virtual sessions, read as its own list: a row carries **how long the
+  workout runs** and **the load it averages**, under headings of their own where a route's row has a distance
+  and a climb, and it ends in the bin (the file is the rider's own) but not the pencil, because the editor
+  draws routes and a workout is not one.
+- **Six workouts come with the app**, written into that folder on the first start beside the eight routes and
+  all in **percent of FTP**, so they are the same sessions for a rider whose threshold is not the one they
+  were written on: *EASY SPIN 20 MIN* (20 minutes from 45 % to 70 % and back), *SWEET SPOT 2 X 15* (2 × 15 min
+  at 88 %), *TEMPO 60 MIN* (40 min unbroken at 80 %), *THRESHOLD 3 X 10* (at 100 %, four minutes between),
+  *OVER-UNDERS 3 X 9* (stepping between 105 % and 90 %, a minute at a time) and *VO2 MAX 5 X 3* (5 × 3 min at
+  115 %). They are files like your own — edit them, delete them, replace them — and a deleted one comes back
+  from the settings' *Restore the shipped files*, which writes only what is missing and never touches a file
+  that is there.
+- **A fifth view: the graph.** The ride's own **power**, **heart rate** and **cadence** over time as lines —
+  power heavier, with a **min–max band** around it so a spiky stretch reads as a range rather than as noise —
+  on one axis, with the window following the ride. On a workout the **prescription is drawn over the watts as
+  a dashed amber line**, read out of the file's own segments, so a step comes out vertical and a ramp
+  diagonal; it is scaled with the watts, because the question a rider asks of it is whether he held it. The
+  band's two edges are smoothed **as a pair**, which is what keeps a jerky ride from making the picture index
+  past the end of its own curve.
+- **A workout's picture is its prescription.** Wherever a route shows its shape — the row in a list, the
+  picture above the picker's foot, and the line on the home screen that says what is about to be ridden — a
+  workout shows the same filled shape, blue wash under the amber edge, that the strip under the ride draws.
+  One drawing, in all five places it stands — the workouts' list, the archive, the picture above the picker's
+  foot, the home screen's line and the ride itself — so a step is a step in the list, on the page and on the
+  ride.
+- **A workout ride remembers what it was ridden to.** The ride's own sidecar keeps the prescription it was
+  ridden against, written when the ride started — so the ride list draws that ride with the same picture, and
+  picking the row again rides **that workout** again out of the app's own files: the `.erg` may have been
+  edited or deleted since, and the recorded track of a workout is not a road. A ride recorded before this
+  release carries the flag and no prescription: it says so in its row's tip and falls back to its track, with
+  the reason in the foot rather than a flat road ridden in silence.
+
+### Changed
+
+- **The fan automation follows the speed as well as the watts.** Its six speed bands are the flat-road
+  equivalent of the six watt bands (12 … 36 km/h for 10 … 250 W at the documented coefficients), and the fan
+  takes the **higher** of the two levels: one curve on level ground, parting company exactly where the road
+  tilts — a climb is watts without speed, a descent (or a light gear spun fast) is speed without watts. The
+  branch that switches the fan off therefore asks **both** inputs to be at the bottom, which is what keeps the
+  air moving for a rider rolling downhill at no watts, and each sensor has its own *unavailable* trigger. The
+  fan is named once at the top of the automation instead of in three service calls, and the example is
+  spelled the way Home Assistant stores it today. The app's own SwitchBot fan is unchanged: it follows the
+  watts only.
+
+### Fixed
+
+- **A route that comes back down its own street no longer hides the part already ridden.** The way out and the
+  way home are the same pixels, and whichever colour is painted last owns the street — which was the "still to
+  come" grey, so the part the rider had actually ridden disappeared under it. The whole track is drawn first
+  and the ridden part over it, 25 % transparent: the route shows through under the ridden colour, and a rider
+  on his way home sees himself riding *over* his own line. The rule lives in the painter, so the arcade's
+  corner map reads the same way.
+
+### Known limitations
+
+- **Ridden on Linux, started on macOS and Windows, and never ridden on either.** The Windows build's first run
+  opens the window and finds the trainer, the strap, the fan and the Zwift Click; riding it there, and the
+  Bluetooth wart that run turned up, are still open.
+- **That wart is the one thing the Windows run left unexplained:** the heart-rate strap and the fan occasionally
+  needed several attempts at *Connect* — across program starts, too — before they came in. Nothing was captured
+  about it (the Windows build has no console window, so there is no log), so it is a report and not a diagnosis.
+- **A Mac with no Click in range has the trainer's session torn down for the first half-minute.** With no shifter
+  named in the config the app hunts for pucks, and every hunt is a rescan, i.e. a disconnect: the first three
+  attempts, ten seconds apart, end the session with the log line *session ended by the app (stop or rescan)*
+  before it settles down. Naming any shifter in `[devices] shifter_name` turns the hunt off; a key of its own is
+  the honest fix that is still to come.
+- **Linux is the platform that has been ridden.** It wants x86_64 and glibc 2.35 or newer; there is no ARM build,
+  and no `.deb`, `.rpm`, AppImage or Flatpak — the release carries a tarball and a shell installer. The macOS
+  build is **unsigned and unnotarized** (first launch: right-click → *Open*, or
+  `xattr -d com.apple.quarantine`; an Apple Developer account and a certificate in CI would remove that step, and
+  that is a decision rather than a code change).
+- **The data folder is a Linux path on every platform:** rides, routes and virtual routes live in
+  `~/.local/share/rustbike` — on Windows that is `%USERPROFILE%\.local\share\rustbike`. Native places per
+  platform are still to do. (The configuration file already goes where each platform expects it.)
+- **Windows has no console window**, deliberately — so the log has nowhere to go, and everything the app has to
+  say is in the window itself: a screen's foot line and the boxes it opens.
+- **The handlebar media remote is Linux's** — it is read out of `/dev/input`. On another platform the app says so
+  instead of searching for a device it could never find.
+- **A gear here is the app's own notion of effort, not a ratio.** This trainer, in its virtual-shifting mode,
+  ignores the ratios an app sends, so a shift is a step of the trainer's *resistance*
+  (`[shifting] gear_resistance_pct`, 0.4 % of gradient a gear by default) — the count the shifting hint asks for is
+  computed from that same constant, and it is the app's count, not the trainer's.
+- **Only the right Click shell is used by default.** The left one's paddles are only reliable for about a day after
+  Zwift has unlocked it, so it is treated as a bonus; `[shifting] pucks` can ask for both.
+- **The grade is capped by the trainer**: +16 % / −10 %, which is what `[difficulty] scale` exists for. A route
+  steeper than that is ridden flattened at the top of the range.
+- **Map tiles are raster, from OpenStreetMap and OpenTopoMap, with a disk cache.** PMTiles — one regional file,
+  offline, no key — is not built; OSM's tile policy forbids the bulk download that offline use would need.
+- **Measured against one device and one firmware:** KICKR CORE 2 fw 3.0.23, Zwift Click v2 fw 1.1.0, H6M chest
+  strap fw V5.0.18, on Linux/KDE Wayland. Other trainers that speak FTMS should work; they have not been tried.
+  On macOS the radio has done a scan and a connect and nothing more; on Windows it has done that once, on the
+  0.12.0 installer.
+- **Strava is written to, never read from.** The upload asks for `activity:write` and nothing else, so the app
+  cannot know what is already on the account — it goes by the upload's own answer and by what it noted locally.
+- **Not built, and deliberately:** a workout **editor** (the app rides an `.erg` and does not write one), a FIT
+  encoder, the KICKR CLIMB, the Wikipedia points of interest, the emoji panel, and a second language (the app,
+  its code and this file are English).
+
 ## [0.14.0] - 2026-11-18
 
 ### Added

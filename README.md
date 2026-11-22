@@ -28,12 +28,13 @@ code and only need a build/test pass.
 
 ## Status
 
-**0.14.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
+**0.15.0** — the ride path (M1–M3), the M4 surface and the **hardware side** are in: the recorder with its
 summary and end screen, the history list, the best-time comparison with the reference
 marker on the map, the home screen (route library, import, the surface **and the view**
-the ride is watched in, **training profiles** — virtual sessions that need no shifting —
-and a settings page for the constants), the four views (**Map**, **Distance**, **Arcade**
-and **Glider**), the **compact HUD** for laying over a video, and the devices themselves:
+the ride is watched in, **training profiles** — virtual sessions that need no shifting — and
+**workouts** (`.erg` files from a training platform, ridden to a power target instead of a slope),
+and a settings page for the constants), the five views (**Map**, **Distance**, **Arcade**,
+**Glider** and **Graph**), the **compact HUD** for laying over a video, and the devices themselves:
 a **Connect** button that wakes the trainer, the strap and the shifter when the rider says so
 (picking a route does not), one **handlebar media remote** read out of the kernel as a
 second shifter, a **Bluetooth devices** list that assigns a device to a job by its address
@@ -73,7 +74,12 @@ rides through. **0.14.0 is the round the settings page asked for**: its ten grou
 left with one group's form beside them, the group's name is the heading over its options, and the way out of
 every page moved to the left end of its foot — the home screen, both pickers, the ride list, the editor and
 the end screen all read the way out first and what the page itself does at the right; the route editor also
-asks before it drops a changed draft. What the app does *not* do — the shifting line included — is listed
+asks before it drops a changed draft. **0.15.0 is the round of the prescriptions**: an `.erg` workout is a ride
+of its own — the trainer is asked to hold a **power target** instead of a slope, the prescription is drawn over
+the ride's own watts in the new **graph** view, and a workout is a list of its own with the prescription as its
+picture; six workouts written in percent of FTP come with the app, and a workout ride keeps the prescription it
+was ridden to in its own files, so picking that row out of the archive rides that workout again. What the app
+does *not* do — the shifting line included — is listed
 under *Known limitations* in [CHANGELOG.md](CHANGELOG.md#known-limitations), in the newest release's section.
 
 The project is assembled from three proven prototypes:
