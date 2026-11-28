@@ -65,10 +65,20 @@ uploaded anywhere by itself — the Strava upload happens when you press *Upload
 the list, it asks first, and the confirmation names the ride it is about. Until then the app
 has not asked Strava for anything.
 
+A ride you **do not keep** ("Discard" at the end) leaves its journal behind in `rides/`: the
+samples are written from the moment the ride starts, and nothing is lost silently. Such a
+journal belongs to no ride in the list, so it is tidied away once it is older than
+`[record] keep_orphan_journals_days` (30 days by default; `0` keeps them forever) — the app
+says so in one line when it starts and removes any. A ride that is running right now is never
+touched: its journal is seconds old, and its sidecar only appears at the end.
+
 ## Modes without a window
 
 `cargo run -- --check route.gpx` prints a route's profile, climbs and distance bins;
-`--history` lists what earlier rides wrote; `--card <ride>` draws the picture of one of them
+`--history` lists what earlier rides wrote; `--recompute` works every archived ride out
+again from its journal — the journal is the ride, and the TCX and sidecar next to it are
+derived from it, so a change in how they are written can be applied to rides already on
+disk; `--card <ride>` draws the picture of one of them
 (see [A ride's card](card.md)); `--simulate` / `--replay` write a ride without a
 window; `--mqtt` prints what the app would publish to a broker. They exist so that the
 app can be checked without a trainer and without getting on the bike — and so can you.

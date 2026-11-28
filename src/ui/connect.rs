@@ -169,13 +169,19 @@ impl Connect {
     ///
     /// The rows are a *memory* of this attempt — a tick that stayed from the last one would claim a
     /// device is in while the new attempt has not heard from it at all.
-    pub fn restart(&mut self) {
+    ///
+    /// `ready` is whether the session this column is now pointed at has **already** been through the
+    /// handshake. A fresh attempt passes `false` and starts from an empty column; a connection that was
+    /// handed back after a ride passes `true`, because that connection did not change — and without it
+    /// the app announced "trainer ready - the ride can start" a second time the moment a ride ended
+    /// ([`crate::ui::start::StartScreen::adopt_hardware`]).
+    pub fn restart(&mut self, ready: bool) {
         for step in &mut self.steps {
             step.done = None;
             step.lost = false;
             step.name = None;
         }
-        self.ready_at = None;
+        self.ready_at = ready.then(Instant::now);
         self.note = None;
     }
 
@@ -267,7 +273,9 @@ impl Connect {
     /// column cannot go on showing a connection that is not there any more — and a ride cannot be started
     /// on a session that is already over ("trotzdem gestartet ... keine Fahrt möglich").
     fn end(&mut self, reason: String) {
-        self.restart();
+        // A connection that is over is not ready: whatever the column showed, the next attempt starts
+        // from an empty one.
+        self.restart(false);
         self.note = Some(format!("connection ended: {reason}"));
         self.ended = Some(reason);
     }
@@ -660,12 +668,42 @@ mod tests {
         );
 
         // A fresh attempt clears the cross and the name with it.
-        connect.restart();
+        connect.restart(false);
         assert_eq!(connect.devices(), (None, None, None));
         assert!(
             !connect.labels()[0].contains("KICKR"),
             "a restarted row is waiting, not remembering: {:?}",
             connect.labels()
+        );
+    }
+
+    /// A connection handed back after a ride is the **same** connection: its rows are filled in again
+    /// from the session, and it must not be announced a second time. It was, until `restart` learned
+    /// the difference — the log read "trainer ready - the ride can start" right under the finished
+    /// ride's summary.
+    #[test]
+    fn a_restart_can_keep_a_handshake_that_is_still_there() {
+        let mut connect = Connect::new(None, None);
+        connect.joined(0, "KICKR CORE 3684");
+        connect.mark(0);
+        // What `poll` does the moment the session comes through the handshake.
+        connect.ready_at = Some(Instant::now());
+
+        connect.restart(true);
+        assert!(
+            connect.ready_at.is_some(),
+            "the connection did not change, so its announcement stands"
+        );
+        assert_eq!(
+            connect.devices().0,
+            None,
+            "but the rows wait to be filled in"
+        );
+
+        connect.restart(false);
+        assert!(
+            connect.ready_at.is_none(),
+            "a fresh attempt is announced when it is ready, not before"
         );
     }
 }

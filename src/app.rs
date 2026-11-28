@@ -2476,14 +2476,17 @@ impl RustbikeApp {
         let Some(recorder) = self.recorder.take() else {
             return;
         };
-        let samples = recorder.samples().len();
         let journal = recorder.journal_path().to_path_buf();
         match recorder.finalize() {
             Ok(done) => {
                 let units = Units::from_name(&self.config.ui.units);
+                // The count is the **summary's**, not the journal's line count: a
+                // paused minute at the start writes a line every second, and
+                // "1270 samples in 20:00" was the log contradicting itself.
                 self.note(format!(
-                    "ride written: {} ({samples} samples, {} in {})",
+                    "ride written: {} ({} samples, {} in {})",
                     done.tcx.display(),
+                    done.meta.summary.samples,
                     units.format_distance(done.meta.distance_m),
                     Units::format_duration(done.meta.duration_s)
                 ));

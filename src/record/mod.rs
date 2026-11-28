@@ -14,7 +14,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Ride as RideConfig;
@@ -213,6 +213,13 @@ pub fn route_id(profile: &ElevationProfile) -> String {
 /// chest strap must not have its power average dragged down by a heart rate of
 /// zero, and an interval at 300 W must not be averaged away by coasting. Maxima
 /// come from the same subset, so "max 0 W" can never mean "no power reported".
+///
+/// A **paused** sample is not part of the ride at all. Standing at the start line
+/// with nobody on the pedals writes a zero every second, and those zeros are not a
+/// ride that was ridden gently: counted, they turned a real 152 W into "avg 143 W"
+/// (and an older ride's 151 W into 136 W). Paused samples are therefore left out of
+/// the averages, the maxima and the count — and out of the TCX
+/// ([`crate::record::tcx`]), so that the file Strava gets says the same thing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct RideSummary {
     pub samples: usize,
@@ -231,11 +238,10 @@ pub struct RideSummary {
 
 impl RideSummary {
     /// Fold the recorded samples into the summary.
+    ///
+    /// Paused samples are skipped: see the note on the struct.
     pub fn from_samples(samples: &[Sample]) -> Self {
-        let mut summary = Self {
-            samples: samples.len(),
-            ..Self::default()
-        };
+        let mut summary = Self::default();
         let mut power_sum = 0.0;
         let mut power_count = 0usize;
         let mut cadence_sum = 0.0;
@@ -243,7 +249,8 @@ impl RideSummary {
         let mut hr_sum = 0.0;
         let mut hr_count = 0usize;
         let mut previous: Option<&Sample> = None;
-        for sample in samples {
+        for sample in samples.iter().filter(|sample| !sample.paused) {
+            summary.samples += 1;
             if let Some(power) = sample.power_w {
                 power_sum += power as f64;
                 power_count += 1;
@@ -386,6 +393,101 @@ pub fn read_journal(path: &Path) -> Result<Vec<Sample>> {
         samples.push(sample);
     }
     Ok(samples)
+}
+
+/// What re-deriving a ride from its journal changed.
+#[derive(Debug)]
+pub struct Rewritten {
+    /// The ride's stem (`ride-1795893187`), for the log.
+    pub stem: String,
+    /// The sidecar as it now stands.
+    pub meta: RideMeta,
+    /// The summary as it stood before, for the report.
+    pub before: RideSummary,
+    /// Whether the TCX was written again — `false` means it already said this.
+    pub tcx_written: bool,
+    /// The same for the sidecar.
+    pub sidecar_written: bool,
+}
+
+impl Rewritten {
+    /// Whether anything was written at all: a ride that already agrees with its
+    /// journal is left alone, file and timestamp.
+    pub fn changed(&self) -> bool {
+        self.tcx_written || self.sidecar_written
+    }
+}
+
+/// Work a finished ride out again from its journal, and write the TCX and the
+/// sidecar over themselves when they no longer say what the samples say.
+///
+/// The journal **is** the ride: the two files next to it are derived from it
+/// ([`Recorder::finalize`]), so a change in how they are derived — the paused
+/// samples that used to drag a 152 W ride down to "avg 143 W", say — can be
+/// applied to the archive from what is still on disk. What is a **measurement**
+/// is worked out again (distance, duration, the summary, the bin splits); what was
+/// a decision is kept as it was, because it cannot be derived: the route and its
+/// name, the difficulty, the workout prescription, the Strava marker, the record
+/// flags.
+///
+/// Two guards, both about not losing a ride to a tidy-up: a journal that is not
+/// there or holds no samples is an **error**, not an empty ride — a sidecar whose
+/// samples are gone is worth more than a sidecar that says 0 km — and a file that
+/// already says the right thing is not rewritten, so the timestamps of an
+/// untouched archive stay as they were.
+pub fn rewrite_from_journal(journal: &Path, meta: &RideMeta) -> Result<Rewritten> {
+    let samples = read_journal(journal)?;
+    if samples.is_empty() {
+        bail!(
+            "{} holds no samples - nothing to re-derive this ride from",
+            journal.display()
+        );
+    }
+    let mut meta = meta.clone();
+    if let Some(last) = samples.last() {
+        meta.distance_m = last.distance_m;
+        meta.duration_s = last.elapsed_s;
+    }
+    // The raster the ride was written with, not the one the config names today:
+    // the bin splits are compared across rides, and a ride cannot change its
+    // raster afterwards.
+    meta.bins = BinSplits::from_samples(&samples, meta.total_distance_m, meta.bins.size_m);
+    let before = meta.summary.clone();
+    meta.summary = RideSummary::from_samples(&samples);
+
+    let stem = journal
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .with_context(|| format!("not a ride journal: {}", journal.display()))?
+        .to_string();
+    let dir = journal.parent().unwrap_or(Path::new("."));
+
+    let tcx_path = dir.join(format!("{stem}.tcx"));
+    let tcx_text = tcx::write(&samples, &meta);
+    let tcx_written = write_if_changed(&tcx_path, tcx_text.as_bytes())?;
+
+    let sidecar_path = dir.join(format!("{stem}.meta.json"));
+    let json = serde_json::to_string_pretty(&meta).context("serialising the sidecar")?;
+    let sidecar_written = write_if_changed(&sidecar_path, json.as_bytes())?;
+
+    Ok(Rewritten {
+        stem,
+        meta,
+        before,
+        tcx_written,
+        sidecar_written,
+    })
+}
+
+/// Write `bytes` to `path` unless the file already holds exactly them. Returns
+/// whether it wrote — the answer a report needs, and the reason an unchanged ride
+/// keeps its timestamp.
+fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<bool> {
+    if std::fs::read(path).is_ok_and(|current| current == bytes) {
+        return Ok(false);
+    }
+    std::fs::write(path, bytes).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(true)
 }
 
 /// Copy a finished ride — the TCX and its sidecar — into `dir`, and report where
@@ -604,5 +706,153 @@ mod tests {
         assert_eq!(empty.samples, 0);
         assert_eq!(empty.avg_power_w, None);
         assert_eq!(empty.ascent_m, 0.0);
+    }
+
+    /// Waiting at the start line is not riding. A paused sample carries a 0 W and a
+    /// resting heart rate, and counting them turned a real 152 W ride into "avg
+    /// 143 W" — and an older one's 151 W into 136 W.
+    #[test]
+    fn a_summary_leaves_the_pause_out() {
+        let mut samples = vec![
+            sample(0.0, Some(0), 0.0, Some(80)),
+            sample(0.0, Some(0), 0.0, Some(82)),
+            sample(10.0, Some(150), 0.0, Some(130)),
+            sample(20.0, Some(150), 0.0, Some(132)),
+        ];
+        for sample in samples.iter_mut().take(2) {
+            sample.paused = true;
+        }
+        let summary = RideSummary::from_samples(&samples);
+        assert_eq!(
+            summary.samples, 2,
+            "the waiting seconds are not samples of a ride"
+        );
+        assert_eq!(
+            summary.avg_power_w,
+            Some(150.0),
+            "the zeros are not pedalling"
+        );
+        assert_eq!(summary.avg_heart_rate_bpm, Some(131.0));
+        assert_eq!(summary.max_heart_rate_bpm, Some(132));
+    }
+
+    /// A ride written before the pause was understood is brought up to date from its
+    /// journal: the **measurements** are worked out again, and what was a decision —
+    /// the route, the difficulty, the Strava marker — survives untouched. Run twice,
+    /// the second run writes nothing: an archive that already agrees with its
+    /// journals keeps its timestamps.
+    #[test]
+    fn a_ride_is_derived_again_from_its_journal() {
+        let dir = std::env::temp_dir().join("rustbike-recompute");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let journal = dir.join("ride-1700000000.jsonl");
+
+        // A minute of standing at the start line, then two minutes at 200 W.
+        let mut samples = Vec::new();
+        for second in 0..60 {
+            let mut waiting = sample(0.0, Some(0), 0.0, Some(80));
+            waiting.wall_s = second as f64;
+            waiting.elapsed_s = 0.0;
+            waiting.paused = true;
+            samples.push(waiting);
+        }
+        for second in 0..120 {
+            let mut riding = sample(second as f64 * 10.0, Some(200), 0.0, Some(150));
+            riding.wall_s = 60.0 + second as f64;
+            riding.elapsed_s = second as f64;
+            riding.cadence_rpm = Some(90.0);
+            samples.push(riding);
+        }
+        let mut text = String::new();
+        for sample in &samples {
+            text.push_str(&serde_json::to_string(sample).unwrap());
+            text.push('\n');
+        }
+        std::fs::write(&journal, text).unwrap();
+
+        // The sidecar as the old writer left it: the pause averaged in, and a Strava
+        // marker that nothing in the journal could reproduce.
+        let mut meta = RideMeta::new(
+            "abc123".into(),
+            Some("Vils".into()),
+            1_700_000_000.0,
+            0.5,
+            true,
+            1200.0,
+            100.0,
+        );
+        meta.distance_m = 1190.0;
+        meta.duration_s = 119.0;
+        meta.summary = RideSummary {
+            samples: 180,
+            avg_power_w: Some(133.33),
+            max_power_w: Some(200),
+            avg_cadence_rpm: Some(90.0),
+            avg_heart_rate_bpm: Some(126.67),
+            max_heart_rate_bpm: Some(150),
+            ascent_m: 0.0,
+        };
+        meta.strava = Some(StravaUpload {
+            activity_id: Some(42),
+            uploaded_at_unix: 1_700_000_100.0,
+        });
+
+        let done = rewrite_from_journal(&journal, &meta).expect("the journal is right there");
+        assert!(done.changed(), "the old numbers are not the samples");
+        assert_eq!(done.before.avg_power_w, Some(133.33), "what it said before");
+        assert_eq!(
+            done.meta.summary.avg_power_w,
+            Some(200.0),
+            "200 W is what was ridden"
+        );
+        assert_eq!(done.meta.summary.avg_heart_rate_bpm, Some(150.0));
+        assert_eq!(
+            done.meta.summary.samples, 120,
+            "the standing minute is not a sample"
+        );
+        assert_eq!(
+            done.meta.duration_s, 119.0,
+            "the ride's clock, from the samples"
+        );
+        assert_eq!(done.meta.distance_m, 1190.0);
+        assert_eq!(
+            done.meta.route_id, "abc123",
+            "a decision, not a measurement"
+        );
+        assert_eq!(done.meta.route_name.as_deref(), Some("Vils"));
+        assert_eq!(done.meta.difficulty, 0.5);
+        assert_eq!(
+            done.meta.strava.as_ref().and_then(|up| up.activity_id),
+            Some(42),
+            "the ride is still on Strava"
+        );
+
+        // What landed on disk: the sidecar carries the new numbers, the TCX carries
+        // the riding trackpoints and the ridden time.
+        let sidecar: RideMeta = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("ride-1700000000.meta.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(sidecar.summary.avg_power_w, Some(200.0));
+        let tcx = std::fs::read_to_string(dir.join("ride-1700000000.tcx")).unwrap();
+        assert_eq!(tcx.matches("<Trackpoint>").count(), 120);
+        assert!(
+            tcx.contains("<TotalTimeSeconds>119</TotalTimeSeconds>"),
+            "{tcx}"
+        );
+
+        // Second run: nothing to say, nothing written.
+        let again = rewrite_from_journal(&journal, &sidecar).expect("again");
+        assert!(
+            !again.changed(),
+            "a ride that agrees with its journal is left alone"
+        );
+        assert_eq!(again.meta.summary.avg_power_w, Some(200.0));
+
+        // And a journal with no samples is refused rather than turned into an empty ride.
+        let empty = dir.join("ride-1700000001.jsonl");
+        std::fs::write(&empty, "\n").unwrap();
+        assert!(rewrite_from_journal(&empty, &sidecar).is_err());
     }
 }

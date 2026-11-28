@@ -17,6 +17,8 @@ pub struct Args {
     pub check: bool,
     /// `--history`: list the recorded rides and exit.
     pub history: bool,
+    /// `--recompute`: work every archived ride out again from its journal and exit.
+    pub recompute: bool,
     /// `--mqtt`: print what would be published over MQTT and exit (no broker).
     pub mqtt: bool,
     /// `--card <RIDE>`: draw the card of an archived ride and exit. The ride may be named by its stem or by
@@ -84,6 +86,7 @@ impl Args {
             match arg.as_str() {
                 "--check" => out.check = true,
                 "--history" => out.history = true,
+                "--recompute" => out.recompute = true,
                 "--mqtt" => out.mqtt = true,
                 "--card" => {
                     out.card = Some(PathBuf::from(
@@ -238,6 +241,7 @@ pub fn help() -> String {
          OPTIONS:\n\
          \x20   --check              load the route and print a headless summary\n\
          \x20   --history            list the recorded rides and exit\n\
+         \x20   --recompute          write every archived ride again from its journal and exit\n\
          \x20   --mqtt               print the MQTT conversation (discovery + state) and exit\n\
          \x20   --card <RIDE>        draw the card of an archived ride (its stem or any of its files) and exit\n\
          \x20   --probe              scan and connect the trainer, send a slope, print telemetry\n\
@@ -281,6 +285,16 @@ mod tests {
         let a = parse(&["--check", "route.gpx"]).unwrap();
         assert!(a.check);
         assert_eq!(a.file, Some(PathBuf::from("route.gpx")));
+    }
+
+    /// `--recompute` is the headless sibling of `--history`: it needs the ride
+    /// directory and no route, so it has to parse on its own.
+    #[test]
+    fn parses_the_recompute_flag_without_a_route() {
+        let a = parse(&["--recompute"]).unwrap();
+        assert!(a.recompute);
+        assert!(!a.history);
+        assert_eq!(a.file, None);
     }
 
     #[test]

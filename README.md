@@ -155,6 +155,7 @@ cargo run -- --probe --grade 3 --gear 8  # headless: connect the trainer, ride, 
 cargo run -- --simulate route.gpx        # headless: write a TCX without hardware
 cargo run -- --check route.gpx           # headless: route summary only
 cargo run -- --history                   # headless: list the recorded rides
+cargo run -- --recompute                 # headless: write every ride again from its journal
 cargo run -- --card ride-1794074007      # headless: draw that ride's card (PNG, export folder)
 cargo run -- --no-ble --speed 60 route.gpx   # the ride view, no Bluetooth, driving itself
 cargo run -- --overlay route.gpx             # the ride opens as a small transparent HUD
@@ -289,7 +290,11 @@ ride that is written out says where it went ("Ride saved", with the file), or wh
 A ride that is over asks whether it should be **kept** ("save ride?", with the distance and the time it is
 about). *OK* writes the TCX and its sidecar, as the finish line would, and the box then says where they went.
 *Discard* writes neither: the journal that was being written as the ride happened stays on disk, and that is
-all that is left of it — which is why a ride ended by hand for a test does not end up in the history.
+all that is left of it — which is why a ride ended by hand for a test does not end up in the history. That
+journal belongs to no listed ride and cannot become one again (the route was never written down), so the app
+removes such leftovers at start-up once they are older than `[record] keep_orphan_journals_days` (30 days by
+default, `0` keeps them) — one line says how many went. A ride that is running right now is never a candidate:
+its journal is seconds old.
 
 A ride deliberately does **not** announce itself: "Ride running" was reported as noise, because whether now
 is the time was already answered on the page the route was picked on. And a box that is up during a ride
@@ -512,6 +517,20 @@ route id and the 100 m distance-bin splits — the two things a TCX has no field
 for, and which cannot be re-derived from a file written without them. A window
 closed in the middle of a ride writes out what was ridden, so a ride that is
 stopped early is kept too.
+
+A ride that was **paused** is not a ride that was ridden slowly. The paused
+seconds — standing at the start line, a break in the middle — stay in the journal
+(that is what it is for), but they are left out of the summary and out of the
+TCX, so neither the end screen nor Strava averages a minute of standing still
+into the watts, and the lap's time is the time that was ridden. Counted, those
+zeros turned a real 152 W ride into "avg 143 W".
+
+Because the journal is the ride and the other two files are derived from it,
+`--recompute` works every archived ride out again from its samples and writes back
+what no longer agrees — that is how the rides recorded before the line above was
+true were brought up to date. A ride whose files already say what its samples say
+is left alone, timestamps included, and a ride whose journal is gone is reported
+rather than blanked.
 
 While a ride is running the app asks the desktop to hold its idle timer, so the
 screen does not go black in the middle of one (measured on KDE with a 5-minute

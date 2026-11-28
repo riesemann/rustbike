@@ -22,7 +22,7 @@ Two rules the file follows:
 | `[trainer]` | the name the app looks for when it scans for the trainer |
 | `[trainer.sim]` | what the trainer's own simulation gets: wind and its own Crr |
 | `[heartrate]` | the name the app looks for when it scans for the strap |
-| `[record]` | `record_gps` — whether the ride file carries positions (off if you would rather not have where you were on disk) |
+| `[record]` | `record_gps` — whether the ride file carries positions (off if you would rather not have where you were on disk) — and `keep_orphan_journals_days`, how long the journal of a ride that was **never saved** is kept before it is deleted at start-up (`0` = keep them forever; see [Getting started](getting-started.md)) |
 | `[ui]` | units, text size (`text_scale`), the view a ride is shown in (`view`), the side column's width, `keep_awake`, and the compact HUD's size, transparency and click-through |
 | `[paths]` | see below |
 | `[strava]` | uploading a ride to Strava — see below |

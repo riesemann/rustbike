@@ -621,8 +621,11 @@ impl StartScreen {
         }
         if let Some(connect) = self.connect.as_mut() {
             // The rows are the *result* of a connection: this one is still standing, so it is filled in
-            // rather than left as the empty rings of an attempt that has not started.
-            connect.restart();
+            // rather than left as the empty rings of an attempt that has not started — and whether it is
+            // **ready** is the session's answer, not this column's memory of the last attempt: a ride
+            // handed back a connection that is through the handshake, and the app must not announce
+            // "trainer ready - the ride can start" a second time for it.
+            connect.restart(self.session.as_ref().is_some_and(Session::is_ready));
             connect.set_devices(devices);
             // The handlebar remote is not a BLE device and is therefore not in `devices` (that triple is
             // the session's): its row comes from the reader, which is handed back with the session — and
@@ -693,7 +696,8 @@ impl StartScreen {
             return;
         }
         if let Some(connect) = self.connect.as_mut() {
-            connect.restart();
+            // A fresh attempt: nothing of the last one is kept, the ready banner included.
+            connect.restart(false);
         }
         self.connect_now();
     }

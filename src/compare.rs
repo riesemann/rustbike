@@ -232,6 +232,7 @@ mod tests {
             meta,
             tcx: "ride.tcx".into(),
             sidecar: "ride.meta.json".into(),
+            journal: "ride.jsonl".into(),
         }
     }
 

@@ -16,6 +16,11 @@ The file's own `Sport="Biking"` would otherwise become a plain outdoor ride — 
 session that was ridden on a trainer. The type is one value, so it cannot be `VirtualRide` *and* `GravelRide`
 at once: the surface (gravel, MTB) is what the activity's **name** carries.
 
+**And it carries what was ridden.** The paused seconds of a ride — standing at the start line, a break in the
+middle — stay in the journal and are left out of the file, so a Strava average is not diluted by a minute of
+0 W: the track begins where the pedals turned, and the lap's time is the time that was ridden (see the
+recording section of the [README](../README.md)).
+
 **One honest caveat about that field.** Strava documents `sport_type` on the page *How to Upload an Activity* —
 "Overrides type detected from file" — while the **reference** page for the same endpoint lists the parameters
 without it. The two pages of Strava's own documentation disagree, so whether the live endpoint honours it is

@@ -25,6 +25,10 @@ pub struct RideEntry {
     /// best-time comparison do.
     pub tcx: PathBuf,
     pub sidecar: PathBuf,
+    /// The raw samples it was written from. Three files are one ride, and the
+    /// journal is the one that is not derived from anything — [`crate::record::rewrite_from_journal`]
+    /// re-derives the other two from it.
+    pub journal: PathBuf,
 }
 
 /// What the history directory held.
@@ -71,10 +75,13 @@ pub fn list_rides(dir: &Path) -> Result<History> {
         match read_sidecar(&path) {
             Ok(meta) => {
                 let stem = &name[..name.len() - ".meta.json".len()];
+                let tcx = dir.join(format!("{stem}.tcx"));
+                let journal = dir.join(format!("{stem}.jsonl"));
                 history.rides.push(RideEntry {
                     meta,
-                    tcx: dir.join(format!("{stem}.tcx")),
+                    tcx,
                     sidecar: path,
+                    journal,
                 });
             }
             Err(err) => history.unreadable.push(format!("{name}: {err:#}")),
@@ -84,6 +91,90 @@ pub fn list_rides(dir: &Path) -> Result<History> {
         .rides
         .sort_by(|a, b| b.meta.started_at_unix.total_cmp(&a.meta.started_at_unix));
     Ok(history)
+}
+
+/// What tidying the ride directory removed.
+#[derive(Debug, Default)]
+pub struct Pruned {
+    /// The journals that are gone, oldest name first.
+    pub removed: Vec<PathBuf>,
+    /// How many bytes they held, for the line that reports it.
+    pub bytes: u64,
+}
+
+impl Pruned {
+    pub fn is_empty(&self) -> bool {
+        self.removed.is_empty()
+    }
+}
+
+/// Delete the journals that belong to no ride: a `.jsonl` without a `.meta.json` next to it,
+/// older than `keep_days` days.
+///
+/// A ride that is **not saved** leaves its journal behind — the raw samples are on disk from the
+/// moment it started, and that is deliberate: nothing is lost silently. But such a journal is the
+/// one thing in `rides/` that nothing refers to. The sidecar is the archive's index
+/// ([`list_rides`]), so a journal without one belongs to no listed ride, is offered nowhere, and
+/// cannot be turned into a ride again either — the route it was ridden on was never written down
+/// anywhere. Left alone they collect for good: 116 of them, 3 MB, before this existed.
+///
+/// `keep_days` of `0` means keep everything, and that is the switch the config exposes
+/// (`[record] keep_orphan_journals_days`). The age is read from the file's own timestamp, which is
+/// what makes this safe to run at any moment: a ride that is **being ridden** right now has a journal
+/// seconds old (its sidecar does not exist until the end), so it is never old enough to be a
+/// candidate — and a ride that was ended by a crash keeps its samples for the whole grace period
+/// first.
+///
+/// A directory that cannot be read is not an error: a fresh installation has no ride directory at
+/// all, and that is not a fault worth stopping a start-up for.
+pub fn prune_orphan_journals(dir: &Path, keep_days: u32) -> Result<Pruned> {
+    let mut pruned = Pruned::default();
+    if keep_days == 0 {
+        return Ok(pruned);
+    }
+    let cutoff = std::time::SystemTime::now()
+        - std::time::Duration::from_secs(u64::from(keep_days) * 86_400);
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(pruned),
+        Err(err) => {
+            return Err(err)
+                .with_context(|| format!("cannot read the ride directory {}", dir.display()));
+        }
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(stem) = name.strip_suffix(".jsonl") else {
+            continue;
+        };
+        // The sidecar is the index entry; while it is there, the journal is a ride.
+        if dir.join(format!("{stem}.meta.json")).exists() {
+            continue;
+        }
+        let metadata = entry.metadata().ok();
+        let old = metadata
+            .as_ref()
+            .and_then(|meta| meta.modified().ok())
+            .is_some_and(|modified| modified < cutoff);
+        if !old {
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                pruned.bytes += metadata.map(|meta| meta.len()).unwrap_or(0);
+                pruned.removed.push(path);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(err).with_context(|| format!("cannot delete {}", path.display()));
+            }
+        }
+    }
+    pruned.removed.sort();
+    Ok(pruned)
 }
 
 fn read_sidecar(path: &Path) -> Result<RideMeta> {
@@ -320,6 +411,62 @@ mod tests {
             "a file that is not a ride's record is not a ride"
         );
         assert!(keep.exists(), "and nothing was deleted while refusing");
+    }
+
+    /// A journal of a ride that was never saved belongs to no ride: it is the one file in `rides/`
+    /// that nothing refers to, so it goes once it is older than the grace period — and only then. A
+    /// ride that is being ridden right now has a journal seconds old, which is why this can run at
+    /// any moment.
+    #[test]
+    fn orphan_journals_go_once_they_are_old_enough() {
+        let dir = scratch("orphans");
+        // A saved ride: its journal is a ride, and stays.
+        sidecar(&dir, "ride-100", 1_700_000_100.0, 1000.0);
+        std::fs::write(dir.join("ride-100.jsonl"), "{}\n").unwrap();
+        // Two rides nobody kept: one from long ago, one from a minute ago.
+        let old = dir.join("ride-200.jsonl");
+        let fresh = dir.join("ride-300.jsonl");
+        std::fs::write(&old, "{}\n").unwrap();
+        std::fs::write(&fresh, "{}\n").unwrap();
+        age_days(&old, 40);
+
+        let pruned = prune_orphan_journals(&dir, 30).expect("tidy up");
+        assert_eq!(pruned.removed, vec![old.clone()], "the old orphan is gone");
+        assert_eq!(pruned.bytes, 3, "and the line can say how much that was");
+        assert!(!old.exists());
+        assert!(
+            fresh.exists(),
+            "a minute-old journal is a ride that may still be saved"
+        );
+        assert!(
+            dir.join("ride-100.jsonl").exists(),
+            "a saved ride keeps its journal, however old"
+        );
+
+        // `0` days keeps everything — the switch to leave the archive alone.
+        age_days(&fresh, 40);
+        assert!(
+            prune_orphan_journals(&dir, 0).expect("keep").is_empty(),
+            "0 means keep"
+        );
+        assert!(fresh.exists());
+        // And a directory that is not there is a fresh installation, not a fault.
+        assert!(
+            prune_orphan_journals(&dir.join("nope"), 30)
+                .expect("no directory")
+                .is_empty()
+        );
+    }
+
+    /// Backdate a file, so a test does not have to wait a month.
+    fn age_days(path: &Path, days: u64) {
+        let when = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("open to backdate")
+            .set_modified(when)
+            .expect("backdate it");
     }
 
     /// Marking a ride as uploaded writes the fact into the file the list is built from — and leaves every

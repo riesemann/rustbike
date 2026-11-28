@@ -69,6 +69,15 @@ fn run() -> Result<()> {
         return print_history(&config, units);
     }
 
+    // `--recompute` works the archive out again from the journals. The journal is the
+    // ride and the two files next to it are derived from it, so a change in how they
+    // are derived can be applied to the rides already on disk — the paused samples
+    // that used to be averaged in, say. A file that already says the right thing is
+    // left alone, timestamp included.
+    if args.recompute {
+        return recompute_rides(&config);
+    }
+
     // `--mqtt` needs no route either: it prints the conversation the app would have
     // with a broker — every discovery message and two example states — and exits.
     if args.mqtt {
@@ -162,6 +171,27 @@ fn run() -> Result<()> {
 /// Open the eframe window — on a route given on the command line, or on the start
 /// screen where one is chosen.
 fn run_gui(config: Config, options: rustbike::app::Options) -> Result<()> {
+    // The journals of rides that were never saved belong to no ride and are offered nowhere, so they
+    // are tidied up here — once, at start-up, before the window is even built. A ride that is running
+    // right now has a journal seconds old and is therefore never a candidate (see
+    // [`rustbike::history::prune_orphan_journals`]); `[record] keep_orphan_journals_days = 0` keeps
+    // them all. A directory that cannot be tidied is said and then ignored: it is not worth a window
+    // that refuses to open.
+    let rides_dir = config.data_dir().join("rides");
+    match rustbike::history::prune_orphan_journals(
+        &rides_dir,
+        config.record.keep_orphan_journals_days,
+    ) {
+        Ok(pruned) if !pruned.is_empty() => println!(
+            "removed {} journal(s) of rides that were not saved ({:.1} MB) - kept for {} day(s), see [record] keep_orphan_journals_days",
+            pruned.removed.len(),
+            pruned.bytes as f64 / 1_048_576.0,
+            config.record.keep_orphan_journals_days
+        ),
+        Ok(_) => {}
+        Err(err) => eprintln!("warning: cannot tidy {}: {err:#}", rides_dir.display()),
+    }
+
     // The window is created transparency-capable either way: on Wayland a surface's alpha
     // mode is decided when the surface is made, not later, so the compact HUD (which is
     // transparent) has to be planned for at creation. In the full view the app paints an
@@ -335,6 +365,81 @@ fn print_history(config: &Config, units: Units) -> Result<()> {
         println!("  unreadable: {broken}");
     }
     Ok(())
+}
+
+/// Re-derive every ride in the archive from its journal, and say what changed.
+///
+/// The counterpart of [`print_history`]: that one reads the sidecars, this one works
+/// them out again from the samples and writes back what no longer agrees — which is
+/// the only way a ride that was already written can be brought up to date when the
+/// way it is written changes. One bad ride does not stop the others: it is reported
+/// and the run carries on, because an archive of fifteen good rides is not worth
+/// losing to a sixteenth that cannot be read.
+fn recompute_rides(config: &Config) -> Result<()> {
+    let dir = config.data_dir().join("rides");
+    let history = history::list_rides(&dir)?;
+    if history.rides.is_empty() {
+        println!("no rides in {}", dir.display());
+        return Ok(());
+    }
+    println!("{} ride(s) in {}", history.rides.len(), dir.display());
+    let mut rewritten = 0;
+    for ride in &history.rides {
+        let stem = ride
+            .journal
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("<ride>");
+        match record::rewrite_from_journal(&ride.journal, &ride.meta) {
+            Ok(done) if done.changed() => {
+                rewritten += 1;
+                println!("  {stem}  {}", recompute_diff(&done));
+            }
+            Ok(_) => {}
+            Err(err) => println!("  {stem}  left as it is: {err:#}"),
+        }
+    }
+    if rewritten == history.rides.len() {
+        println!("all {} ride(s) written again", history.rides.len());
+    } else {
+        println!(
+            "{rewritten} of {} ride(s) written again; the rest already agreed with their journals",
+            history.rides.len()
+        );
+    }
+    for broken in &history.unreadable {
+        println!("  unreadable: {broken}");
+    }
+    Ok(())
+}
+
+/// The one line under a ride `--recompute` rewrote: the numbers that moved, and
+/// nothing else. A ride whose file was rewritten without a number changing (a
+/// timestamp axis, say) says so rather than printing an empty line.
+fn recompute_diff(done: &record::Rewritten) -> String {
+    let (before, after) = (&done.before, &done.meta.summary);
+    let mut parts = Vec::new();
+    match (before.avg_power_w, after.avg_power_w) {
+        (Some(old), Some(new)) if (old - new).abs() >= 0.05 => {
+            parts.push(format!("avg {old:.0} -> {new:.0} W"))
+        }
+        (None, Some(new)) => parts.push(format!("avg -> {new:.0} W")),
+        _ => {}
+    }
+    match (before.avg_heart_rate_bpm, after.avg_heart_rate_bpm) {
+        (Some(old), Some(new)) if (old - new).abs() >= 0.05 => {
+            parts.push(format!("avg {old:.0} -> {new:.0} bpm"))
+        }
+        (None, Some(new)) => parts.push(format!("avg -> {new:.0} bpm")),
+        _ => {}
+    }
+    if before.samples != after.samples {
+        parts.push(format!("{} -> {} samples", before.samples, after.samples));
+    }
+    if parts.is_empty() {
+        parts.push("the file, not the numbers".to_string());
+    }
+    parts.join(", ")
 }
 
 /// Read a JSONL of input frames (one `InputFrame` per line).

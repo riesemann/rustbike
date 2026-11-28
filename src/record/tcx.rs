@@ -14,14 +14,23 @@ use crate::record::RideMeta;
 use crate::ride::Sample;
 
 /// Render the ride as a TCX document.
+///
+/// Paused samples are left out: a rider standing at the start line is not a ride
+/// with 0 W and 0 km/h in it, and a file that carries those zeros makes Strava and
+/// every other reader average them in (a real 152 W ride came out as 143 W). What
+/// the file says and what the sidecar's [`crate::record::RideSummary`] says are the
+/// same numbers, by construction: both skip the same samples.
 pub fn write(samples: &[Sample], meta: &RideMeta) -> String {
     let start = meta.started_at_unix;
-    let total_time = samples.last().map(|s| s.wall_s).unwrap_or(0.0);
-    let hr_avg = average(samples.iter().filter_map(|s| s.heart_rate_bpm));
-    let hr_max = samples.iter().filter_map(|s| s.heart_rate_bpm).max();
-    let cadence_avg = average_f(samples.iter().filter_map(|s| s.cadence_rpm));
+    // The ride's own clock, which stands still while it is paused: this is the
+    // time the rider rode, not the time the file happens to span.
+    let moving: Vec<&Sample> = samples.iter().filter(|sample| !sample.paused).collect();
+    let total_time = moving.last().map(|sample| sample.elapsed_s).unwrap_or(0.0);
+    let hr_avg = average(moving.iter().filter_map(|s| s.heart_rate_bpm));
+    let hr_max = moving.iter().filter_map(|s| s.heart_rate_bpm).max();
+    let cadence_avg = average_f(moving.iter().filter_map(|s| s.cadence_rpm));
 
-    let mut out = String::with_capacity(256 + samples.len() * 256);
+    let mut out = String::with_capacity(256 + moving.len() * 256);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     out.push_str(
         "<TrainingCenterDatabase xmlns=\"http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2\" \
@@ -41,7 +50,7 @@ pub fn write(samples: &[Sample], meta: &RideMeta) -> String {
         "        <DistanceMeters>{:.1}</DistanceMeters>",
         meta.distance_m
     );
-    if let Some(kcal) = calories_kcal(samples) {
+    if let Some(kcal) = calories_kcal(&moving) {
         let _ = writeln!(out, "        <Calories>{kcal}</Calories>");
     }
     if let Some(hr) = hr_avg {
@@ -62,7 +71,7 @@ pub fn write(samples: &[Sample], meta: &RideMeta) -> String {
     }
     out.push_str("        <TriggerMethod>Manual</TriggerMethod>\n");
     out.push_str("        <Track>\n");
-    for sample in samples {
+    for sample in &moving {
         write_trackpoint(&mut out, start, sample);
     }
     out.push_str("        </Track>\n");
@@ -121,13 +130,17 @@ fn rfc3339(unix: f64) -> String {
 
 /// Energy estimate: mechanical kJ from power integrated over time, turned into
 /// food kcal at ~24 % efficiency (the usual approximation). `None` without power.
-fn calories_kcal(samples: &[Sample]) -> Option<u32> {
+///
+/// The step is the **ride's** clock (`elapsed_s`), not the file's: a pause stands
+/// still there, so a break does not get charged at the watts the rider happened to
+/// be pushing before it.
+fn calories_kcal(moving: &[&Sample]) -> Option<u32> {
     let mut kj = 0.0;
     let mut any = false;
-    for pair in samples.windows(2) {
+    for pair in moving.windows(2) {
         if let Some(watts) = pair[0].power_w {
             any = true;
-            let dt = (pair[1].wall_s - pair[0].wall_s).max(0.0);
+            let dt = (pair[1].elapsed_s - pair[0].elapsed_s).max(0.0);
             kj += watts.max(0) as f64 * dt / 1000.0;
         }
     }
@@ -242,5 +255,54 @@ mod tests {
         let tcx = write(&[], &meta());
         assert!(roxmltree::Document::parse(&tcx).is_ok());
         assert!(tcx.contains("<Track>"));
+    }
+
+    /// A rider who waited at the start line is not a rider who rode at 0 W: the wait
+    /// is not in the file, the lap's time is the time he rode, and the averages are
+    /// the riding ones. The sidecar's summary says the same numbers.
+    #[test]
+    fn a_pause_never_reaches_the_file() {
+        let mut samples: Vec<Sample> = Vec::new();
+        for i in 0..=120 {
+            let mut waiting = sample(0);
+            waiting.wall_s = i as f64;
+            waiting.elapsed_s = 0.0;
+            waiting.distance_m = 0.0;
+            waiting.power_w = Some(0);
+            waiting.cadence_rpm = Some(0.0);
+            waiting.heart_rate_bpm = Some(80);
+            waiting.paused = true;
+            samples.push(waiting);
+        }
+        for i in 1..=60 {
+            let mut riding = sample(i);
+            riding.wall_s = 120.0 + i as f64;
+            riding.elapsed_s = i as f64;
+            riding.distance_m = i as f64 * 20.0;
+            samples.push(riding);
+        }
+        let tcx = write(&samples, &meta());
+        let doc = roxmltree::Document::parse(&tcx).expect("the TCX must be well-formed");
+        let trackpoints = doc
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "Trackpoint")
+            .count();
+        assert_eq!(
+            trackpoints, 60,
+            "the waiting two minutes are not trackpoints"
+        );
+        assert!(
+            tcx.contains("<TotalTimeSeconds>60</TotalTimeSeconds>"),
+            "the lap is the time he rode, not the time the file spans: {tcx}"
+        );
+        assert!(
+            tcx.contains("<AverageHeartRateBpm><Value>170</Value>"),
+            "the resting heart rate is not in the average: {tcx}"
+        );
+        assert!(!tcx.contains("<ns3:Watts>0</ns3:Watts>"), "{tcx}");
+        assert!(
+            tcx.contains("<Calories>12</Calories>"),
+            "200 W for 59 s of riding, not for the wait: {tcx}"
+        );
     }
 }

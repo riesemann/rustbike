@@ -204,6 +204,7 @@ impl Config {
              \n\
              [record]\n\
              record_gps = {}   # write the route's real coordinates into the ride\n\
+             keep_orphan_journals_days = {}   # a journal without a sidecar goes after this many days (0 = keep)\n\
              \n\
              [ui]\n\
              theme = \"{}\"\n\
@@ -325,6 +326,7 @@ impl Config {
             d.trainer.sim.crr,
             d.heartrate.name_match,
             d.record.record_gps,
+            d.record.keep_orphan_journals_days,
             d.ui.theme,
             d.ui.color_scheme,
             d.ui.units,
@@ -994,11 +996,25 @@ impl Default for Devices {
 #[serde(default)]
 pub struct Record {
     pub record_gps: bool,
+    /// How long a **journal without a sidecar** is kept, in days. `0` keeps them forever.
+    ///
+    /// A ride that is not saved leaves its journal behind — the raw samples are on disk from the
+    /// moment it started, and the README's promise is that nothing is lost *silently*. Those journals
+    /// are the one thing in `rides/` that nothing else refers to: the sidecar is the archive's index,
+    /// so a journal without one belongs to no listed ride, is offered nowhere, and cannot be turned
+    /// into a ride again (the route it was ridden on was never written down). Left alone they
+    /// accumulate for good — a hundred and sixteen of them had collected before this existed. The age
+    /// is measured from the file's own timestamp, so a ride that is **running** right now (its journal
+    /// is seconds old, its sidecar not written until the end) is never a candidate.
+    pub keep_orphan_journals_days: u32,
 }
 
 impl Default for Record {
     fn default() -> Self {
-        Self { record_gps: true }
+        Self {
+            record_gps: true,
+            keep_orphan_journals_days: 30,
+        }
     }
 }
 
