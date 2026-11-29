@@ -90,6 +90,22 @@ const AXIS_H: f32 = 22.0;
 /// cut off rather than as beginning and ending.
 const PAD_X: f32 = 10.0;
 
+/// The tallest the picture is allowed to grow.
+///
+/// The view is handed whatever the middle of the window has left, and on a tall monitor that is more than a
+/// thousand pixels against about as much width — a plot stretched into a slab, read up a wall instead of
+/// along a line. Past this the picture keeps its height and the pane's spare height is left as **air above
+/// and below it** ([`picture_area`] centres it), so a taller window gives the rider the same graph rather
+/// than a taller one. The width is not capped: the x axis is time, and more of it is more ride.
+const MAX_H: f32 = 620.0;
+
+/// The rectangle the graph is drawn in: the pane's own width, its height no taller than [`MAX_H`], and that
+/// height **centred** in what the pane offers.
+fn picture_area(area: Rect) -> Rect {
+    let height = area.height().min(MAX_H);
+    Rect::from_center_size(area.center(), egui::vec2(area.width(), height))
+}
+
 /// The legend's own pieces: the little line that carries a series' colour, and the gaps between the
 /// entries — a caption has to be read at riding distance, so they are not stingy.
 const SWATCH_W: f32 = 22.0;
@@ -142,7 +158,7 @@ struct Trace {
 
 /// Draw the ride's power, heart rate and cadence over time into the space the view is given.
 pub fn show(ui: &mut egui::Ui, graph: &Graph) {
-    let area = ui.available_rect_before_wrap();
+    let area = picture_area(ui.available_rect_before_wrap());
     let painter = ui.painter_at(area);
 
     let traces = traces(graph.samples);
@@ -779,6 +795,48 @@ mod tests {
             "[COURSE HEADER]\nMINUTES WATTS\n[END COURSE HEADER]\n[COURSE DATA]\n{file}[END COURSE DATA]\n"
         );
         crate::erg::parse(&text, None, None).expect("the test's own workout parses")
+    }
+
+    /// A tall pane does not give a tall graph. Past [`MAX_H`] the picture keeps its height and the pane's
+    /// spare height is left as **air above and below it** — a 1440 px monitor otherwise stretches a plot of
+    /// one-second samples into a slab, read up a wall instead of along a line. A pane under the cap is left
+    /// exactly as it was, so nothing changes on a small window.
+    #[test]
+    fn a_tall_pane_does_not_stretch_the_graph() {
+        let pane = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 1400.0));
+        let area = picture_area(pane);
+        assert_eq!(area.height(), MAX_H, "no taller than the cap");
+        assert_eq!(area.width(), pane.width(), "the width is the pane's own");
+        assert_eq!(
+            area.center(),
+            pane.center(),
+            "centred, so the spare height is split above and below"
+        );
+
+        let short = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 300.0));
+        assert_eq!(
+            picture_area(short),
+            short,
+            "a pane under the cap is handed on untouched"
+        );
+
+        // …and the drawing follows the same rectangle: the heavy average never reaches the air.
+        let output = draw_sized(&swinging(180), None, 1200.0, 1400.0);
+        let heavy = lines(&output, POWER)
+            .into_iter()
+            .find(|(width, _)| *width == POWER_WIDTH)
+            .expect("the averaged watts are drawn");
+        let (top, bottom) = (area.min.y + LEGEND_H, area.max.y - AXIS_H);
+        let outside: Vec<f32> = heavy
+            .1
+            .iter()
+            .map(|point| point.y)
+            .filter(|y| *y < top || *y > bottom)
+            .collect();
+        assert!(
+            outside.is_empty(),
+            "the line stays inside the capped plot {top}..{bottom}: {outside:?}"
+        );
     }
 
     /// Every line the view painted in `colour`, as `(width, points)` — so the tests argue about the

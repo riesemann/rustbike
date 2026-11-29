@@ -98,3 +98,11 @@ than hidden, and `v`/`a` in the ride say the same thing in the status line inste
 | top, left to right | **Power 210 W**, **Heart 148 bpm**, **Cadence 92 rpm** — each with its line's colour — and, on a workout, **Target 250 W** with two dashes |
 | under the plot | the ride's own clock, at round spans (15 s up to an hour) |
 | the plot | a light rail every quarter of the height; the band, then the three thin raw lines, then the dashed prescription (on a workout), then the heavy average of the power over them all |
+
+## It does not grow a wall
+
+The view is handed whatever the middle of the window has left. A tall monitor gives it more than a thousand
+pixels of height against about as much width, and a plot stretched into that is a slab read *up* instead of
+along — which is what it looked like on a 1440 px screen. So the picture stops at **620 px** of height and the
+pane's spare height is left as **air above and below it**: a taller window gives the same graph, not a taller
+one. The **width is not capped** — the x axis is time, and more of it is more ride.
