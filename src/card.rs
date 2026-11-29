@@ -53,6 +53,9 @@ const PLOT_BOTTOM: i32 = 844;
 const CELL_W: i32 = 382;
 /// The line that means "level" in the gradient strip, as the ride list draws it (`Color32::from_gray(70)`).
 const LEVEL_LINE: [u8; 3] = [70, 70, 70];
+/// The amber edge along the top of a workout's prescription, in this card's pixels — thicker than the
+/// thumbnail's [`crate::ui::workout`] edge because the plot here is 180 px tall rather than a row's ~40.
+const PRESCRIPTION_EDGE: i32 = 3;
 
 /// What stands where a ride has no value — a ride without a heart-rate strap has no average.
 const NO_VALUE: &str = "—";
@@ -89,6 +92,10 @@ pub struct Card {
     pub avg_heart_rate_bpm: Option<f64>,
     /// The profile, one column per slice of the distance.
     pub columns: Vec<Column>,
+    /// The **prescription** this ride was ridden to, when it was a workout: the plot then draws the load
+    /// over time instead of a route's profile, because a workout has no road behind it. `None` on a route
+    /// ride, and on a workout recorded before the sidecar kept the marks — those keep the route drawing.
+    pub prescription: Option<crate::erg::ErgWorkout>,
     pub steep_max_pct: f64,
     /// The units the numbers are printed in — the config's, so picture and screens agree.
     pub units: Units,
@@ -116,6 +123,7 @@ impl Card {
             max_power_w: meta.summary.max_power_w,
             avg_heart_rate_bpm: meta.summary.avg_heart_rate_bpm,
             columns: columns_of(samples, COLUMNS),
+            prescription: meta.prescription.clone(),
             steep_max_pct,
             units,
         }
@@ -347,6 +355,13 @@ fn draw_profile(drawing: &mut Drawing, card: &Card) {
     let plot = (MARGIN, PLOT_TOP, WIDTH as i32 - MARGIN, PLOT_BOTTOM);
     drawing.rect(plot.0, plot.1, plot.2, plot.3, rgb(FIELD_BG));
 
+    // A workout has no road behind it: the plot draws the **prescription** — the load over time, the very
+    // picture the workout's row in a list and its preview show — whenever the sidecar kept the marks.
+    if let Some(workout) = &card.prescription {
+        draw_workout(drawing, plot, workout);
+        return;
+    }
+
     let caption_y = PLOT_TOP - 16;
     drawing.text(
         MARGIN,
@@ -397,6 +412,90 @@ fn draw_profile(drawing: &mut Drawing, card: &Card) {
     match elevation_span(&card.columns) {
         Some(_) => draw_elevations(drawing, plot, card),
         None => draw_gradients(drawing, plot, card),
+    }
+}
+
+/// The **prescription** of a workout ride, drawn as the workout's own picture: the load over time, filled in
+/// the blue wash with the amber edge — the same shape and the same two colours [`crate::ui::workout::thumb`]
+/// paints in a list row, worked out by the same [`crate::ui::workout::outline`]. A workout has no road, so
+/// this stands where the route's profile stands, and the axis under it is the workout's own clock.
+fn draw_workout(
+    drawing: &mut Drawing,
+    plot: (i32, i32, i32, i32),
+    workout: &crate::erg::ErgWorkout,
+) {
+    let (left, top, right, bottom) = plot;
+
+    let caption_y = PLOT_TOP - 16;
+    drawing.text(
+        MARGIN,
+        caption_y,
+        CAPTION_SIZE,
+        grey(),
+        "workout",
+        Align::Left,
+    );
+    drawing.text(
+        right,
+        caption_y,
+        CAPTION_SIZE,
+        grey(),
+        &format!("peak {} W", workout.peak_w().round() as i64),
+        Align::Right,
+    );
+
+    // The time axis: the prescription's own length, which is the clock its load is asked over.
+    drawing.text(
+        MARGIN,
+        PLOT_BOTTOM + 28,
+        AXIS_SIZE,
+        grey(),
+        "0",
+        Align::Left,
+    );
+    let total = Units::format_duration(workout.duration_s());
+    drawing.text(
+        right,
+        PLOT_BOTTOM + 28,
+        AXIS_SIZE,
+        grey(),
+        &total,
+        Align::Right,
+    );
+
+    let rect = egui::Rect::from_min_max(
+        egui::pos2(left as f32, top as f32),
+        egui::pos2(right as f32, bottom as f32),
+    );
+    let outline = crate::ui::workout::outline(workout, rect);
+    if outline.len() < 2 {
+        return;
+    }
+    let wash = rgb(crate::ui::workout::wash());
+    let edge_colour = rgb(crate::ui::workout::LOAD);
+    // Fill one pixel column at a time, from the outline down to the floor: the wash under the amber edge,
+    // the two tones the thumbnail paints, so a workout is the same picture in a list and in the card.
+    let mut at = 0usize;
+    for x in left..right {
+        let column = x as f32 + 0.5;
+        while at + 2 < outline.len() && outline[at + 1].x <= column {
+            at += 1;
+        }
+        let (a, b) = (outline[at], outline[at + 1]);
+        let y = if (b.x - a.x).abs() < f32::EPSILON {
+            a.y
+        } else {
+            a.y + (b.y - a.y) * ((column - a.x) / (b.x - a.x))
+        };
+        let y = (y.round() as i32).clamp(top, bottom);
+        drawing.rect(x, y, x + 1, bottom, wash);
+        drawing.rect(
+            x,
+            y,
+            x + 1,
+            (y + PRESCRIPTION_EDGE).min(bottom),
+            edge_colour,
+        );
     }
 }
 
@@ -844,6 +943,48 @@ mod tests {
     }
 
     #[test]
+    fn a_workout_card_draws_the_prescription_instead_of_a_route_profile() {
+        let workout = crate::erg::parse(
+            "[COURSE HEADER]\nMINUTES WATTS\n[END COURSE HEADER]\n[COURSE DATA]\n\
+             0.0 150\n5.0 150\n5.0 300\n10.0 300\n[END COURSE DATA]\n",
+            None,
+            None,
+        )
+        .expect("the test's own workout parses");
+        let mut with_workout = card();
+        with_workout.prescription = Some(workout);
+        let image = render(&with_workout).expect("the face is in this build");
+
+        let plot_width = WIDTH as i32 - 2 * MARGIN;
+        let (low_x, high_x) = (MARGIN + plot_width / 4, MARGIN + plot_width * 3 / 4);
+        let low = prescription_top(&image, low_x).expect("the 150 W level is drawn");
+        let high = prescription_top(&image, high_x).expect("the 300 W level is drawn");
+        assert!(
+            high < low,
+            "the 300 W block stands above the 150 W one: {high} against {low}"
+        );
+        // Under the edge the fill is the workout's own wash; over the shape there is only the plate.
+        assert_eq!(
+            pixel(&image, low_x, low + 5),
+            rgb(crate::ui::workout::wash()),
+            "the same blue the workout's thumbnail fills with"
+        );
+        assert_eq!(pixel(&image, low_x, PLOT_TOP + 2), rgb(FIELD_BG));
+
+        // A route ride's card draws the profile and no prescription at all.
+        let route = render(&card()).expect("the face is in this build");
+        assert!(
+            prescription_top(&route, low_x).is_none() && prescription_top(&route, high_x).is_none(),
+            "no amber edge on a route ride's card"
+        );
+    }
+
+    /// The y of the prescription's amber edge at column `x`, or `None` where there is no line.
+    fn prescription_top(image: &RgbaImage, x: i32) -> Option<i32> {
+        (PLOT_TOP..=PLOT_BOTTOM).find(|&y| pixel(image, x, y) == rgb(crate::ui::workout::LOAD))
+    }
+
+    #[test]
     fn every_character_the_card_prints_is_in_the_face() {
         let face = face().expect("the face is in this build");
         let card = card();
@@ -855,6 +996,8 @@ mod tests {
         text.push(card.route.clone());
         text.push(card.started.clone());
         text.push("route profile".to_string());
+        text.push("workout".to_string());
+        text.push("peak 300 W".to_string());
         text.push("no profile in this ride".to_string());
         text.push(card.elevation_span().expect("a span"));
         text.push(card.distance());

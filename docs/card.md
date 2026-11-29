@@ -45,6 +45,13 @@ made to Strava for it — the card is written from the ride's own files, offline
   lowest ground as the floor and the distance axis under it. The caption beside it names the ground the route
   covered.
 
+On a **workout** ride there is no road behind the ride, so the plot draws the session's **prescription**
+instead: the load over time, the same **amber edge over the blue wash** a workout already wears in the ride
+list's row and in its preview — the card and the list cannot show two different workouts. Under it stands the
+workout's own clock instead of a distance, and the caption beside "workout" is the peak the session asks for.
+A workout recorded *before* the sidecar kept its marks has no prescription in it, and keeps the honest fallback
+below.
+
 A ride whose samples carry no elevation at all gets the ride list's **strip** instead — the gradients around
 their own level line — because that is the honest picture of what is known, and a flat line would claim a flat
 route.

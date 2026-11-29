@@ -25,7 +25,7 @@ use crate::units::Units;
 
 /// The prescription's own line: the app's amber, because that is what this app paints "what is being asked of
 /// you" in — the gradient strip's hills, the graph's dashed target, the telemetry's Target cell.
-const LOAD: Color32 = crate::ui::style::AMBER;
+pub(crate) const LOAD: Color32 = crate::ui::style::AMBER;
 /// The wash under that line: the ground the ridden line is read against, and **blue**.
 ///
 /// It used to be the amber itself, washed dark, and that was the thing wrong with this picture: what was
@@ -39,6 +39,13 @@ const LOAD_FILL_COLOR: Color32 = Color32::from_rgb(45, 105, 170);
 /// How much of that blue the filled shape keeps: enough to read as the session's own ground, dark enough that
 /// the white line over it stays the brightest thing on the plate.
 const LOAD_FILL: f32 = 0.55;
+
+/// The wash as it is actually painted — the blue above, dimmed. The card fills its own columns with it
+/// (it paints into a pixel buffer, not through egui), so the thumbnail, the strip and the picture cannot
+/// come out three different colours.
+pub(crate) fn wash() -> Color32 {
+    LOAD_FILL_COLOR.gamma_multiply(LOAD_FILL)
+}
 /// The edge along the top of the prescription — the line that is the target itself.
 const LOAD_EDGE: f32 = 2.0;
 /// The same edge in a **thumbnail**: thinner, because a row's picture is a few dozen pixels tall and a 2 px
@@ -182,7 +189,7 @@ fn paint(painter: &egui::Painter, plot: Rect, strip: &Strip, ridden: &[(f64, f64
         painter.add(Shape::mesh(crate::ui::graph::band_mesh(
             &top,
             &floor,
-            LOAD_FILL_COLOR.gamma_multiply(LOAD_FILL),
+            wash(),
         )));
         painter.add(Shape::line(top, Stroke::new(LOAD_EDGE, LOAD)));
     }
@@ -223,10 +230,32 @@ fn ridden_top(ridden: &[(f64, f64)]) -> f64 {
 /// pictures already follow ([`crate::ui::profile::preview`] draws theirs).
 pub fn thumb(painter: &egui::Painter, rect: Rect, workout: &ErgWorkout) {
     painter.rect_filled(rect, 2.0, crate::ui::profile::PREVIEW_BG);
-    if workout.duration_s() <= 0.0 || rect.width() <= 1.0 || rect.height() <= 1.0 {
-        return;
+    let top = outline(workout, rect);
+    if top.len() >= 2 {
+        let floor: Vec<egui::Pos2> = top
+            .iter()
+            .map(|point| egui::pos2(point.x, rect.max.y))
+            .collect();
+        painter.add(Shape::mesh(crate::ui::graph::band_mesh(
+            &top,
+            &floor,
+            wash(),
+        )));
+        painter.add(Shape::line(top, Stroke::new(THUMB_EDGE, LOAD)));
     }
+}
+
+/// The prescription's **top edge** as a polyline inside `rect` — the shape the thumbnail and the strip
+/// draw, and this one owner is why neither of them can come out a different shape.
+///
+/// The **card** draws the same picture into a pixel buffer rather than through egui, so it asks for the
+/// outline and fills its own columns down from it; a second copy of [`x_of`]/[`y_of`] there would be a
+/// second answer to "where does this load stand", which is exactly the kind of copy that drifts.
+pub(crate) fn outline(workout: &ErgWorkout, rect: Rect) -> Vec<egui::Pos2> {
     let duration = workout.duration_s();
+    if duration <= 0.0 || rect.width() <= 1.0 || rect.height() <= 1.0 {
+        return Vec::new();
+    }
     let ceiling = ceiling_w(workout.peak_w(), 0.0);
     let mut top: Vec<egui::Pos2> = Vec::new();
     for segment in workout.segments() {
@@ -241,18 +270,7 @@ pub fn thumb(painter: &egui::Painter, rect: Rect, workout: &ErgWorkout) {
             y_of(segment.to_w, ceiling, rect),
         ));
     }
-    if top.len() >= 2 {
-        let floor: Vec<egui::Pos2> = top
-            .iter()
-            .map(|point| egui::pos2(point.x, rect.max.y))
-            .collect();
-        painter.add(Shape::mesh(crate::ui::graph::band_mesh(
-            &top,
-            &floor,
-            LOAD_FILL_COLOR.gamma_multiply(LOAD_FILL),
-        )));
-        painter.add(Shape::line(top, Stroke::new(THUMB_EDGE, LOAD)));
-    }
+    top
 }
 
 /// The time axis under the plot: the round spans of the ride's own clock, the same walk the graph's axis
