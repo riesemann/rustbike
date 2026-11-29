@@ -124,6 +124,9 @@ pub struct Session {
     shift_async: usize,
     /// Until when the shifting channel is logged in full — set on every gear change.
     watch_channel_until: Option<Instant>,
+    /// The slope's acknowledgements (FTMS `0x11`), counted rather than printed: they arrive about
+    /// once a second and every one used to get a line. See [`SlopeAcks`].
+    slope_acks: SlopeAcks,
     /// Whether Click pucks are wanted at all.
     ///
     /// `false` once a handlebar remote is configured ([`crate::input`]): the remote *is* the
@@ -158,6 +161,7 @@ impl Session {
             shifter: Shifter::new(config.shifting.default_gear),
             shift_async: 0,
             watch_channel_until: None,
+            slope_acks: SlopeAcks::new(),
             pucks_wanted: config.devices.shifter_name.trim().is_empty(),
             devices: Vec::new(),
             trainer_match: config.trainer.name_match.clone(),
@@ -570,11 +574,20 @@ impl Session {
                 if uuid == uuids::FTMS_CONTROL_POINT
                     && let Some(response) = ftms::parse_control_point_response(&value)
                 {
-                    out.push(SessionEvent::Note(format!(
-                        "control point 0x{:02X} → {}",
-                        response.request,
-                        response.result_name()
-                    )));
+                    // A refused command is never routine: said in full, every time. The
+                    // acknowledgements after it are printed again (see `SlopeAcks`), so a link
+                    // that recovers is visible rather than swallowed by the quiet before it.
+                    if !response.succeeded() {
+                        out.push(SessionEvent::Error(format!(
+                            "control point 0x{:02X}: {}",
+                            response.request,
+                            response.result_name()
+                        )));
+                    }
+                    if let Some(note) = self.slope_acks.line(response.request, response.succeeded())
+                    {
+                        out.push(note);
+                    }
                     match (response.request, response.succeeded()) {
                         (ftms::OP_REQUEST_CONTROL, true) => {
                             self.ble.send_now(Command::Write {
@@ -593,11 +606,6 @@ impl Session {
                                     .into(),
                             ));
                         }
-                        (_, false) => out.push(SessionEvent::Error(format!(
-                            "control point 0x{:02X}: {}",
-                            response.request,
-                            response.result_name()
-                        ))),
                         _ => {}
                     }
                 }
@@ -781,6 +789,79 @@ const ASYNC_LOGGED: usize = 3;
 /// watch what moves when it does: for these seconds the channel's own frames are logged with their
 /// key/value pairs, and one of those keys changing with the gear is the field nobody has named yet.
 const CHANNEL_WATCH: Duration = Duration::from_secs(6);
+
+/// How many of the slope's acknowledgements are printed in full before the log goes quiet, and how
+/// often the running count is printed after that.
+///
+/// The slope is re-sent whenever the road's gradient moves by 0.05 %, so on a rolling route the
+/// trainer answers about once a second — 4614 frames over the 1:48 ride that prompted this, which
+/// buried the ride's own lines exactly as the shifting channel's 1 Hz frames did ([`ASYNC_LOGGED`]).
+/// Reporting every hundredth keeps the number that matters — the trainer *accepted* the slope —
+/// readable from a handful of lines.
+const SLOPE_ACKS_LOGGED: u64 = 3;
+const SLOPE_ACKS_MILESTONE: u64 = 100;
+
+/// The throttle for the slope's acknowledgements (FTMS `0x11`).
+///
+/// Every other control-point answer — Request Control, Start/Resume, an ERG load — is one-off and is
+/// printed as it always was; only the slope's acknowledgement arrives about once a second. The first
+/// [`SLOPE_ACKS_LOGGED`] are printed, then the log says once that it is going quiet, and after that
+/// only every [`SLOPE_ACKS_MILESTONE`]th is printed as a running count. A **failure** is printed by
+/// the caller and, here, opens the window again: the acknowledgements after it are printed in full,
+/// so a link that recovers is visible.
+#[derive(Debug)]
+struct SlopeAcks {
+    /// Accepted slope frames so far — the number the milestone lines report.
+    accepted: u64,
+    /// How many more accepted frames are printed in full before the log goes quiet again.
+    loud_left: u64,
+    /// Whether the "going quiet" line has been said for this loud stretch.
+    quiet_said: bool,
+}
+
+impl SlopeAcks {
+    fn new() -> Self {
+        Self {
+            accepted: 0,
+            loud_left: SLOPE_ACKS_LOGGED,
+            quiet_said: false,
+        }
+    }
+
+    /// The line an answered control-point request is worth, if any. `None` while the slope's
+    /// acknowledgements are being counted down instead of printed.
+    fn line(&mut self, request: u8, succeeded: bool) -> Option<SessionEvent> {
+        if !succeeded {
+            // The caller prints the failure; the acknowledgements after it are news again.
+            self.loud_left = SLOPE_ACKS_LOGGED;
+            self.quiet_said = false;
+            return None;
+        }
+        let headline = format!("control point 0x{request:02X} → success");
+        if request != ftms::OP_SET_SIMULATION_PARAMETERS {
+            return Some(SessionEvent::Note(headline));
+        }
+        self.accepted += 1;
+        if self.loud_left > 0 {
+            self.loud_left -= 1;
+            return Some(SessionEvent::Note(headline));
+        }
+        if self.accepted.is_multiple_of(SLOPE_ACKS_MILESTONE) {
+            return Some(SessionEvent::Note(format!(
+                "{headline} ({} accepted)",
+                self.accepted
+            )));
+        }
+        if !self.quiet_said {
+            self.quiet_said = true;
+            return Some(SessionEvent::Note(format!(
+                "control point 0x{request:02X}: further acknowledgements are not logged \
+                 (about one a second; every {SLOPE_ACKS_MILESTONE}th is)"
+            )));
+        }
+        None
+    }
+}
 
 /// The key/value pairs of an `ASYNC` frame as one readable line.
 /// The line a strap's **contact** is worth: one per change, never one per packet.
@@ -1087,5 +1168,60 @@ mod tests {
         keep.rearm(reconnected);
         assert_eq!(keep.due(reconnected), None);
         assert_eq!(keep.due(reconnected + KEEPALIVE_INTERVAL), Some(false));
+    }
+
+    /// The slope is answered about once a second, and every frame used to get a line — some 6500 of
+    /// them over one ride, which buried everything else. The first few are still printed (the
+    /// handshake's shape is read from them), the count keeps reporting every hundredth, and a
+    /// failure — the one thing a rider is looking for — is never swallowed.
+    #[test]
+    fn the_slopes_acknowledgements_are_counted_instead_of_printed() {
+        let sim = ftms::OP_SET_SIMULATION_PARAMETERS;
+        let note = |event: Option<SessionEvent>| match event {
+            Some(SessionEvent::Note(text)) => Some(text),
+            _ => None,
+        };
+
+        let mut acks = SlopeAcks::new();
+        let mut lines = Vec::new();
+        for _ in 0..SLOPE_ACKS_MILESTONE {
+            if let Some(text) = note(acks.line(sim, true)) {
+                lines.push(text);
+            }
+        }
+        // The first few in full, one line saying it goes quiet, and the 100th as a count.
+        assert_eq!(lines.len(), SLOPE_ACKS_LOGGED as usize + 2, "{lines:?}");
+        assert_eq!(lines[0], "control point 0x11 → success");
+        assert!(
+            lines[SLOPE_ACKS_LOGGED as usize].contains("further acknowledgements are not logged"),
+            "the log says once that it is going quiet: {}",
+            lines[SLOPE_ACKS_LOGGED as usize]
+        );
+        assert!(
+            lines.last().unwrap().contains("100 accepted"),
+            "the milestone carries the running count: {:?}",
+            lines.last()
+        );
+
+        // A failure is the caller's line; it re-opens the loud window so a recovery is visible.
+        assert!(
+            acks.line(sim, false).is_none(),
+            "the refusal is printed as an error by the caller, not as a note here"
+        );
+        for _ in 0..SLOPE_ACKS_LOGGED {
+            assert!(
+                matches!(acks.line(sim, true), Some(SessionEvent::Note(_))),
+                "the acknowledgements after a failure are printed again"
+            );
+        }
+
+        // Every other control-point answer is one-off and keeps its line.
+        assert!(
+            matches!(
+                acks.line(ftms::OP_REQUEST_CONTROL, true),
+                Some(SessionEvent::Note(text)) if text == "control point 0x00 → success"
+            ),
+            "Request Control is not throttled"
+        );
     }
 }

@@ -4,6 +4,10 @@ The app logs to the terminal it was started from: which devices it found, which 
 connected, when the slope is accepted, what a ride did. That log is the first place to look,
 and the second is the status line at the bottom of the window.
 
+The slope is re-sent about once a second, so its acknowledgements are printed in full for the
+first few and after that as a running count every hundredth — a line each would bury everything
+else in the log.
+
 ## The trainer does not follow the route
 
 * **The slope is deliberately held back for a few seconds.** The FTMS handshake has to go
