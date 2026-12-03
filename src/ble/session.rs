@@ -1059,15 +1059,15 @@ mod tests {
             ..Default::default()
         };
         let kickr = crate::ble::DeviceInfo {
-            id: "hci0/dev_D7_20_12_61_93_7A".into(),
-            name: "KICKR CORE 3684".into(),
-            address: "D7:20:12:61:93:7A".into(),
+            id: "hci0/dev_C8_47_8C_12_34_56".into(),
+            name: "KICKR CORE 4711".into(),
+            address: "C8:47:8C:12:34:56".into(),
             advertises_ftms: true,
             ..Default::default()
         };
 
         // Nobody else advertising a strap: the plain line.
-        let alone = strap_waited_for("FE:A9:95:EA:54:13", std::slice::from_ref(&kickr));
+        let alone = strap_waited_for("E4:5F:01:AA:BB:CC", std::slice::from_ref(&kickr));
         assert!(
             alone.ends_with("is not in the scan - riding without one"),
             "{alone}"
@@ -1075,7 +1075,7 @@ mod tests {
 
         // A second strap in the scan: it is named, with its address, and the fix is in the line.
         let both = strap_waited_for(
-            "FE:A9:95:EA:54:13",
+            "E4:5F:01:AA:BB:CC",
             &[kickr, strap("Polar H10 8B2C1D4E", "E4:5F:01:11:22:33")],
         );
         assert!(
@@ -1090,8 +1090,8 @@ mod tests {
 
         // The pinned strap itself is not offered back as the alternative.
         let pinned = strap_waited_for(
-            "FE:A9:95:EA:54:13",
-            &[strap("H6M 23038", "FE:A9:95:EA:54:13")],
+            "E4:5F:01:AA:BB:CC",
+            &[strap("H6M 12345", "E4:5F:01:AA:BB:CC")],
         );
         assert!(
             pinned.ends_with("is not in the scan - riding without one"),

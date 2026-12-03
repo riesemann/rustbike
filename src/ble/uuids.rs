@@ -17,7 +17,7 @@ const fn sig(short: u128) -> Uuid {
 /// Device Information `0x180A`.
 pub const DIS_SERVICE: Uuid = sig(0x180A);
 pub const DIS_MANUFACTURER: Uuid = sig(0x2A29); // read -> "Wahoo Fitness"
-pub const DIS_SERIAL_NUMBER: Uuid = sig(0x2A25); // read -> "261341956"
+pub const DIS_SERIAL_NUMBER: Uuid = sig(0x2A25); // read -> "123456789"
 pub const DIS_HARDWARE_REVISION: Uuid = sig(0x2A27); // read -> "3"
 pub const DIS_FIRMWARE_REVISION: Uuid = sig(0x2A26); // read -> "3.0.23"
 

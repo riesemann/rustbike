@@ -2977,9 +2977,9 @@ mod tests {
     #[test]
     fn a_remembered_device_stays_on_the_list_when_the_radio_does_not_see_it() {
         let mut roles = crate::config::Roles::new();
-        roles.insert("trainer".to_string(), "D7:20:12:61:93:7A".to_string());
+        roles.insert("trainer".to_string(), "C8:47:8C:12:34:56".to_string());
         let found = vec![crate::ble::DeviceInfo {
-            name: "H6M 23038".to_string(),
+            name: "H6M 12345".to_string(),
             address: "AA:BB:CC:DD:EE:FF".to_string(),
             rssi: Some(-57),
             advertises_hrs: true,
@@ -2997,7 +2997,7 @@ mod tests {
         );
         assert!(!rows[1].in_range, "nothing saw the assigned trainer");
         assert_eq!(
-            rows[1].name, "D7:20:12:61:93:7A",
+            rows[1].name, "C8:47:8C:12:34:56",
             "no name ever came with it"
         );
         assert!(
@@ -3008,7 +3008,7 @@ mod tests {
         // Which purpose a row carries is read off the file, and the case it was written in is nobody's
         // business.
         assert_eq!(
-            assigned_role(&roles, "d7:20:12:61:93:7a"),
+            assigned_role(&roles, "c8:47:8c:12:34:56"),
             Some(Purpose::Ride(crate::ble::Role::Trainer))
         );
         assert_eq!(assigned_role(&roles, "AA:BB:CC:DD:EE:FF"), None);
@@ -3186,7 +3186,7 @@ mod tests {
         config
             .devices
             .roles
-            .insert("trainer".to_string(), "D7:20:12:61:93:7A".to_string());
+            .insert("trainer".to_string(), "C8:47:8C:12:34:56".to_string());
         Config::ensure_file(&path).expect("the template");
         let mut page = SettingsScreen::new(&config, &path);
         let roles_of = |page: &SettingsScreen| -> Vec<(String, String)> {
@@ -3203,7 +3203,7 @@ mod tests {
         );
 
         page.assign(
-            "D7:20:12:61:93:7A",
+            "C8:47:8C:12:34:56",
             Some(Purpose::Ride(crate::ble::Role::Strap)),
         );
         assert_eq!(
@@ -3211,7 +3211,7 @@ mod tests {
             vec![
                 // In the order the page offers the purposes, which is also the order the lines land in.
                 ("trainer".to_string(), "\"\"".to_string()),
-                ("strap".to_string(), "\"D7:20:12:61:93:7A\"".to_string()),
+                ("strap".to_string(), "\"C8:47:8C:12:34:56\"".to_string()),
             ],
             "the device moved, and the purpose it left is blanked rather than deleted"
         );
@@ -3220,7 +3220,7 @@ mod tests {
         let back = Config::load(&path).expect("the file the page wrote parses");
         assert_eq!(
             back.devices.roles.get("strap").map(String::as_str),
-            Some("D7:20:12:61:93:7A")
+            Some("C8:47:8C:12:34:56")
         );
         assert_eq!(
             back.devices.roles.get("trainer").map(String::as_str),
@@ -3228,7 +3228,7 @@ mod tests {
         );
 
         // Taking the purpose away leaves the address nowhere in the file.
-        page.assign("D7:20:12:61:93:7A", None);
+        page.assign("C8:47:8C:12:34:56", None);
         page.save();
         let back = Config::load(&path).expect("parses");
         assert_eq!(
@@ -3247,7 +3247,7 @@ mod tests {
         // has — a headset, a phone, or the handlebar remote, whose dual-mode chip advertises without
         // offering a single GATT service.
         page.found.push(crate::ble::DeviceInfo {
-            name: "H6M 23038".to_string(),
+            name: "H6M 12345".to_string(),
             address: "AA:BB:CC:DD:EE:FF".to_string(),
             rssi: Some(-61),
             advertises_hrs: true,
@@ -3293,7 +3293,7 @@ mod tests {
 
         for wanted in [
             "BLUETOOTH DEVICES",
-            "H6M 23038",
+            "H6M 12345",
             "Jabra Evolve2 65 Flex",
             "Zwift Click",
         ] {

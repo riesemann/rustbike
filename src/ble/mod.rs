@@ -2174,8 +2174,8 @@ mod tests {
     #[test]
     fn a_device_the_radio_gives_no_address_for_is_its_id() {
         assert_eq!(
-            device_identity("hci0/dev_D7_20_12_61_93_7A", "D7:20:12:61:93:7A"),
-            "D7:20:12:61:93:7A",
+            device_identity("hci0/dev_C8_47_8C_12_34_56", "C8:47:8C:12:34:56"),
+            "C8:47:8C:12:34:56",
             "an address that is there is the identity"
         );
         assert_eq!(
@@ -2187,7 +2187,7 @@ mod tests {
         // UUID per peripheral. Two devices sharing an id would be one device, zero address or not.
         let one = DeviceInfo {
             id: "1E4F5A23-9C1B-4F2E-8D3A-6B7C8D9E0F11".to_string(),
-            name: "KICKR CORE 3684".to_string(),
+            name: "KICKR CORE 4711".to_string(),
             address: NO_ADDRESS.to_string(),
             advertises_ftms: true,
             ..Default::default()
@@ -2214,13 +2214,13 @@ mod tests {
         let mut roles = crate::config::Roles::new();
         roles.insert("trainer".to_string(), NO_ADDRESS.to_string());
         assert_eq!(assigned_address(&roles, Role::Trainer), None);
-        let devices = vec![seen("KICKR CORE 3684", "D7:20:12:61:93:7A", true)];
+        let devices = vec![seen("KICKR CORE 4711", "C8:47:8C:12:34:56", true)];
         assert_eq!(
             pick_role(&devices, &roles, Role::Trainer, || pick_trainer(
                 &devices, ""
             ))
             .map(|device| device.name),
-            Some("KICKR CORE 3684".to_string()),
+            Some("KICKR CORE 4711".to_string()),
             "the name search decides again"
         );
     }
@@ -2230,7 +2230,7 @@ mod tests {
     /// is the fault this rule exists to prevent.
     #[test]
     fn an_assigned_device_replaces_the_name_search_and_is_never_fallen_back_from() {
-        let kickr = seen("KICKR CORE 3684", "D7:20:12:61:93:7A", true);
+        let kickr = seen("KICKR CORE 4711", "C8:47:8C:12:34:56", true);
         let snap = seen("KICKR SNAP 1234", "AA:BB:CC:DD:EE:FF", true);
         let both = vec![kickr.clone(), snap.clone()];
         let mut roles = crate::config::Roles::new();
@@ -2241,7 +2241,7 @@ mod tests {
 
         // Assigned. The address is compared without regard to how it was written — nobody remembers
         // which letters were capitals.
-        roles.insert("trainer".to_string(), "d7:20:12:61:93:7a".to_string());
+        roles.insert("trainer".to_string(), "c8:47:8c:12:34:56".to_string());
         let assigned = pick_role(&both, &roles, Role::Trainer, || None);
         assert_eq!(assigned.map(|device| device.name), Some(kickr.name.clone()));
 
@@ -2259,7 +2259,7 @@ mod tests {
         assert_eq!(assigned_address(&roles, Role::Strap), None);
         assert_eq!(
             assigned_address(&roles, Role::Trainer).as_deref(),
-            Some("d7:20:12:61:93:7a")
+            Some("c8:47:8c:12:34:56")
         );
     }
 }

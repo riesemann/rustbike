@@ -4644,8 +4644,8 @@ mod tests {
         // What a ride that ended with a live link hands over: nothing to reconnect, and the names it was
         // talking to, so the column does not read as "waiting" next to a connection that is up.
         let names = (
-            Some("KICKR CORE 3684".to_string()),
-            Some("H6M 23038".to_string()),
+            Some("KICKR CORE 4711".to_string()),
+            Some("H6M 12345".to_string()),
             None,
         );
         screen.adopt_hardware(None, None, &names);

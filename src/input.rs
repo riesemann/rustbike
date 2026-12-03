@@ -690,13 +690,14 @@ mod tests {
     use super::*;
     use crate::Config;
 
-    /// The real block of the remote measured on 2026-10-31, as the kernel wrote it.
+    /// A block of the shape the kernel writes for the remote into `/proc/bus/input/devices`, with the
+    /// addresses replaced by placeholders — the real block is the rider's own device.
     const REMOTE: &str = "\
 I: Bus=0005 Vendor=05d6 Product=000a Version=0240
 N: Name=\"QXS-001 Keyboard\"
-P: Phys=f4:28:9d:ae:1a:6e
+P: Phys=11:22:33:44:55:66
 S: Sysfs=/devices/virtual/misc/uhid/0005:05D6:000A.0009/input/input34
-U: Uniq=0b:a2:a9:73:4c:33
+U: Uniq=12:34:56:78:9a:bc
 H: Handlers=sysrq kbd leds event20 
 B: PROP=0
 B: EV=12001f

@@ -49,7 +49,7 @@ and the view, start**.
   so the last leg of the handshake is that tick rather than a row of its own (there used to be a fourth
   row, *Slope sent to the trainer*). While the trainer is talking but has not handed control over yet, the
   panel says so in one grey line — the one state that would otherwise be an empty ring with no
-  explanation. The device's name is part of the row (`Trainer: KICKR CORE 3684`), so there is no
+  explanation. The device's name is part of the row (`Trainer: KICKR CORE 4711`), so there is no
   separate summary line to read, and `READY - GO!` appears when the slope has been accepted.
   The column is the app's *state* and not part of the form a ride is set up in: it stands there from the
   first frame, saying *nothing connected yet* until it has something to report.

@@ -610,11 +610,11 @@ mod tests {
     #[test]
     fn an_ended_session_leaves_no_ticks_and_is_not_ready() {
         let mut connect = Connect::new(None, None);
-        connect.joined(0, "KICKR CORE 3684");
-        connect.joined(1, "H6M 23038");
+        connect.joined(0, "KICKR CORE 4711");
+        connect.joined(1, "H6M 12345");
         assert!(connect.ready());
 
-        connect.end("trainer KICKR CORE 3684: no data after 1693 packets".into());
+        connect.end("trainer KICKR CORE 4711: no data after 1693 packets".into());
         assert!(
             !connect.ready(),
             "a connection that ended is not a connection"
@@ -630,7 +630,7 @@ mod tests {
         );
         assert_eq!(
             connect.take_ended().as_deref(),
-            Some("trainer KICKR CORE 3684: no data after 1693 packets"),
+            Some("trainer KICKR CORE 4711: no data after 1693 packets"),
             "and the reason is handed over once"
         );
         assert_eq!(connect.take_ended(), None, "only once");
@@ -641,12 +641,12 @@ mod tests {
     #[test]
     fn a_lost_trainer_keeps_its_row_and_is_not_ready() {
         let mut connect = Connect::new(None, None);
-        connect.joined(0, "KICKR CORE 3684");
+        connect.joined(0, "KICKR CORE 4711");
         assert!(
             connect.ready(),
             "a trainer that is in makes the ride ridable"
         );
-        assert_eq!(connect.devices().0.as_deref(), Some("KICKR CORE 3684"));
+        assert_eq!(connect.devices().0.as_deref(), Some("KICKR CORE 4711"));
 
         // The row keeps the name, and the verdict changes: this is the difference a cross makes.
         if let Some(step) = connect.steps.get_mut(0) {
@@ -662,7 +662,7 @@ mod tests {
             "and the ride is not started believing in it"
         );
         assert!(
-            connect.labels()[0].contains("KICKR CORE 3684"),
+            connect.labels()[0].contains("KICKR CORE 4711"),
             "the row still says which device went: {:?}",
             connect.labels()
         );
@@ -684,7 +684,7 @@ mod tests {
     #[test]
     fn a_restart_can_keep_a_handshake_that_is_still_there() {
         let mut connect = Connect::new(None, None);
-        connect.joined(0, "KICKR CORE 3684");
+        connect.joined(0, "KICKR CORE 4711");
         connect.mark(0);
         // What `poll` does the moment the session comes through the handshake.
         connect.ready_at = Some(Instant::now());

@@ -4520,8 +4520,8 @@ mod tests {
         // state has its own place in the side column. What is left here is the rescan — the app hunting
         // for a shifter mid-ride, which is the ride's own hardware talking.
         let mut devices = Devices::default();
-        devices.joined(Role::Trainer, "KICKR CORE 3684");
-        devices.joined(Role::Strap, "H6M 23038");
+        devices.joined(Role::Trainer, "KICKR CORE 4711");
+        devices.joined(Role::Strap, "H6M 12345");
         devices.joined(Role::Controller, "Zwift Click");
         assert_eq!(status_line_text(&status_parts(&devices, false)), "");
         assert_eq!(status_line_text(&status_parts(&devices, true)), "scanning");
@@ -5032,8 +5032,8 @@ mod tests {
     #[test]
     fn a_lost_device_goes_red_without_taking_the_others_with_it() {
         let mut devices = Devices::default();
-        devices.joined(Role::Trainer, "KICKR CORE 3684");
-        devices.joined(Role::Strap, "H6M 23038");
+        devices.joined(Role::Trainer, "KICKR CORE 4711");
+        devices.joined(Role::Strap, "H6M 12345");
         devices.joined(Role::Controller, "Zwift Click v2 (right shell)");
         devices.lost(Role::Strap);
         assert_eq!(

@@ -531,10 +531,10 @@ mod tests {
     #[test]
     fn an_address_is_matched_whatever_its_case_is() {
         assert_eq!(
-            normalise("b0:e9:fe:a8:fd:81"),
-            normalise("B0:E9:FE:A8:FD:81")
+            normalise("b0:e9:fe:11:22:33"),
+            normalise("B0:E9:FE:11:22:33")
         );
-        assert_eq!(normalise(" B0:E9:FE:A8:FD:81 "), "B0:E9:FE:A8:FD:81");
+        assert_eq!(normalise(" B0:E9:FE:11:22:33 "), "B0:E9:FE:11:22:33");
     }
 
     /// A wish reads the way the log needs it.
@@ -552,8 +552,8 @@ mod tests {
         let mut config = crate::config::Config::default();
         config.ble.scan_timeout_secs = 7;
         config.ble.adapter_match = "hci1".to_string();
-        let fan = FanConfig::new(&config, "B0:E9:FE:A8:FD:81");
-        assert_eq!(fan.address, "B0:E9:FE:A8:FD:81");
+        let fan = FanConfig::new(&config, "B0:E9:FE:11:22:33");
+        assert_eq!(fan.address, "B0:E9:FE:11:22:33");
         assert_eq!(fan.scan_timeout, Duration::from_secs(7));
         assert_eq!(fan.adapter_match, "hci1");
     }
