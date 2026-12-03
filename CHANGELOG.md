@@ -5,6 +5,94 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-03
+
+### Changed
+
+- **The log counts the slope's acknowledgements instead of printing every one.** The slope is re-sent whenever
+  the road's gradient moves by 0.05 %, so the trainer answers about once a second, and a 1:48 ride's log carried
+  4614 lines of `control point 0x11 → success` — enough to bury the ride's own lines. The first three answers are
+  printed in full, then the log says once that it is going quiet, and after that every hundredth answer is printed
+  as a running count (`control point 0x11 → success (100 accepted)`), which is the number that matters. A refusal
+  is never swallowed: it is printed once as an error every time, and it re-opens the loud window, so the answers
+  after it are shown in full rather than hidden by the quiet that preceded it.
+- **The graph view's picture stops growing with the window.** On a tall screen the plot was stretched into a slab
+  of more than a thousand pixels and read up it instead of along it. It now stops at 620 px and is centred in what
+  is left, so a taller window gives the rider the same graph with air above and below it; a pane under the cap is
+  handed on untouched. The width is deliberately not capped — the x axis is time, and more of it is more ride.
+- **The README is a front page now.** The project's own account of how the app works and why — the ride model and
+  its physics, the devices and shifting, the interface, and each view — moved out of the README into
+  [`docs/design.md`](docs/design.md). The README keeps what a visitor needs first: what the app does, how to
+  install it, how to run it, the keys, and where the manual is.
+
+### Fixed
+
+- **A paused minute no longer drags a ride's numbers down.** Standing at the start line writes a zero every
+  second — power, cadence, a resting heart rate — and those zeros were counted, so a ride ridden at 151.7 W came
+  out as "avg 143 W" (and an older one's 151 W as 136 W). The pause is now left out of the averages, the maxima
+  and the count, and out of the TCX: the lap's time is the ride's own clock rather than the file's wall clock, and
+  the calorie integral steps on that same clock, so a break is not charged at the watts the rider happened to be
+  pushing before it.
+- **A workout ride's card draws the prescription, not a road.** The card drew a "route profile" out of the ride's
+  samples, which for a workout is a flat line over a caption promising a ground the ride never had. It now draws
+  the load over time, filled in the workout's blue wash with the amber edge along the top, and the prescription's
+  clock under the plot where a route's distance axis stands. A workout recorded before the sidecar kept its marks
+  keeps the drawing it had.
+- **`--recompute` works an archived ride out again from its journal.** The journal is the ride and the TCX and
+  the sidecar are derived from it, so a change in how they are derived can be applied to the rides already on
+  disk: what is a measurement is worked out again, what was a decision (the route id and its name, the
+  difficulty, the workout prescription, the Strava marker) is kept, and a file that already says what the samples
+  say is not written at all.
+- **"trainer ready - the ride can start" is said once per connection**, not again under the finished ride's
+  summary.
+- **The journals of rides nobody saved are swept up.** A discarded ride leaves its journal behind on purpose,
+  but such a journal belongs to no listed ride, is offered nowhere, and cannot become one again; the app now
+  removes them once at start-up when they are older than `[record] keep_orphan_journals_days` (30 days by
+  default, `0` keeps them) and says how many went.
+
+### Known limitations
+
+- **Ridden on Linux, Windows and macOS.** All three are built in CI and have been ridden; the caveats below are
+  the ones that remain.
+- **A Bluetooth wart seen on the Windows run:** the heart-rate strap and the fan occasionally needed several
+  attempts at *Connect* — across program starts, too — before they came in. Nothing was captured about it (the
+  Windows build has no console window, so there is no log), so it is a report and not a diagnosis.
+- **A Mac with no Click in range has the trainer's session torn down for the first half-minute.** With no shifter
+  named in the config the app hunts for pucks, and every hunt is a rescan, i.e. a disconnect: the first three
+  attempts, ten seconds apart, end the session with the log line *session ended by the app (stop or rescan)*
+  before it settles down. Naming any shifter in `[devices] shifter_name` turns the hunt off; a key of its own is
+  the honest fix that is still to come.
+- **Linux is the reference platform:** x86_64 and glibc 2.35 or newer; there is no ARM build, and no `.deb`,
+  `.rpm`, AppImage or Flatpak — the release carries a tarball and a shell installer. The macOS
+  build is **unsigned and unnotarized** (first launch: right-click → *Open*, or
+  `xattr -d com.apple.quarantine`; an Apple Developer account and a certificate in CI would remove that step, and
+  that is a decision rather than a code change).
+- **The data folder is a Linux path on every platform:** rides, routes and virtual routes live in
+  `~/.local/share/rustbike` — on Windows that is `%USERPROFILE%\.local\share\rustbike`. Native places per
+  platform are still to do. (The configuration file already goes where each platform expects it.)
+- **Windows has no console window**, deliberately — so the log has nowhere to go, and everything the app has to
+  say is in the window itself: a screen's foot line and the boxes it opens.
+- **The handlebar media remote is Linux's** — it is read out of `/dev/input`. On another platform the app says so
+  instead of searching for a device it could never find.
+- **A gear here is the app's own notion of effort, not a ratio.** This trainer, in its virtual-shifting mode,
+  ignores the ratios an app sends, so a shift is a step of the trainer's *resistance*
+  (`[shifting] gear_resistance_pct`, 0.4 % of gradient a gear by default) — the count the shifting hint asks for is
+  computed from that same constant, and it is the app's count, not the trainer's.
+- **Only the right Click shell is used by default.** The left one's paddles are only reliable for about a day after
+  Zwift has unlocked it, so it is treated as a bonus; `[shifting] pucks` can ask for both.
+- **The grade is capped by the trainer**: +16 % / −10 %, which is what `[difficulty] scale` exists for. A route
+  steeper than that is ridden flattened at the top of the range.
+- **Map tiles are raster, from OpenStreetMap and OpenTopoMap, with a disk cache.** PMTiles — one regional file,
+  offline, no key — is not built; OSM's tile policy forbids the bulk download that offline use would need.
+- **Measured against one device and one firmware:** KICKR CORE 2 fw 3.0.23, Zwift Click v2 fw 1.1.0, H6M chest
+  strap fw V5.0.18, on Linux/KDE Wayland. Other trainers that speak FTMS should work; they have not been tried.
+  All three platforms have now been ridden.
+- **Strava is written to, never read from.** The upload asks for `activity:write` and nothing else, so the app
+  cannot know what is already on the account — it goes by the upload's own answer and by what it noted locally.
+- **Not built, and deliberately:** a workout **editor** (the app rides an `.erg` and does not write one), a FIT
+  encoder, the KICKR CLIMB, the Wikipedia points of interest, the emoji panel, and a second language (the app,
+  its code and this file are English).
+
 ## [0.15.0] - 2026-11-22
 
 ### Added

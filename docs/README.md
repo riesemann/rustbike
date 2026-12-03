@@ -3,8 +3,7 @@
 What the README is too short for, in the order a new rider meets it.
 
 * **[Installing](installing.md)** — per platform: the one-line installer, the tarball, what the binary needs
-  and how to uninstall it, and the two packages a build from source wants. Linux today; Windows and macOS when
-  their builds exist.
+  and how to uninstall it, and the two packages a build from source wants. All three platforms.
 * **[Using the app](views/README.md)** — the app view by view, one page each: the home screen,
   the route picker, the ride, the navigation view, the compact HUD, the history, the end of a
   ride, the settings page. Screenshots to follow.
@@ -25,8 +24,10 @@ What the README is too short for, in the order a new rider meets it.
   speed, and a blueprint for a lamp that glows with them.
 * **[Troubleshooting](troubleshooting.md)** — the trainer, the strap, shifting, the map, the
   HUD, and where a ride goes.
+* **[Design notes](design.md)** — how the app works and why, for whoever reads the code: the ride
+  model and its physics, the devices and shifting, the interface, and each view.
 
 Everything here describes the current version. Where a page names a configuration key, the
-commented template the app writes on its first start carries the same key — the README has the
-rest: what the app is, its status, the full key list, the start screen, the HUD and the
-shifting hint.
+commented template the app writes on its first start carries the same key — the
+[main README](../README.md) has the front page (what the app is, its status, the key list, the
+commands), and the [design notes](design.md) have the rest.

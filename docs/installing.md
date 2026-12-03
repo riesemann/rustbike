@@ -1,14 +1,16 @@
 # Installing
 
-One section per platform. **Linux is the one that has been ridden**, **macOS and Windows have been started and
-not yet ridden** — their sections say what to expect and what is still missing, instead of pretending. Where a platform is not ready, build from source — [Getting
-started](getting-started.md) walks that, and it is the same `cargo` for all three.
+One section per platform. **All three have been ridden.** Windows and macOS have their own small
+caveats — the data folder is still a Linux path, the handlebar remote is Linux-only, and the Mac
+build is unsigned — and their sections say what to expect instead of pretending. Where a platform
+is not ready, build from source — [Getting started](getting-started.md) walks that, and it is the
+same `cargo` for all three.
 
 | Platform | Status | How |
 | --- | --- | --- |
 | **Linux, x86_64** | built and ridden | the one-line installer, the tarball, or from source |
-| **Windows, x86_64** | started since 0.11.1, not ridden yet | the `.msi`, the `.zip`, or the PowerShell installer |
-| **macOS, arm64 + Intel** | started since 0.11.0, not ridden yet, unsigned | the archive for the machine, or the shell installer |
+| **Windows, x86_64** | built in CI and ridden | the `.msi`, the `.zip`, or the PowerShell installer |
+| **macOS, arm64 + Intel** | built in CI and ridden; unsigned | the archive for the machine, or the shell installer |
 
 ## Linux
 
@@ -91,7 +93,7 @@ the commented configuration file; from there, [Getting started](getting-started.
 
 ## Windows
 
-**Built for every tag since 0.11.0, and started since 0.11.1.** There are three ways in, and the first is what
+**Built for every tag since 0.11.0, and ridden.** There are three ways in, and the first is what
 most people want:
 
 * **`rustbike-x86_64-pc-windows-msvc.msi`** — double-click it. It installs `rustbike.exe` to
@@ -123,13 +125,12 @@ What to expect on a first run, and what is still open:
   Native Windows places are a thing to do.
 * **The handlebar media remote does not exist here.** It is read out of `/dev/input`, which is Linux's, and
   the app says so instead of pretending to look for it.
-* **The first run was done on 2026-11-14** (the 0.11.1 installer): the window opens, and the app finds the
-  trainer, the heart-rate strap, the fan and the Zwift Click. Riding it on Windows has not been done yet, and the
-  run turned up a Bluetooth wart that is still being looked at.
+* **The app has been ridden on Windows:** the window opens, the trainer, the heart-rate strap, the fan and the
+  Zwift Click are all found, and a ride works.
 
 ## macOS
 
-**Built for every tag since 0.11.0, for both kinds of Mac; it has been started, and nobody has ridden it yet.**
+**Built for every tag since 0.11.0, for both kinds of Mac; it has been ridden.**
 The archives carry the minimum the linker recorded: **macOS 10.12** for the Intel build and **macOS 11.0** for Apple Silicon.
 
 * `rustbike-aarch64-apple-darwin.tar.xz` — Apple Silicon (M1 and later)
